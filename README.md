@@ -5,6 +5,11 @@ for **native Source 1 VMF editing across Source games**. Counter-Strike: Source
 and Momentum Mod are the first game profiles; generic Source 1 paths are editable.
 FTESurf is an additional compile/play verification target, not an editor dependency.
 
+**Download:** get the latest Windows or Linux build from
+[Releases](https://github.com/ProtoAus/SourceBroom/releases), extract it and run
+`SourceBroom.exe` or `SourceBroom.AppImage`. It can update itself from new releases.
+Maintainers: see [RELEASING.md](docs/sourcebroom/RELEASING.md).
+
 **Start here:** [automatic setup and first compile](docs/sourcebroom/QUICKSTART.md).
 Installed CSS/Momentum content is detected; Compile uses the current document's
 game directory, discovers its matching tools/runtime and reports missing setup.

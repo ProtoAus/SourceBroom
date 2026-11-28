@@ -1,0 +1,85 @@
+SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, built on
+[TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
+work on copies of your maps and keep backups.
+
+## Download
+
+| System | Download |
+|---|---|
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-<version>-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-<version>-alpha.zip` |
+
+The `.md5` files next to them are checksums.
+
+## Run it
+
+**Windows:** extract the **whole** zip into a folder you can write to (for example
+`Documents\SourceBroom`, not `Program Files`) and run `SourceBroom.exe`. Keep the EXE
+next to its DLLs and folders. The build is not code-signed, so Windows SmartScreen may
+warn the first time: choose **More info → Run anyway**.
+
+**Linux:** extract the zip and run `SourceBroom.AppImage` (double-click it, or
+`./SourceBroom.AppImage` in a terminal). If it doesn't start:
+
+- `chmod +x SourceBroom.AppImage` if your archive tool dropped the executable bit;
+- `./SourceBroom.AppImage --appimage-extract-and-run` if your system has no FUSE.
+
+The Linux build needs glibc 2.35 or newer (for example Ubuntu 22.04, Debian 12 or
+Fedora 36 and later) and runs on both Wayland and X11.
+
+**You also need a Source game installed through Steam.** SourceBroom does not include,
+download or install any game, game assets or compilers: it reads materials and models
+from your installed game and compiles with that game's own VBSP/VVIS/VRAD. On first
+start, choose your game profile. If your game isn't detected, set its **Game Path** in
+Preferences to the folder that contains `gameinfo.txt` (for example
+`.../Counter-Strike Source/cstrike`), not the Steam folder.
+
+Not sure where to begin? Open `games/Source-common/starter.vmf` (a small sealed room)
+and **Save As** your own map. See the
+[quick start](https://github.com/ProtoAus/SourceBroom/blob/main/docs/sourcebroom/QUICKSTART.md).
+
+## Updates
+
+SourceBroom can update itself from this page. On first start it asks whether to
+check for new releases automatically (you can change this under
+**Preferences → Update**). When a newer release exists, **Update available** appears
+in the status bar; click it to download, and the update installs when you quit
+SourceBroom. Your settings and your own maps are kept. Self-update works for the
+extracted Windows folder and for the Linux AppImage; it is off when SourceBroom runs
+with `--portable`. If the Windows folder needs administrator rights, Windows asks
+for them.
+
+## What works in this alpha
+
+- Open, edit and save native `.vmf` files. Unknown keys, IDs and the original number
+  formatting are preserved; an edit that cannot be saved safely is **refused** rather
+  than written incorrectly.
+- Brushes: move, rotate, vertex/edge/face tools, clip, mirror, duplicate/delete and
+  CSG (convex merge, subtract, intersect, hollow), with undo/redo.
+- Displacements: create, paint (raise/lower, smooth, alpha, XYZ offsets) and sew.
+- Material and prop browsers with previews from your installed game's VPKs, entities
+  from the game's FGD, direction arrows, outputs, visgroups and cordons.
+- A Surf Ramp Builder for generated surf ramps.
+- **Compile** (VBSP → VVIS → VRAD) with the game's own tools, and **Build & Play**.
+
+Counter-Strike: Source and Momentum Mod are the most tested game profiles. Profiles
+for Half-Life 2, Team Fortress 2, Portal, Portal 2, Left 4 Dead, Left 4 Dead 2, Black
+Mesa and generic Source 1 are included but have had much less testing.
+
+## Known limitations
+
+- **Alpha software.** Open a copy of an important map; don't overwrite your only copy.
+- Compiling has been checked end to end only with the stock CS:S and Momentum tools.
+  Other games and custom compilers may need manual setup under **Advanced**.
+- Compile refuses maps it cannot hand to the compilers safely, for example
+  displacements whose power is outside 2–4.
+- Some advanced edits on unusual data refuse instead of guessing (for example
+  clipping or changing the power of terrain, or brushes with unknown cached data).
+- On Linux, compiling has only been checked with Momentum's native Linux tools;
+  CS:S ships Windows-only compilers.
+- Large-map performance and broad manual testing on other PCs are still in progress.
+- No macOS build.
+
+Found a problem? Please open an
+[issue](https://github.com/ProtoAus/SourceBroom/issues) with your SourceBroom version
+(shown on the welcome screen), your game and what you did.

@@ -1,5 +1,22 @@
 # SourceBroom alpha roadmap
 
+## First downloadable release and self-update — 2026-11-29
+
+A7 packaging: SourceBroom now has its own semantic versions (`v0.1.0` tags; upstream
+TrenchBroom tags are ignored) and a GitHub Actions pipeline on `main` and `v*` tags
+that builds the Windows zip (now bundling the MSVC runtime) and the Linux AppImage
+zip in the pinned Ubuntu 22.04 container, then creates a **draft** release with
+[RELEASE_NOTES.md](RELEASE_NOTES.md) as its capability/limitation checklist. The
+in-app updater is re-enabled and points at `ProtoAus/SourceBroom`. Process and update
+contract: [RELEASING.md](RELEASING.md).
+
+Verified locally: full offscreen CTest **991/991** after a full rebuild (it exposed and
+fixed a stale `convertToString` expectation), version derivation in a scratch
+repository, and the Linux replace-and-restart script with `unzip`, `bsdtar` and
+`python3` extraction. **Not yet verified:** a clean Windows PC start, and a real
+self-update, which first becomes possible with the release after the first published
+one. The first CI run on the fork is the first Windows build since 17 Nov.
+
 ## Make Structural, Snap Vertices and surf-ramp seams — 2026-11-25
 
 **Make Structural** now works on native VMF maps: selected plain solids of a brush
