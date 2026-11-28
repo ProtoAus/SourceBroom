@@ -6,6 +6,9 @@
 # before anything else inspects the AppDir.
 if(EXISTS "${CPACK_TEMPORARY_DIRECTORY}/TrenchBroom/usr")
   file(COPY "${CPACK_TEMPORARY_DIRECTORY}/TrenchBroom/usr" DESTINATION "${CPACK_TEMPORARY_DIRECTORY}")
+  # The AppDir root is packaged whole; leaving the component copy in place shipped the
+  # application and its resources twice (about 60 MB) inside every AppImage.
+  file(REMOVE_RECURSE "${CPACK_TEMPORARY_DIRECTORY}/TrenchBroom")
 endif()
 
 set(TB_APP_EXECUTABLE "${CPACK_TEMPORARY_DIRECTORY}/usr/bin/@APP_TARGET_NAME_LOWER@")
