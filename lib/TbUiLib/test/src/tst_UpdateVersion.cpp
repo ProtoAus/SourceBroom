@@ -23,6 +23,7 @@
 #include "ui/CatchConfig.h"
 #include "ui/UpdateVersion.h"
 
+#include <array>
 #include <optional>
 
 #include <catch2/catch_test_macros.hpp>
@@ -111,6 +112,8 @@ TEST_CASE("Update version free functions")
     {"v2025.1a",    std::nullopt},
     {"v3.2.x",      std::nullopt},
     {"v3.2.1",      SemanticVersion{3, 2, 1}},
+    {"v0.1.0",      SemanticVersion{0, 1, 0}},
+    {"v0.2.0-RC1",  SemanticVersion{0, 2, 0, 1}},
     {"v2025.1",     TemporalVersion{2025, 1}},
     {"v2025.1-RC2", TemporalVersion{2025, 1, 2}},
     }));
@@ -123,48 +126,85 @@ TEST_CASE("Update version free functions")
 
   SECTION("chooseAsset")
   {
-    SECTION("with release candidates")
-    {
-      const auto assets = QList<upd::Asset>{
-        {"TrenchBroom-Win64-AMD64-v2025.3-RC3-Release.zip", QUrl{}, 0},
-        {"TrenchBroom-macOS-arm64-v2025.3-RC3-Release.zip", QUrl{}, 0},
-        {"TrenchBroom-macOS-x86_64-v2025.3-RC3-Release.zip", QUrl{}, 0},
-        {"TrenchBroom-Linux-x86_64-v2025.3-RC3-Release.zip", QUrl{}, 0},
-      };
-
+    const auto expectAsset = [](const QList<upd::Asset>& assets, const auto& names) {
 #if defined(Q_OS_WIN)
-      CHECK(chooseAsset(assets) == assets[0]);
+      const auto& expectedName = names[0];
 #elif defined(Q_OS_MACOS)
 #if defined(__arm64__)
-      CHECK(chooseAsset(assets) == assets[1]);
+      const auto& expectedName = names[1];
 #else
-      CHECK(chooseAsset(assets) == assets[2]);
+      const auto& expectedName = names[2];
 #endif
 #else
-      CHECK(chooseAsset(assets) == assets[3]);
+      const auto& expectedName = names[3];
 #endif
+      const auto chosen = chooseAsset(assets);
+      REQUIRE(chosen != std::nullopt);
+      CHECK(chosen->name == expectedName);
+    };
+
+    const auto makeAssets = [](const auto& names) {
+      // Checksums and upstream TrenchBroom archives come first: they must never be
+      // chosen over the SourceBroom archive for this platform.
+      auto assets = QList<upd::Asset>{
+        {"TrenchBroom-Win64-AMD64-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-Linux-x86_64-v2025.3-Release.zip", QUrl{}, 0},
+      };
+      for (const auto& name : names)
+      {
+        assets.push_back({name + ".md5", QUrl{}, 0});
+      }
+      for (const auto& name : names)
+      {
+        assets.push_back({name, QUrl{}, 0});
+      }
+      return assets;
+    };
+
+    SECTION("with release candidates")
+    {
+      const auto names = std::array<QString, 4>{
+        "SourceBroom-Win64-AMD64-v0.2.0-RC1-alpha.zip",
+        "SourceBroom-macOS-arm64-v0.2.0-RC1-alpha.zip",
+        "SourceBroom-macOS-x86_64-v0.2.0-RC1-alpha.zip",
+        "SourceBroom-Linux-x86_64-v0.2.0-RC1-alpha.zip",
+      };
+      expectAsset(makeAssets(names), names);
     }
 
     SECTION("with release versions")
+    {
+      const auto names = std::array<QString, 4>{
+        "SourceBroom-Win64-AMD64-v0.1.0-alpha.zip",
+        "SourceBroom-macOS-arm64-v0.1.0-alpha.zip",
+        "SourceBroom-macOS-x86_64-v0.1.0-alpha.zip",
+        "SourceBroom-Linux-x86_64-v0.1.0-alpha.zip",
+      };
+      expectAsset(makeAssets(names), names);
+    }
+
+    SECTION("without an alpha suffix")
+    {
+      const auto names = std::array<QString, 4>{
+        "SourceBroom-Win64-AMD64-v1.0.0.zip",
+        "SourceBroom-macOS-arm64-v1.0.0.zip",
+        "SourceBroom-macOS-x86_64-v1.0.0.zip",
+        "SourceBroom-Linux-x86_64-v1.0.0.zip",
+      };
+      expectAsset(makeAssets(names), names);
+    }
+
+    SECTION("ignores upstream TrenchBroom archives and checksums")
     {
       const auto assets = QList<upd::Asset>{
         {"TrenchBroom-Win64-AMD64-v2025.3-Release.zip", QUrl{}, 0},
         {"TrenchBroom-macOS-arm64-v2025.3-Release.zip", QUrl{}, 0},
         {"TrenchBroom-macOS-x86_64-v2025.3-Release.zip", QUrl{}, 0},
         {"TrenchBroom-Linux-x86_64-v2025.3-Release.zip", QUrl{}, 0},
+        {"SourceBroom-Win64-AMD64-v0.1.0-alpha.zip.md5", QUrl{}, 0},
+        {"SourceBroom-Linux-x86_64-v0.1.0-alpha.zip.md5", QUrl{}, 0},
       };
-
-#if defined(Q_OS_WIN)
-      CHECK(chooseAsset(assets) == assets[0]);
-#elif defined(Q_OS_MACOS)
-#if defined(__arm64__)
-      CHECK(chooseAsset(assets) == assets[1]);
-#else
-      CHECK(chooseAsset(assets) == assets[2]);
-#endif
-#else
-      CHECK(chooseAsset(assets) == assets[3]);
-#endif
+      CHECK(chooseAsset(assets) == std::nullopt);
     }
   }
 }

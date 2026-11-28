@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QtSystemDetection>
 
 #include "update/Logging.h"
@@ -182,12 +183,40 @@ bool unzip(
     QStringList{"-xk", absoluteZipPath, absoluteDestPath},
     logFilePath);
 #elif defined(Q_OS_LINUX)
-  return unzipWithCommand(
-    absoluteZipPath,
-    absoluteDestPath,
-    "/usr/bin/unzip",
-    QStringList{"-q", absoluteZipPath, "-d", absoluteDestPath},
-    logFilePath);
+  // Not every distribution installs unzip by default; libarchive's bsdtar or Python's
+  // zipfile module extract the same archive.
+  if (const auto unzipPath = QStandardPaths::findExecutable("unzip"); !unzipPath.isEmpty())
+  {
+    return unzipWithCommand(
+      absoluteZipPath,
+      absoluteDestPath,
+      unzipPath,
+      QStringList{"-q", "-o", absoluteZipPath, "-d", absoluteDestPath},
+      logFilePath);
+  }
+  if (const auto bsdtarPath = QStandardPaths::findExecutable("bsdtar");
+      !bsdtarPath.isEmpty())
+  {
+    return unzipWithCommand(
+      absoluteZipPath,
+      absoluteDestPath,
+      bsdtarPath,
+      QStringList{"-xf", absoluteZipPath, "-C", absoluteDestPath},
+      logFilePath);
+  }
+  if (const auto pythonPath = QStandardPaths::findExecutable("python3");
+      !pythonPath.isEmpty())
+  {
+    return unzipWithCommand(
+      absoluteZipPath,
+      absoluteDestPath,
+      pythonPath,
+      QStringList{"-I", "-m", "zipfile", "-e", absoluteZipPath, absoluteDestPath},
+      logFilePath);
+  }
+  logToFile(
+    logFilePath, QString{"Failed to unzip: none of unzip, bsdtar or python3 was found"});
+  return false;
 #elif defined(Q_OS_WIN)
   return unzipWithCommand(
     absoluteZipPath,

@@ -20,6 +20,7 @@
 #include "ui/UpdateConfig.h"
 
 #include <QDir>                      // IWYU pragma: keep
+#include <QFile>                     // IWYU pragma: keep
 #include <QFileInfo>                 // IWYU pragma: keep
 #include <QNtfsPermissionCheckGuard> // IWYU pragma: keep
 #include <QProcess>
@@ -45,9 +46,22 @@ namespace tb::ui
 namespace
 {
 
+// Only packaged SourceBroom builds update themselves, and only from SourceBroom's own
+// GitHub releases (see makeUpdateConfig): never from upstream TrenchBroom.
 bool shouldEnableUpdating()
 {
-  return false; // Never install an upstream TrenchBroom release over this fork.
+  if (SystemPaths::isPortable())
+  {
+    return false;
+  }
+
+#if defined(Q_OS_WIN)
+  return SystemPaths::appFile().filename() == "SourceBroom.exe";
+#elif defined(Q_OS_MACOS)
+  return SystemPaths::appFile().filename() == "SourceBroom";
+#else
+  return SystemPaths::appImageFile() != std::nullopt;
+#endif
 }
 
 auto getScriptPath()
@@ -108,9 +122,9 @@ bool getRequiresAdminPrivileges([[maybe_unused]] const std::filesystem::path& ta
 auto getRelativeAppPath()
 {
 #if defined(Q_OS_WIN)
-  return std::filesystem::path{"trenchbroom.exe"};
+  return std::filesystem::path{"SourceBroom.exe"};
 #elif defined(Q_OS_MACOS)
-  return std::filesystem::path{"Contents/MacOS/TrenchBroom"};
+  return std::filesystem::path{"Contents/MacOS/SourceBroom"};
 #else
   return std::filesystem::path{};
 #endif
@@ -118,12 +132,12 @@ auto getRelativeAppPath()
 
 auto getWorkDirPath()
 {
-  return SystemPaths::tempDirectory() / "TrenchBroom-update";
+  return SystemPaths::tempDirectory() / "SourceBroom-update";
 }
 
 auto getLogFilePath()
 {
-  return SystemPaths::userDataDirectory() / "TrenchBroom-update.log";
+  return SystemPaths::userDataDirectory() / "SourceBroom-update.log";
 }
 
 auto makeCheckForUpdates(const UpdateVersion& currentVersion)
@@ -145,20 +159,35 @@ auto prepareUpdate(
 #if defined(Q_OS_WIN)
   return upd::unzip(
            downloadedUpdatePath,
-           updateConfig.workDirPath + "/TrenchBroom",
+           updateConfig.workDirPath + "/SourceBroom",
            updateConfig.logFilePath)
-           ? std::optional{updateConfig.workDirPath + "/TrenchBroom"}
+           ? std::optional{updateConfig.workDirPath + "/SourceBroom"}
            : std::nullopt;
 #elif defined(Q_OS_MACOS)
   return upd::unzip(
            downloadedUpdatePath, updateConfig.workDirPath, updateConfig.logFilePath)
-           ? std::optional{updateConfig.workDirPath + "/TrenchBroom.app"}
+           ? std::optional{updateConfig.workDirPath + "/SourceBroom.app"}
            : std::nullopt;
 #elif defined(Q_OS_LINUX)
-  return upd::unzip(
-           downloadedUpdatePath, updateConfig.workDirPath, updateConfig.logFilePath)
-           ? std::optional{updateConfig.workDirPath + "/TrenchBroom.AppImage"}
-           : std::nullopt;
+  if (!upd::unzip(
+        downloadedUpdatePath, updateConfig.workDirPath, updateConfig.logFilePath))
+  {
+    return std::optional<QString>{};
+  }
+
+  // The replacement AppImage is moved over the running one and then started, so it
+  // must be executable even if the extraction tool dropped the archive's mode bits.
+  const auto appImagePath = updateConfig.workDirPath + "/SourceBroom.AppImage";
+  auto appImage = QFile{appImagePath};
+  if (
+    !appImage.exists()
+    || !appImage.setPermissions(
+      appImage.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeGroup
+      | QFileDevice::ExeOther))
+  {
+    return std::optional<QString>{};
+  }
+  return std::optional{appImagePath};
 #endif
 }
 
@@ -187,8 +216,10 @@ std::optional<upd::UpdateConfig> makeUpdateConfig()
     return std::nullopt;
   }
 
+  // Builds without a SourceBroom release tag in their history report version 0.0.0 and
+  // cannot tell whether a release is newer.
   const auto currentVersion = parseUpdateVersion(QString{"v%1"}.arg(getBuildVersion()));
-  if (!currentVersion)
+  if (!currentVersion || *currentVersion == UpdateVersion{SemanticVersion{0, 0, 0}})
   {
     return std::nullopt;
   }
@@ -213,8 +244,8 @@ std::optional<upd::UpdateConfig> makeUpdateConfig()
     std::move(prepareUpdate),
     std::move(installUpdate),
 
-    "TrenchBroom",
-    "TrenchBroom",
+    "ProtoAus",
+    "SourceBroom",
     pathAsQPath(scriptPath),
     pathAsQPath(*appFolderPath),
     requiresAdminPrivileges,

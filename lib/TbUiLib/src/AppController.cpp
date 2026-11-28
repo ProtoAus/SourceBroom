@@ -33,6 +33,7 @@
 #include <QTimer>
 
 #include "base/Logger.h"
+#include "base/PreferenceManager.h"
 #include "fs/DiskIO.h"
 #include "fs/PathInfo.h"
 #include "gl/FontManager.h"
@@ -44,6 +45,7 @@
 #include "mdl/MapHeader.h"
 #include "mdl/MapLoadContext.h"
 #include "mdl/VmfScene.h"
+#include "prefs/Preferences.h"
 #include "ui/AboutDialog.h"
 #include "ui/ActionManager.h"
 #include "ui/CrashDialog.h"
@@ -276,10 +278,36 @@ ActionManager& AppController::actionManager()
 
 void AppController::askForAutoUpdates()
 {
-  // No automatic update/install channel exists for SourceBroom alpha.
+  // Only release packages update themselves from SourceBroom's GitHub releases (see
+  // makeUpdateConfig); development and portable builds are never asked.
+  if (!pref(Preferences::AskForAutoUpdates) || !makeUpdateConfig())
+  {
+    return;
+  }
+
+  auto& prefs = PreferenceManager::instance();
+
+  const auto enableAutoCheck =
+    QMessageBox::question(
+      nullptr,
+      "SourceBroom",
+      tr(
+        R"(SourceBroom can check GitHub for new releases when it starts. Would you like to enable this now?)"),
+      QMessageBox::Yes | QMessageBox::No)
+    == QMessageBox::Yes;
+
+  prefs.set(Preferences::AutoCheckForUpdates, enableAutoCheck);
+  prefs.set(Preferences::AskForAutoUpdates, false);
+  prefs.saveChanges();
 }
 
-void AppController::triggerAutoUpdateCheck() {}
+void AppController::triggerAutoUpdateCheck()
+{
+  if (pref(Preferences::AutoCheckForUpdates))
+  {
+    m_updater->checkForUpdates();
+  }
+}
 
 bool AppController::newDocument()
 {

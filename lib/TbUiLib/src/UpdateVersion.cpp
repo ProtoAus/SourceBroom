@@ -196,22 +196,24 @@ QString describeUpdateVersion(const UpdateVersion& version)
 
 namespace
 {
+// Matches the archives CPack names "SourceBroom-<platform>-<arch>-<tag>-alpha.zip" (see
+// app/TrenchBroom/CMakeLists.txt), never the ".zip.md5" checksum published next to them.
 auto buildAssetPattern()
 {
 #if defined(Q_OS_WIN)
   return QRegularExpression{
-    R"(TrenchBroom-Win64-AMD64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(^SourceBroom-Win64-AMD64-v\d+\.\d+\.\d+(?:-RC\d+)?(?:-(?:alpha|beta))?\.zip$)"};
 #elif defined(Q_OS_MACOS)
 #if defined(__arm64__)
   return QRegularExpression{
-    R"(TrenchBroom-macOS-arm64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(^SourceBroom-macOS-arm64-v\d+\.\d+\.\d+(?:-RC\d+)?(?:-(?:alpha|beta))?\.zip$)"};
 #else
   return QRegularExpression{
-    R"(TrenchBroom-macOS-x86_64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(^SourceBroom-macOS-x86_64-v\d+\.\d+\.\d+(?:-RC\d+)?(?:-(?:alpha|beta))?\.zip$)"};
 #endif
 #else
   return QRegularExpression{
-    R"(TrenchBroom-Linux-x86_64-v\d{4}\.\d+(?:-RC(\d+))?-Release.zip)"};
+    R"(^SourceBroom-Linux-x86_64-v\d+\.\d+\.\d+(?:-RC\d+)?(?:-(?:alpha|beta))?\.zip$)"};
 #endif
 }
 } // namespace
