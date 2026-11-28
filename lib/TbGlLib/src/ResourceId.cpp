@@ -21,17 +21,19 @@
 
 #include "kd/reflection_impl.h"
 
+#include <atomic>
+
 namespace tb::gl
 {
 namespace
 {
-size_t currentId = 0;
+std::atomic_size_t currentId{0};
 }
 
 kdl_reflect_impl(ResourceId);
 
 ResourceId::ResourceId()
-  : m_id{++currentId}
+  : m_id{currentId.fetch_add(1, std::memory_order_relaxed) + 1}
 {
 }
 

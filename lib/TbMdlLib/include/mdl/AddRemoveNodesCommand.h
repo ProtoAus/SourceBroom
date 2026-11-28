@@ -49,13 +49,18 @@ private:
   kdl::flat_map<Node*, std::vector<Node*>> m_nodesToRemove;
 
 public:
+  // Compound commands account for one modification at their own outer boundary.
   static std::unique_ptr<AddRemoveNodesCommand> add(
-    const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+    const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+    bool updateModificationCount = true);
   static std::unique_ptr<AddRemoveNodesCommand> remove(
-    const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+    const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+    bool updateModificationCount = true);
 
   AddRemoveNodesCommand(
-    Action action, const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+    Action action,
+    const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+    bool updateModificationCount = true);
   ~AddRemoveNodesCommand() override;
 
 private:

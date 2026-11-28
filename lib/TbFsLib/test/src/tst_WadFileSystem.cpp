@@ -20,13 +20,18 @@
 #include "Matchers.h"
 #include "TestEnvironment.h"
 #include "fs/DiskIO.h"
+#include "fs/File.h"
+#include "fs/TestEnvironment.h"
 #include "fs/TestUtils.h"
 #include "fs/TraversalMode.h"
 #include "fs/WadFileSystem.h"
 
 #include "kd/result.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <stop_token>
 #include <system_error>
 
 #include <catch2/catch_test_macros.hpp>
@@ -35,6 +40,22 @@ namespace tb::fs
 {
 namespace
 {
+
+class ObservedWadFileSystem : public WadFileSystem
+{
+public:
+  using WadFileSystem::WadFileSystem;
+  std::function<void()> onTraversal;
+
+protected:
+  void queryTraversalProgress() const override
+  {
+    if (onTraversal)
+    {
+      onTraversal();
+    }
+  }
+};
 
 bool openWadFails(const std::filesystem::path& path)
 {
@@ -127,4 +148,82 @@ TEST_CASE("WadFileSystem")
   }
 }
 
+TEST_CASE("WadFileSystem public cancellation interrupts cached traversal and retries")
+{
+  constexpr auto count = uint32_t{16};
+  auto bytes = std::string{"WAD2"};
+  const auto word = [&](const uint32_t value) {
+    for (auto shift = 0u; shift < 32; shift += 8)
+    {
+      bytes += static_cast<char>(value >> shift);
+    }
+  };
+  word(count);
+  word(12 + count);
+  for (auto index = 0u; index < count; ++index)
+  {
+    bytes += static_cast<char>('A' + index);
+  }
+  for (auto index = 0u; index < count; ++index)
+  {
+    word(12 + index);
+    word(1);
+    word(1);
+    bytes += 'D';
+    bytes.append(3, '\0');
+    const auto name = "Tex_" + std::to_string(index);
+    bytes += name;
+    bytes.append(16 - name.size(), '\0');
+  }
+  auto env = TestEnvironment{};
+  env.createFile("owned.wad", bytes);
+  const auto file = Disk::openFile(env.dir() / "owned.wad") | kdl::value();
+  const auto image = createImageFileSystem<ObservedWadFileSystem>(file) | kdl::value();
+  const auto expected = image->find({}, TraversalMode::Recursive);
+  REQUIRE(expected.is_success());
+  REQUIRE(expected.value().size() == count);
+  auto stop = std::stop_source{};
+  auto visited = size_t{0};
+  auto matched = size_t{0};
+  image->onTraversal = [&] {
+    if (++visited == 3)
+    {
+      stop.request_stop();
+    }
+  };
+  const auto cancelled = image->find(
+    {},
+    TraversalMode::Recursive,
+    [&](const auto&, const auto&) {
+      ++matched;
+      return true;
+    },
+    stop.get_token());
+  REQUIRE(cancelled.is_error());
+  CHECK(std::get<Error>(cancelled.error()).msg.find("cancelled") != std::string::npos);
+  CHECK(visited == 3);
+  CHECK(matched == 0);
+  CHECK(
+    image->find({}, TraversalMode::Recursive, matchAnyPath, stop.get_token()).is_error());
+  CHECK(visited == 3);
+  visited = 0;
+  auto fresh = std::stop_source{};
+  image->onTraversal = [&] { ++visited; };
+  CHECK(
+    image->find({}, TraversalMode::Recursive, matchAnyPath, fresh.get_token())
+    == expected);
+  CHECK(visited == count);
+  visited = 0;
+  CHECK(image->find({}, TraversalMode::Recursive) == expected);
+  CHECK(
+    image->find({}, TraversalMode::Recursive, matchAnyPath, std::stop_token{})
+    == expected);
+  CHECK(visited == 0);
+  const auto payload = image->openFile("TEX_7.d") | kdl::value();
+  CHECK(payload->reader().readString(1) == "H");
+  REQUIRE(image->reload().is_success());
+  CHECK(
+    image->find({}, TraversalMode::Recursive, matchAnyPath, fresh.get_token())
+    == expected);
+}
 } // namespace tb::fs

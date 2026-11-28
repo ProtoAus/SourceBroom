@@ -23,19 +23,23 @@
 
 #include "base/NotifierConnection.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
-class QPushButton;
-class QComboBox;
+class QAction;
 class QLineEdit;
 class QScrollBar;
+class QToolButton;
 
 namespace tb
 {
 namespace gl
 {
 class Material;
+class MaterialManager;
 } // namespace gl
 
 namespace ui
@@ -50,12 +54,19 @@ class MaterialBrowser : public QWidget
   Q_OBJECT
 private:
   MapDocument& m_document;
-  QComboBox* m_sortOrderChoice = nullptr;
-  QPushButton* m_groupButton = nullptr;
-  QPushButton* m_usedButton = nullptr;
+  QToolButton* m_sortOrderChoice = nullptr;
+  QToolButton* m_groupButton = nullptr;
+  QToolButton* m_usedButton = nullptr;
+  QToolButton* m_browseButton = nullptr;
+  bool m_showBrowseButton = false;
+  // Source maps only: which kinds of mounted material are listed. Checked is shown.
+  QToolButton* m_showButton = nullptr;
+  std::vector<std::pair<uint32_t, QAction*>> m_categoryActions;
+  QAction* m_unavailableAction = nullptr;
   QLineEdit* m_filterBox = nullptr;
   QScrollBar* m_scrollBar = nullptr;
   MaterialBrowserView* m_view = nullptr;
+  bool m_followCurrentMaterial = true;
 
   NotifierConnection m_notifierConnection;
 
@@ -67,11 +78,28 @@ public:
   void setSelectedMaterial(const gl::Material* selectedMaterial);
   void revealMaterial(const gl::Material* material);
 
+  // Borrowed alternate manager; detach synchronously before releasing it.
+  void setMaterialManager(gl::MaterialManager* manager);
+  void setBrowsingEnabled(bool enabled);
+  bool acceptsMaterialName(const std::string& name) const;
+
   void setSortOrder(MaterialSortOrder sortOrder);
   void setGroup(bool group);
   void setHideUnused(bool hideUnused);
   void setFilterText(const std::string& filterText);
+  void setMaterialFolder(const std::string& folder);
+  // Bit set of mdl::SourceMaterialCategory values this browser leaves out.
+  uint32_t hiddenSourceCategories() const;
+  void setMatchAllTerms(bool matchAll);
+  void setFollowCurrentMaterial(bool follow);
+  void focusSearch();
+  // Only embedded inspectors offer the standalone Source browser, not the browser itself.
+  void setShowBrowseButton(bool show);
 signals:
+  void browseRequested();
+  void filterChanged();
+  // The kinds of Source material listed here changed (Show menu or a reveal).
+  void sourceListingChanged();
   void materialSelected(const gl::Material* material);
 
 private:
@@ -82,6 +110,11 @@ private:
 
   void reload();
   void updateSelectedMaterial();
+  bool listsSourceMaterials() const;
+  void createShowMenu();
+  // Apply the stored Source listing choices, or none for other map formats.
+  void applySourceListing();
+  void updateShowButton();
 };
 
 } // namespace ui

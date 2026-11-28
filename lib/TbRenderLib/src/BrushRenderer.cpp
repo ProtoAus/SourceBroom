@@ -63,30 +63,10 @@ public:
   }
 };
 
-bool shouldRenderEdge(
-  const mdl::BrushRendererBrushCache::CachedEdge& edge,
-  const BrushRenderer::Filter::EdgeRenderPolicy policy)
-{
-  using EdgeRenderPolicy = BrushRenderer::Filter::EdgeRenderPolicy;
-
-  switch (policy)
-  {
-  case EdgeRenderPolicy::RenderAll:
-    return true;
-  case EdgeRenderPolicy::RenderIfEitherFaceMarked:
-    return (edge.face1 && edge.face1->isMarked())
-           || (edge.face2 && edge.face2->isMarked());
-  case EdgeRenderPolicy::RenderIfBothFacesMarked:
-    return (edge.face1 && edge.face1->isMarked())
-           && (edge.face2 && edge.face2->isMarked());
-  case EdgeRenderPolicy::RenderNone:
-    return false;
-    switchDefault();
-  }
-}
-
 size_t countMarkedEdgeIndices(
-  const mdl::BrushNode& brushNode, const BrushRenderer::Filter::EdgeRenderPolicy policy)
+  const mdl::BrushNode& brushNode,
+  const BrushRenderer::Filter::EdgeRenderPolicy policy,
+  const bool displacementTriangles)
 {
   using EdgeRenderPolicy = BrushRenderer::Filter::EdgeRenderPolicy;
 
@@ -98,7 +78,7 @@ size_t countMarkedEdgeIndices(
   size_t indexCount = 0;
   for (const auto& edge : brushNode.brushRendererBrushCache().cachedEdges())
   {
-    if (shouldRenderEdge(edge, policy))
+    if (shouldRenderEdge(edge, policy, displacementTriangles))
     {
       indexCount += 2;
     }
@@ -109,6 +89,7 @@ size_t countMarkedEdgeIndices(
 void getMarkedEdgeIndices(
   const mdl::BrushNode& brushNode,
   const BrushRenderer::Filter::EdgeRenderPolicy policy,
+  const bool displacementTriangles,
   const GLuint brushVerticesStartIndex,
   GLuint* dest)
 {
@@ -122,7 +103,7 @@ void getMarkedEdgeIndices(
   size_t i = 0;
   for (const auto& edge : brushNode.brushRendererBrushCache().cachedEdges())
   {
-    if (shouldRenderEdge(edge, policy))
+    if (shouldRenderEdge(edge, policy, displacementTriangles))
     {
       dest[i++] =
         static_cast<GLuint>(brushVerticesStartIndex + edge.vertexIndex1RelativeToBrush);
@@ -133,6 +114,36 @@ void getMarkedEdgeIndices(
 }
 
 } // namespace
+
+bool shouldRenderEdge(
+  const mdl::BrushRendererBrushCache::CachedEdge& edge,
+  const BrushRenderer::Filter::EdgeRenderPolicy policy,
+  const bool displacementTriangles)
+{
+  using EdgeRenderPolicy = BrushRenderer::Filter::EdgeRenderPolicy;
+
+  if (edge.displacementInterior && !displacementTriangles)
+  {
+    return false;
+  }
+  switch (policy)
+  {
+  case EdgeRenderPolicy::RenderAll:
+    // Drawing every edge is for brushes that are not selected (or locked): there a
+    // displacement shows its outline, not its triangles. The selection filter marks
+    // the selected faces and draws their triangles.
+    return !edge.displacementInterior;
+  case EdgeRenderPolicy::RenderIfEitherFaceMarked:
+    return (edge.face1 && edge.face1->isMarked())
+           || (edge.face2 && edge.face2->isMarked());
+  case EdgeRenderPolicy::RenderIfBothFacesMarked:
+    return (edge.face1 && edge.face1->isMarked())
+           && (edge.face2 && edge.face2->isMarked());
+  case EdgeRenderPolicy::RenderNone:
+    return false;
+    switchDefault();
+  }
+}
 
 size_t triIndicesCountForPolygon(const size_t vertexCount)
 {
@@ -182,7 +193,18 @@ bool BrushRenderer::DefaultFilter::visible(const mdl::BrushNode& brushNode) cons
 bool BrushRenderer::DefaultFilter::visible(
   const mdl::BrushNode& brushNode, const mdl::BrushFace& face) const
 {
-  return m_context.visible(brushNode, face);
+  return m_context.visible(brushNode, face) && !hideDisplacementSide(brushNode, face);
+}
+
+bool BrushRenderer::DefaultFilter::hideDisplacementSide(
+  const mdl::BrushNode& brushNode, const mdl::BrushFace& face) const
+{
+  // Keep this separate from tag visibility: selected brushes intentionally reveal
+  // hidden-tagged faces, but must not reveal a displacement's support sides.
+  return !m_context.showDisplacementBrushSides() && !face.sourceDisplacement()
+         && std::ranges::any_of(brushNode.brush().faces(), [](const auto& other) {
+              return other.sourceDisplacement() != nullptr;
+            });
 }
 
 bool BrushRenderer::DefaultFilter::visible(
@@ -240,6 +262,32 @@ bool BrushRenderer::DefaultFilter::selected(
 bool BrushRenderer::DefaultFilter::hasSelectedFaces(const mdl::BrushNode& brush) const
 {
   return brush.descendantSelected();
+}
+
+// SelectedFilter
+
+BrushRenderer::SelectedFilter::SelectedFilter(const mdl::EditorContext& context)
+  : DefaultFilter{context}
+{
+}
+
+BrushRenderer::Filter::RenderSettings BrushRenderer::SelectedFilter::markFaces(
+  const mdl::BrushNode& brushNode) const
+{
+  if (!(visible(brushNode) && editable(brushNode)))
+  {
+    return renderNothing();
+  }
+
+  const auto brushSelected = selected(brushNode);
+  for (const auto& face : brushNode.brush().faces())
+  {
+    // Selection must not bring a displacement's non-rendered support sides back.
+    face.setMarked(
+      !hideDisplacementSide(brushNode, face)
+      && (brushSelected || selected(brushNode, face)));
+  }
+  return {FaceRenderPolicy::RenderMarked, EdgeRenderPolicy::RenderIfEitherFaceMarked};
 }
 
 // NoFilter
@@ -396,6 +444,15 @@ void BrushRenderer::setShowHiddenBrushes(const bool showHiddenBrushes)
   if (showHiddenBrushes != m_showHiddenBrushes)
   {
     m_showHiddenBrushes = showHiddenBrushes;
+    invalidate();
+  }
+}
+
+void BrushRenderer::setShowDisplacementTriangles(const bool showDisplacementTriangles)
+{
+  if (showDisplacementTriangles != m_showDisplacementTriangles)
+  {
+    m_showDisplacementTriangles = showDisplacementTriangles;
     invalidate();
   }
 }
@@ -561,13 +618,19 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
 
   // insert edge indices into VBO
   {
-    const auto edgeIndexCount = countMarkedEdgeIndices(brushNode, edgePolicy);
+    const auto edgeIndexCount =
+      countMarkedEdgeIndices(brushNode, edgePolicy, m_showDisplacementTriangles);
     if (edgeIndexCount > 0)
     {
       auto [key, insertDest] =
         m_edgeIndices->getPointerToInsertElementsAt(edgeIndexCount);
       info.edgeIndicesKey = key;
-      getMarkedEdgeIndices(brushNode, edgePolicy, brushVerticesStartIndex, insertDest);
+      getMarkedEdgeIndices(
+        brushNode,
+        edgePolicy,
+        m_showDisplacementTriangles,
+        brushVerticesStartIndex,
+        insertDest);
     }
     else
     {

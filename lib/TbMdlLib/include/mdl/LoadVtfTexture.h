@@ -21,6 +21,7 @@
 
 #include "base/Result.h"
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
@@ -45,7 +46,12 @@ bool isVtfTexture(const std::filesystem::path& path);
 // Additional retained-mip budget, checked before pixel allocation/decompression.
 // The decoder's global 256 MiB limit still applies.
 Result<gl::Texture> loadVtfTexture(
-  fs::Reader& reader, std::optional<size_t> decodedByteBudget = std::nullopt);
+  fs::Reader& reader,
+  std::optional<size_t> decodedByteBudget = std::nullopt,
+  bool firstImagePreview = false);
+
+// Opaque 4x4 RGBA tile for Source materials that draw a flat colour (no $basetexture).
+gl::Texture makeSourceSolidColorTexture(const std::array<float, 3>& color);
 
 } // namespace mdl
 } // namespace tb

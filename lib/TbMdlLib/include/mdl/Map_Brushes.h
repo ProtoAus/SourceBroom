@@ -29,6 +29,7 @@ namespace tb::mdl
 {
 struct UvAttributes;
 class Map;
+class BrushFaceHandle;
 struct UvCoordSystemSnapshot;
 
 enum class UvAxis;
@@ -57,11 +58,28 @@ enum class UvFitDirection
 bool createBrush(Map& map, const std::vector<vm::vec3d>& points);
 
 bool setBrushFaceAttributes(Map& map, const UpdateBrushFaceAttributes& update);
+bool canSetSourceLightmapScale(
+  const Map& map, const std::vector<BrushFaceHandle>& faces, int scale);
+bool setSourceLightmapScale(
+  Map& map, const std::vector<BrushFaceHandle>& faces, int scale);
+bool canCreateSourceDisplacement(const Map& map, size_t power);
+bool createSourceDisplacement(Map& map, size_t power);
+
 bool setSourceDisplacementDistance(Map& map, size_t row, size_t column, double distance);
+bool paintSourceDisplacementDistances(
+  Map& map, const vm::vec3d& center, double radius, double amount);
+bool levelSourceDisplacementDistances(
+  Map& map, const vm::vec3d& center, double radius, double level, double strength);
+bool smoothSourceDisplacementDistances(
+  Map& map, const vm::vec3d& center, double radius, double strength);
+bool paintSourceDisplacementAlphas(
+  Map& map, const vm::vec3d& center, double radius, double amount);
 bool setSourceDisplacementAlpha(Map& map, size_t row, size_t column, double alpha);
 bool initializeSourceDisplacementAlphas(Map& map);
 bool setSourceDisplacementOffset(
   Map& map, size_t row, size_t column, const vm::vec3d& offset);
+bool paintSourceDisplacementOffsets(
+  Map& map, const vm::vec3d& center, double radius, const vm::vec3d& vector);
 bool initializeSourceDisplacementOffsets(Map& map);
 bool canSewSourceDisplacements(const Map& map);
 bool sewSourceDisplacements(Map& map);

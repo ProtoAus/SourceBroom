@@ -109,13 +109,19 @@ class IssueBrowserModel : public QAbstractTableModel
 {
   Q_OBJECT
 private:
+  // The issues belong to the map's nodes, which free them whenever a node changes.
+  // From the moment that may have happened until setIssues brings new ones, they are
+  // not read: the rows show nothing and issues() is empty.
   std::vector<const mdl::Issue*> m_issues;
+  bool m_issuesCurrent = true;
 
 public:
   explicit IssueBrowserModel(QObject* parent);
 
   void setIssues(std::vector<const mdl::Issue*> issues);
-  const std::vector<const mdl::Issue*>& issues();
+  void forgetIssues();
+  bool issuesCurrent() const;
+  const std::vector<const mdl::Issue*>& issues() const;
 
 public: // QAbstractTableModel overrides
   int rowCount(const QModelIndex& parent) const override;

@@ -16,6 +16,37 @@
 namespace tb::mdl
 {
 using namespace test;
+TEST_CASE("Source model catalogue hides only proven geometry-free MDLs")
+{
+  auto prop = SyntheticProp{};
+  CHECK(classifySourceModelGeometry(prop.mdl) == SourceModelGeometryKind::Renderable);
+  put(prop.mdl, 152, 0); // Animated reference-pose geometry is still visible.
+  CHECK(classifySourceModelGeometry(prop.mdl) == SourceModelGeometryKind::Renderable);
+  put(prop.mdl, 232, 0);
+  put(prop.mdl, 236, 0);
+  CHECK(classifySourceModelGeometry(prop.mdl) == SourceModelGeometryKind::Empty);
+  CHECK(
+    classifySourceModelGeometry(prop.mdl.substr(0, 407))
+    == SourceModelGeometryKind::Unknown);
+  put(prop.mdl, 4, 99);
+  CHECK(classifySourceModelGeometry(prop.mdl) == SourceModelGeometryKind::Unknown);
+  put(prop.mdl, 4, 48);
+  put(prop.mdl, 232, 1);
+  put(prop.mdl, 236, 0xfffffff0);
+  CHECK(classifySourceModelGeometry(prop.mdl) == SourceModelGeometryKind::Unknown);
+  const auto blank = SyntheticBodyProp({{true, true}}, {1});
+  CHECK(classifySourceModelGeometry(blank.mdl) == SourceModelGeometryKind::Empty);
+  const auto badBase = SyntheticBodyProp({{true, true}}, {0});
+  CHECK(classifySourceModelGeometry(badBase.mdl) == SourceModelGeometryKind::Unknown);
+  const auto alternate = SyntheticBodyProp({{true, false}}, {1});
+  CHECK(
+    classifySourceModelGeometry(alternate.mdl) == SourceModelGeometryKind::Renderable);
+  auto inconsistent = blank;
+  put(inconsistent.mdl, inconsistent.models.front().front() + 80, 1);
+  CHECK(
+    classifySourceModelGeometry(inconsistent.mdl) == SourceModelGeometryKind::Unknown);
+}
+
 TEST_CASE("Source installed model winding opt-in", "[.][source][orientation]")
 {
   const auto* directory = std::getenv("SOURCEBROOM_WINDING_GAME");
@@ -118,7 +149,38 @@ TEST_CASE("SourceModelReader")
       CHECK(model.vertices[2].uv == std::array<float, 2>{0, 1});
       CHECK(model.min == std::array<float, 3>{0, 0, 0});
       CHECK(model.max == std::array<float, 3>{2, 3, 0});
+      CHECK(model.staticProp);
     }
+  }
+  SECTION("animated models read reference-pose geometry with flex and morph variants")
+  {
+    // Offsets: MDL mesh record at 644, VTX mesh flags at 72, strip group flags at 97.
+    put(prop.mdl, 152, 0);      // not compiled with $staticprop
+    put(prop.mdl, 644 + 16, 2); // two flexes on the mesh
+    put(prop.vtx, 97, 0x0f, 1); // flexed, hw-skinned, delta-flexed, suppress morph
+    const auto model = prop.read();
+    CHECK_FALSE(model.staticProp);
+    REQUIRE(model.meshes.size() == 1);
+    CHECK(model.meshes[0].indices == std::vector<uint32_t>{0, 1, 2});
+    put(prop.vtx, 72, 1, 1); // teeth render like any other mesh
+    CHECK(prop.read().meshes.size() == 1);
+    put(prop.vtx, 72, 2, 1); // eyeballs are omitted, leaving no triangles here
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
+    {
+      // Omitted, not refused: the other meshes of the model are still read.
+      auto body = SyntheticBodyProp{};
+      const auto all = body.read().meshes.size();
+      REQUIRE(all == 3);
+      put(body.vtx, body.xmeshes[0][0] + 8, 2, 1);
+      const auto withoutEye = body.read();
+      CHECK(withoutEye.meshes.size() == all - 1);
+      CHECK(withoutEye.bodyParts.size() == 2);
+    }
+    put(prop.vtx, 72, 4, 1); // unknown mesh flags still refuse
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
+    put(prop.vtx, 72, 0, 1);
+    put(prop.vtx, 97, 0x10, 1); // unknown strip group flags still refuse
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
   }
   SECTION("static bodyparts retain every model, blank choice and independent skin")
   {
@@ -229,14 +291,14 @@ TEST_CASE("SourceModelReader")
       {0, m + 80, 0},
       {0, m + 76, 0xffffffff},
       {0, mesh + 12, 5},
-      {0, mesh + 16, 1},
       {0, blank + 80, 1},
       {0, blank + 72, 1},
       {2, xm, 2},
       {2, xm + 4, 0xffffffff},
       {1, 8, 124},
       {2, 16, 124},
-      {1, 64 + 5 * 48 + 28, 0x7f800000}};
+      // A nonfinite position; a normal or texture coordinate reads as zero instead.
+      {1, 64 + 5 * 48 + 16, 0x7f800000}};
     for (const auto& mutation : mutations)
     {
       CAPTURE(mutation);
@@ -344,7 +406,6 @@ TEST_CASE("SourceModelReader")
       {2, 134, 0xffff},
       {2, 102, 0xffff},
       {1, 80, 0x7f800000},
-      {0, 152, 0},
       {0, 484, 2},
       {2, 160, 4}};
     for (const auto& mutation : mutations)
@@ -389,7 +450,7 @@ TEST_CASE("SourceModelReader")
     put(prop.mdl, 1000, 2, 2);
     CHECK_THROWS_AS(prop.read(), std::runtime_error);
   }
-  SECTION("invalid primitives, empty mesh and path traversal refuse")
+  SECTION("invalid primitives and empty meshes refuse; unusable material names fall back")
   {
     put(prop.vtx, 160, 3, 1);
     CHECK_THROWS_AS(prop.read(), std::runtime_error);
@@ -397,8 +458,98 @@ TEST_CASE("SourceModelReader")
     put(prop.vtx, 136, 0, 2);
     put(prop.vtx, 138, 0, 2);
     CHECK_THROWS_AS(prop.read(), std::runtime_error);
+    // Traversal and colon names (e.g. Black Mesa's "houndeye:houndeye1") cannot name a
+    // material, so they read as empty and only that material uses the fallback.
+    for (const auto* name : {"../xx", "a:bcd", "/../x"})
+    {
+      CAPTURE(name);
+      prop = SyntheticProp{};
+      prop.mdl.replace(808, 5, name);
+      CHECK(prop.read().meshes[0].materials == std::vector<std::string>{""});
+    }
+    // One leading separator is ignored, as in the engine.
     prop = SyntheticProp{};
-    prop.mdl.replace(808, 5, "../xx");
+    prop.mdl.replace(808, 5, R"(\META)");
+    CHECK(prop.read().meshes[0].materials == std::vector<std::string>{"meta"});
+  }
+  SECTION("extra vertex data after the tangents is ignored; subdivision refuses")
+  {
+    // CS:GO appends a second UV set to the VVD and sets MDL flag bit 26.
+    const auto expected = prop.read();
+    put(prop.mdl, 152, 16u | (1u << 26));
+    prop.vvd.append(20 + 4 * 8, '\x7f');
+    const auto model = prop.read();
+    CHECK(model.meshes[0].indices == expected.meshes[0].indices);
+    CHECK(model.vertices.size() == expected.vertices.size());
+    CHECK(model.vertices[2].uv == expected.vertices[2].uv);
+    CHECK(model.staticProp);
+    put(prop.mdl, 152, 16u | (1u << 19));
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
+  }
+  SECTION("a strip without primitive flags is a triangle list")
+  {
+    // Left 4 Dead models write 0 where other branches write 1.
+    const auto expected = prop.read().meshes[0].indices;
+    put(prop.vtx, 160, 0, 1);
+    CHECK(prop.read().meshes[0].indices == expected);
+    // Still a list: four indices are not whole triangles.
+    put(prop.vtx, 142, 4);
+    put(prop.vtx, 81, 4);
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
+  }
+  SECTION("garbage normals and texture coordinates read as zero; positions refuse")
+  {
+    // One such vertex made e.g. CS:S models/props/cs_office/chair_office unloadable.
+    const auto garbage = std::bit_cast<uint32_t>(-1.7e38f);
+    const auto nan = uint32_t{0x7fc00000};
+    put(prop.vvd, 64 + 2 * 48 + 40, garbage); // u of vertex 2
+    put(prop.vvd, 64 + 2 * 48 + 44, nan);     // v of vertex 2
+    put(prop.vvd, 64 + 1 * 48 + 28, nan);     // normal x of vertex 1
+    const auto model = prop.read();
+    CHECK(model.vertices[2].uv == std::array<float, 2>{0, 0});
+    CHECK(model.vertices[1].normal == std::array<float, 3>{0, 0, 1});
+    CHECK(model.vertices[1].uv == std::array<float, 2>{1, 0});
+    CHECK(model.meshes[0].indices == std::vector<uint32_t>{0, 1, 2});
+    put(prop.vvd, 64 + 2 * 48 + 16, garbage); // x of vertex 2
+    CHECK_THROWS_AS(prop.read(), std::runtime_error);
+  }
+  SECTION("version 49 strip records may carry two more topology fields")
+  {
+    // Portal 2 branch: 33-byte strip groups and 35-byte strips. A second strip read at
+    // the classic 27-byte stride lands inside the first one.
+    auto vtx = prop.vtx.substr(0, 73);
+    vtx.resize(243, '\0');
+    const auto group = size_t{73};
+    put(vtx, group, 4);        // vertices
+    put(vtx, group + 4, 40);   // at 113
+    put(vtx, group + 8, 6);    // indices
+    put(vtx, group + 12, 80);  // at 153
+    put(vtx, group + 16, 2);   // strips
+    put(vtx, group + 20, 100); // at 173
+    for (size_t i = 0; i < 4; ++i)
+    {
+      put(vtx, 113 + 9 * i + 4, uint32_t(i), 2);
+    }
+    for (const auto& [at, index] : std::vector<std::pair<size_t, uint32_t>>{
+           {0, 0}, {1, 1}, {2, 2}, {3, 2}, {4, 1}, {5, 3}})
+    {
+      put(vtx, 153 + 2 * at, index, 2);
+    }
+    for (size_t strip = 0; strip < 2; ++strip)
+    {
+      const auto record = 173 + 35 * strip;
+      put(vtx, record, 3);
+      put(vtx, record + 4, uint32_t(3 * strip));
+      put(vtx, record + 8, 4);
+      put(vtx, record + 18, 1, 1);
+    }
+    prop.vtx = vtx;
+    put(prop.mdl, 4, 49);
+    const auto model = prop.read();
+    REQUIRE(model.meshes.size() == 1);
+    CHECK(model.meshes[0].indices == std::vector<uint32_t>{0, 1, 2, 2, 1, 3});
+    // Earlier versions never have the longer records.
+    put(prop.mdl, 4, 48);
     CHECK_THROWS_AS(prop.read(), std::runtime_error);
   }
   SECTION("owned geometry survives input destruction")

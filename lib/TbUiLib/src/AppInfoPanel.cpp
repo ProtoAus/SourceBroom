@@ -45,11 +45,11 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
   auto* appIcon = new QLabel{};
   appIcon->setPixmap(appIconImage);
 
-  auto* appName = new QLabel{tr("TrenchBroom")};
+  auto* appName = new QLabel{tr("SourceBroom")};
   setHeaderStyle(appName);
 
   auto* appLine = new BorderLine{};
-  auto* appClaim = new QLabel{tr("Level Editor")};
+  auto* appClaim = new QLabel{tr("Source 1 VMF Editor (alpha)")};
 
   auto version = new ClickableLabel{tr("Version %1").arg(getBuildVersion())};
   auto build = new ClickableLabel{tr("Build %1").arg(getBuildIdStr())};
@@ -70,7 +70,7 @@ AppInfoPanel::AppInfoPanel(AppController& appController, QWidget* parent)
   connect(build, &ClickableLabel::clicked, this, &AppInfoPanel::versionInfoClicked);
   connect(qtVersion, &ClickableLabel::clicked, this, &AppInfoPanel::versionInfoClicked);
 
-  auto* updateIndicator = appController.updater().createUpdateIndicator();
+  auto* updateIndicator = appController.updater().createUpdateIndicator(this);
   setInfoStyle(updateIndicator);
 
   auto* versionLayout = new QHBoxLayout{};

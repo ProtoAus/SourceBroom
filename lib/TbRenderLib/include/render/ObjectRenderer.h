@@ -101,6 +101,7 @@ public: // configuration
   void setTransparencyAlpha(float transparencyAlpha);
 
   void setShowEntityAngles(bool showAngles);
+  void setShowEntityHelpers(bool showHelpers);
   void setEntityAngleColor(const Color& color);
 
   void setOverrideGroupColors(bool overrideGroupColors);
@@ -110,6 +111,7 @@ public: // configuration
   void setEntityBoundsColor(const Color& color);
 
   void setShowBrushEdges(bool showBrushEdges);
+  void setShowDisplacementTriangles(bool showDisplacementTriangles);
   void setBrushFaceColor(const Color& brushFaceColor);
   void setBrushEdgeColor(const Color& brushEdgeColor);
 

@@ -24,6 +24,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <shared_mutex>
 #include <vector>
 
@@ -71,6 +72,8 @@ public:
   Result<void> reload() override;
 
   PathInfo pathInfo(const std::filesystem::path& path) const override;
+  Result<PathInfo> queryPathInfo(
+    const std::filesystem::path& path, std::stop_token stopToken) const override;
   const FileSystemMetadata* metadata(
     const std::filesystem::path& path, const std::string& key) const override;
 
@@ -80,10 +83,30 @@ public:
   void unmountAll();
 
 protected:
+  enum class QueryPhase
+  {
+    BeforeLock,
+    EnumerateMount,
+    MergePath
+  };
+  // Synchronous observer for explicit-token queries only. May count, signal or request
+  // stop, but must not reenter filesystem methods; it may run under filesystem locks.
+  virtual void doQueryProgress(QueryPhase phase) const;
+
+  Result<std::vector<std::filesystem::path>> doFind(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::stop_token stopToken) const override;
   Result<std::vector<std::filesystem::path>> doFind(
     const std::filesystem::path& path, const TraversalMode& traversalMode) const override;
   Result<std::shared_ptr<File>> doOpenFile(
     const std::filesystem::path& path) const override;
+
+private:
+  Result<std::vector<std::filesystem::path>> findMountedPaths(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::optional<std::stop_token> stopToken) const;
 };
 
 class WritableVirtualFileSystem : public WritableFileSystem
@@ -104,10 +127,16 @@ public:
   Result<void> reload() override;
 
   PathInfo pathInfo(const std::filesystem::path& path) const override;
+  Result<PathInfo> queryPathInfo(
+    const std::filesystem::path& path, std::stop_token stopToken) const override;
   const FileSystemMetadata* metadata(
     const std::filesystem::path& path, const std::string& key) const override;
 
 private:
+  Result<std::vector<std::filesystem::path>> doFind(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::stop_token stopToken) const override;
   Result<std::vector<std::filesystem::path>> doFind(
     const std::filesystem::path& path, const TraversalMode& traversalMode) const override;
   Result<std::shared_ptr<File>> doOpenFile(

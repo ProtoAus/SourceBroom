@@ -42,7 +42,6 @@
 #include "kd/path_hash.h"
 #include "kd/path_utils.h"
 #include "kd/ranges/as_rvalue_view.h"
-#include "kd/ranges/chunk_by_view.h"
 #include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/result.h"
@@ -57,6 +56,8 @@
 #include <algorithm>
 #include <ranges>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace tb::mdl
 {
@@ -87,42 +88,68 @@ bool shouldExclude(
 }
 
 Result<std::vector<std::filesystem::path>> findTexturePaths(
-  const fs::FileSystem& fs, const MaterialConfig& materialConfig)
+  const fs::FileSystem& fs,
+  const MaterialConfig& materialConfig,
+  const std::stop_token stopToken)
 {
-  return fs.find(
-           materialConfig.root,
-           fs::TraversalMode::Recursive,
-           fs::makeExtensionPathMatcher(materialConfig.extensions))
-         | kdl::transform([&](auto paths) {
-             return paths | std::views::filter([&](const auto& path) {
-                      return !shouldExclude(
-                        path.stem().string(), materialConfig.excludes);
-                    })
-                    | kdl::views::as_rvalue | kdl::ranges::to<std::vector>();
+  const auto matcher = fs::makeExtensionPathMatcher(materialConfig.extensions);
+  return (stopToken.stop_possible()
+            ? fs.find(
+                materialConfig.root, fs::TraversalMode::Recursive, matcher, stopToken)
+            : fs.find(materialConfig.root, fs::TraversalMode::Recursive, matcher))
+         | kdl::and_then([&](auto paths) -> Result<std::vector<std::filesystem::path>> {
+             auto filtered = std::vector<std::filesystem::path>{};
+             for (auto& path : paths)
+             {
+               if (stopToken.stop_requested())
+               {
+                 return Error{"Material catalogue indexing cancelled"};
+               }
+               if (!shouldExclude(path.stem().string(), materialConfig.excludes))
+               {
+                 filtered.push_back(std::move(path));
+               }
+             }
+             return filtered;
            });
 }
 
 Result<std::vector<std::filesystem::path>> findAllMaterialPaths(
   const fs::FileSystem& fs,
   const MaterialConfig& materialConfig,
-  const std::vector<Quake3Shader>& shaders)
+  const std::vector<Quake3Shader>& shaders,
+  const std::stop_token stopToken)
 {
-  return findTexturePaths(fs, materialConfig)
-         | kdl::transform([&](const auto& texturePaths) {
+  return findTexturePaths(fs, materialConfig, stopToken)
+         | kdl::and_then(
+           [&](const auto& texturePaths) -> Result<std::vector<std::filesystem::path>> {
              auto pathStemToPath = std::unordered_map<
                std::filesystem::path,
                std::filesystem::path,
                kdl::path_hash>{};
              for (const auto& texturePath : texturePaths)
              {
+               if (stopToken.stop_requested())
+               {
+                 return Error{"Material catalogue indexing cancelled"};
+               }
                pathStemToPath[kdl::path_remove_extension(texturePath)] = texturePath;
              }
              for (const auto& shader : shaders)
              {
+               if (stopToken.stop_requested())
+               {
+                 return Error{"Material catalogue indexing cancelled"};
+               }
                pathStemToPath[shader.shaderPath] = shader.shaderPath;
              }
-             return kdl::vec_sort(
+             auto sorted = kdl::vec_sort(
                pathStemToPath | std::views::values | kdl::ranges::to<std::vector>());
+             if (stopToken.stop_requested())
+             {
+               return Error{"Material catalogue indexing cancelled"};
+             }
+             return sorted;
            });
 }
 
@@ -322,20 +349,22 @@ std::string materialCollectionName(
   const std::filesystem::path& materialPath)
 {
   const auto prefixLength = kdl::path_length(materialConfig.root);
-  if (const auto collectionPath =
-        kdl::path_clip(materialPath, prefixLength).parent_path();
-      !collectionPath.empty())
+  if (
+    const auto collectionPath = kdl::path_clip(materialPath, prefixLength).parent_path();
+    !collectionPath.empty())
   {
     // If the file was loaded from a subdirectory of the root, use the parent path.
     return materialPath.parent_path().generic_string();
   }
 
-  if (const auto* metadata =
-        fs.metadata(materialPath, fs::FileSystemMetadataKeys::ImageFilePath);
-      metadata && std::holds_alternative<std::filesystem::path>(*metadata))
+  if (
+    const auto* metadata =
+      fs.metadata(materialPath, fs::FileSystemMetadataKeys::ImageFilePath);
+    metadata && std::holds_alternative<std::filesystem::path>(*metadata))
   {
-    if (const auto imageFileName = std::get<std::filesystem::path>(*metadata).filename();
-        kdl::path_has_extension(kdl::path_to_lower(imageFileName), ".wad"))
+    if (
+      const auto imageFileName = std::get<std::filesystem::path>(*metadata).filename();
+      kdl::path_has_extension(kdl::path_to_lower(imageFileName), ".wad"))
     {
       // If the texture was loaded from a WAD file, use the WAD file name as the
       // collection name.
@@ -350,34 +379,43 @@ std::string materialCollectionName(
 std::vector<gl::MaterialCollection> groupMaterialsIntoCollections(
   std::vector<gl::Material> materials)
 {
-  // Natural comparison folds case and skips whitespace, so distinct names such as
-  // "base 1.wad" and "base1.wad" can compare equal. string_less_natural breaks such
-  // ties by exact name, which keeps equal collection names adjacent. Otherwise, the
-  // chunk_by below could split one collection into several.
-  std::ranges::sort(
-    materials, kdl::ci::string_less_natural{}, &gl::Material::collectionName);
+  // Group by exact collection name, then order only the distinct names. Sorting every
+  // Material object by natural, case-folding comparison dominated catalogue building
+  // for large Source games (tens of thousands of materials in a few thousand folders).
+  auto indicesByName = std::unordered_map<std::string, std::vector<size_t>>{};
+  for (size_t i = 0; i < materials.size(); ++i)
+  {
+    indicesByName[materials[i].collectionName()].push_back(i);
+  }
 
-  return materials | kdl::views::chunk_by([&](const auto& lhs, const auto& rhs) {
-           return lhs.collectionName() == rhs.collectionName();
-         })
-         | std::views::transform([&](auto groupedMaterials) {
-             contract_assert(!groupedMaterials.empty());
+  auto names = std::vector<std::string>{};
+  names.reserve(indicesByName.size());
+  for (const auto& [name, indices] : indicesByName)
+  {
+    names.push_back(name);
+  }
+  // Natural comparison folds case, so distinct names such as "Base1.wad" and
+  // "base1.wad" compare equal. string_less_natural breaks such ties by exact name, so
+  // every distinct name keeps its own collection.
+  std::ranges::sort(names, kdl::ci::string_less_natural{});
 
-             auto materialCollectionName = groupedMaterials.front().collectionName();
-
-             auto materialsForCollection = std::vector<gl::Material>(
-               std::move_iterator{groupedMaterials.begin()},
-               std::move_iterator{groupedMaterials.end()});
-
-             materialsForCollection = kdl::vec_sort(
-               std::move(materialsForCollection), [&](const auto& lhs, const auto& rhs) {
-                 return lhs.relativePath() < rhs.relativePath();
-               });
-
-             return gl::MaterialCollection{
-               std::move(materialCollectionName), std::move(materialsForCollection)};
-           })
-         | kdl::ranges::to<std::vector>();
+  auto result = std::vector<gl::MaterialCollection>{};
+  result.reserve(names.size());
+  for (auto& name : names)
+  {
+    auto& indices = indicesByName.at(name);
+    std::ranges::stable_sort(indices, [&](const auto lhs, const auto rhs) {
+      return materials[lhs].relativePath() < materials[rhs].relativePath();
+    });
+    auto materialsForCollection = std::vector<gl::Material>{};
+    materialsForCollection.reserve(indices.size());
+    for (const auto index : indices)
+    {
+      materialsForCollection.push_back(std::move(materials[index]));
+    }
+    result.emplace_back(std::move(name), std::move(materialsForCollection));
+  }
+  return result;
 }
 
 } // namespace
@@ -400,13 +438,64 @@ Result<gl::Material> loadMaterial(
             : loadTextureMaterial(
                 materialPath, fs, materialConfig, createResource, palette))
          | kdl::transform([&](auto material) {
-             fs.makeAbsolute(materialPath)
-               | kdl::transform([&](auto absPath) { material.setAbsolutePath(absPath); })
-               | kdl::or_else([](auto) { return kdl::void_success; });
+             // Like the texture loader, the resolver relies on the file system outliving
+             // the catalogue.
+             material.setAbsolutePathResolver([&fs, materialPath](const bool mount) {
+               if (mount)
+               {
+                 // A packed file reports the archive that holds it.
+                 const auto* archive =
+                   fs.metadata(materialPath, fs::FileSystemMetadataKeys::ImageFilePath);
+                 if (archive && std::holds_alternative<std::filesystem::path>(*archive))
+                 {
+                   return std::get<std::filesystem::path>(*archive);
+                 }
+               }
+               return fs.makeAbsolute(materialPath)
+                      | kdl::value_or(std::filesystem::path{});
+             });
              material.setRelativePath(materialPath);
              material.setCollectionName(
                materialCollectionName(fs, materialConfig, materialPath));
              return material;
+           });
+}
+
+Result<PreparedSourceMaterialPaths> discoverSourceMaterialPaths(
+  const fs::FileSystem& fs, const MaterialConfig& config, const std::stop_token stopToken)
+{
+  if (!config.shaderSearchPath.empty() || !config.palette.empty())
+  {
+    return Error{"Background Source refresh does not support shaders or palettes"};
+  }
+  if (stopToken.stop_requested())
+  {
+    return Error{"Material catalogue indexing cancelled"};
+  }
+  // Supplying a live token opts into error-propagating queries, even when the
+  // caller has no cancellation source (e.g. a synchronous parity test).
+  auto source = std::stop_source{};
+  const auto token = stopToken.stop_possible() ? stopToken : source.get_token();
+  return findAllMaterialPaths(fs, config, {}, token) | kdl::transform([&](auto paths) {
+           return PreparedSourceMaterialPaths{config, std::move(paths)};
+         });
+}
+
+Result<std::vector<gl::MaterialCollection>> loadPreparedSourceMaterialCollections(
+  const fs::FileSystem& fs,
+  const PreparedSourceMaterialPaths& prepared,
+  const gl::CreateTextureResource& createResource)
+{
+  if (!prepared.config.shaderSearchPath.empty() || !prepared.config.palette.empty())
+  {
+    return Error{"Background Source refresh does not support shaders or palettes"};
+  }
+  return prepared.paths | std::views::transform([&](const auto& path) {
+           return loadMaterial(
+             fs, prepared.config, path, createResource, {}, std::nullopt);
+         })
+         | kdl::fold | kdl::transform([](auto materials) {
+             return groupMaterialsIntoCollections(std::move(materials));
            });
 }
 
@@ -415,8 +504,14 @@ Result<std::vector<gl::MaterialCollection>> loadMaterialCollections(
   const MaterialConfig& materialConfig,
   const gl::CreateTextureResource& createResource,
   kdl::task_manager& taskManager,
-  Logger& logger)
+  Logger& logger,
+  std::stop_token stopToken,
+  const bool cancellableQueries)
 {
+  if (stopToken.stop_requested())
+  {
+    return Error{"Material catalogue indexing cancelled"};
+  }
   return loadShaders(fs, materialConfig, taskManager, logger)
          | kdl::transform([&](auto shaders) {
              return shaders | std::views::filter([&](const auto& shader) {
@@ -426,10 +521,20 @@ Result<std::vector<gl::MaterialCollection>> loadMaterialCollections(
            })
          | kdl::join(loadPalette(fs, materialConfig))
          | kdl::and_then([&](auto shaders, auto palette) {
-             return findAllMaterialPaths(fs, materialConfig, shaders)
+             return findAllMaterialPaths(
+                      fs,
+                      materialConfig,
+                      shaders,
+                      cancellableQueries ? stopToken : std::stop_token{})
                     | kdl::and_then([&](const auto& materialPaths) {
                         return materialPaths
-                               | std::views::transform([&](const auto& materialPath) {
+                               | std::views::transform(
+                                 [&](const auto& materialPath) -> Result<gl::Material> {
+                                   if (stopToken.stop_requested())
+                                   {
+                                     return Error{
+                                       "Material catalogue indexing cancelled"};
+                                   }
                                    return loadMaterial(
                                      fs,
                                      materialConfig,

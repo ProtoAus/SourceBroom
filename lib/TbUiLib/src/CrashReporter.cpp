@@ -19,13 +19,17 @@
 
 #include "ui/CrashReporter.h"
 
+#include <QApplication>
 #include <QStandardPaths>
+#include <QThread>
 #include <QtSystemDetection>
 
 #include "fs/DiskIO.h"
 #include "fs/PathInfo.h"
 #include "gl/GlManager.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
+#include "mdl/WorldNode.h"
 #include "ui/AppController.h"
 #include "ui/CrashDialog.h"
 #include "ui/GetVersion.h"
@@ -43,8 +47,10 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <sstream>
 
@@ -59,7 +65,7 @@ namespace
 
 AppController* appControllerForCrashReporter = nullptr;
 bool crashReporterGuiEnabled = true;
-bool crashReporterIsReportingCrash = false;
+std::atomic_bool crashReporterIsReportingCrash = false;
 
 const MapDocument* topDocument()
 {
@@ -87,8 +93,8 @@ std::string makeCrashReport(const auto& stacktrace, const auto& reason)
   ss << "GL_RENDERER:\t" << glInfo.renderer << std::endl;
   ss << "GL_VERSION:\t" << glInfo.version << std::endl;
 
-  ss << "TrenchBroom Version:\t" << getBuildVersion().toStdString() << std::endl;
-  ss << "TrenchBroom Build:\t" << getBuildIdStr().toStdString() << std::endl;
+  ss << "SourceBroom Version:\t" << getBuildVersion().toStdString() << std::endl;
+  ss << "SourceBroom Build:\t" << getBuildIdStr().toStdString() << std::endl;
 
   ss << "Reason:\t" << reason << std::endl;
 
@@ -98,20 +104,20 @@ std::string makeCrashReport(const auto& stacktrace, const auto& reason)
 }
 
 // returns the empty path for unsaved maps, or if we can't determine the current map
-std::filesystem::path savedMapPath()
+std::filesystem::path savedMapPath(const MapDocument* document)
 {
-  const auto* document = topDocument();
   return document ? document->map().path() : std::filesystem::path{};
 }
 
-std::filesystem::path crashReportBasePath()
+std::filesystem::path crashReportBasePath(const MapDocument* document)
 {
-  const auto mapPath = savedMapPath();
-  const auto crashLogPath = !mapPath.empty()
-                              ? mapPath.parent_path() / mapPath.stem() += "-crash.txt"
-                              : pathFromQString(QStandardPaths::writableLocation(
-                                  QStandardPaths::DocumentsLocation))
-                                  / "trenchbroom-crash.txt";
+  const auto mapPath = savedMapPath(document);
+  const auto crashLogPath =
+    !mapPath.empty()
+      ? mapPath.parent_path() / mapPath.stem() += "-crash.txt"
+      : pathFromQString(
+          QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+          / "sourcebroom-crash.txt";
 
   // ensure it doesn't exist
   auto index = 0;
@@ -131,7 +137,7 @@ std::filesystem::path crashReportBasePath()
   const cpptrace::stacktrace& stacktrace, const std::string& reason)
 {
   // just abort if we reenter reportCrashAndExit (i.e. if it crashes)
-  if (std::exchange(crashReporterIsReportingCrash, true))
+  if (crashReporterIsReportingCrash.exchange(true))
   {
     std::abort();
   }
@@ -140,7 +146,10 @@ std::filesystem::path crashReportBasePath()
   const auto report = makeCrashReport(stacktrace, reason);
 
   // write it to the crash log file
-  const auto basePath = crashReportBasePath();
+  // A background-thread fatal error must not inspect mutable GUI/map state.
+  const auto onGuiThread = qApp && QThread::currentThread() == qApp->thread();
+  const auto* document = onGuiThread ? topDocument() : nullptr;
+  const auto basePath = crashReportBasePath(document);
 
   // ensure the containing directory exists
   fs::Disk::createDirectory(basePath.parent_path()) | kdl::transform([&](auto) {
@@ -155,14 +164,26 @@ std::filesystem::path crashReportBasePath()
       std::cerr << "could not write crash log: " << e.msg << std::endl;
     });
 
-    // save the map
-    if (const auto* document = topDocument())
+    // Preserve the local diagnostics even if native recovery serialization refuses.
+    if (document)
     {
-      document->map().saveTo(mapPath) | kdl::transform([&]() {
-        std::cerr << "wrote map to " << mapPath.string() << std::endl;
-      }) | kdl::transform_error([](const auto& e) {
-        std::cerr << "could not write map: " << e.msg << std::endl;
-      });
+      if (document->map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+      {
+        mapPath.replace_extension(".vmf");
+      }
+      try
+      {
+        document->map().saveTo(mapPath) | kdl::transform([&]() {
+          std::cerr << "wrote recovery map to " << mapPath.string() << std::endl;
+        }) | kdl::transform_error([&](const auto& e) {
+          std::cerr << "could not write recovery map: " << e.msg << std::endl;
+          mapPath.clear();
+        });
+      }
+      catch (...)
+      {
+        mapPath.clear();
+      }
     }
     else
     {
@@ -176,7 +197,7 @@ std::filesystem::path crashReportBasePath()
       logPath = std::filesystem::path{};
     }
 
-    if (crashReporterGuiEnabled)
+    if (crashReporterGuiEnabled && onGuiThread)
     {
       auto dialog = CrashDialog{reason, reportPath, mapPath, logPath};
       dialog.exec();
@@ -212,6 +233,30 @@ void CrashHandler(const int /* signum */)
 CrashReporter::CrashReporter(AppController& appController)
 {
   appControllerForCrashReporter = &appController;
+  // abort/terminate can bypass Windows' unhandled-exception filter. Save a local
+  // report and offer explicit sharing; never upload user maps or logs automatically.
+  std::set_terminate([] {
+    auto reason = std::string{"Unhandled C++ exception / termination"};
+    if (const auto exception = std::current_exception())
+    {
+      try
+      {
+        std::rethrow_exception(exception);
+      }
+      catch (const std::exception& e)
+      {
+        reason += std::string{": "} + e.what();
+      }
+      catch (...)
+      {
+      }
+    }
+    tb::ui::reportCrashAndExit(cpptrace::generate_trace(), reason);
+  });
+  std::signal(SIGABRT, [](int) {
+    tb::ui::reportCrashAndExit(
+      cpptrace::generate_trace(), "Process aborted (assertion or fatal error)");
+  });
 
 #if defined(Q_OS_WIN) && defined(_MSC_VER)
   // with MSVC, set our own handler for segfaults so we can access the context

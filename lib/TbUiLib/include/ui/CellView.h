@@ -47,6 +47,7 @@ private:
   bool m_layoutInitialized = false;
 
   bool m_valid = false;
+  bool m_skipHiddenResizePaint = false;
 
   QScrollBar* m_scrollBar = nullptr;
   QPoint m_lastMousePos;
@@ -121,6 +122,9 @@ private:
 
   virtual void doInitLayout(Layout& layout) = 0;
   virtual void doReloadLayout(Layout& layout) = 0;
+  // A layout may borrow pointers into data that can be replaced before this view
+  // hears about it. Returning false rebuilds the layout before any access to it.
+  virtual bool doLayoutIsCurrent() const;
   virtual void doClear();
   virtual void doRender(gl::Gl& gl, Layout& layout, float y, float height) = 0;
   virtual void doLeftClick(Layout& layout, float x, float y);

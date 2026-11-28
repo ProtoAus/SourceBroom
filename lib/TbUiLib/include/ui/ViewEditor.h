@@ -94,12 +94,14 @@ private:
   EntityDefinitionCheckBoxList* m_entityDefinitionCheckBoxList = nullptr;
 
   QCheckBox* m_showBrushesCheckBox = nullptr;
+  QCheckBox* m_showDisplacementBrushSidesCheckBox = nullptr;
   std::vector<std::pair<mdl::TagType::Type, QCheckBox*>> m_tagCheckBoxes;
 
   QCheckBox* m_showPatchesCheckBox = nullptr;
 
   QButtonGroup* m_renderModeRadioGroup = nullptr;
   QCheckBox* m_shadeFacesCheckBox = nullptr;
+  QCheckBox* m_lightmapScaleCheckBox = nullptr;
   QCheckBox* m_showFogCheckBox = nullptr;
   QCheckBox* m_showEdgesCheckBox = nullptr;
 
@@ -146,6 +148,7 @@ private:
   void showPointEntitiesChanged(bool checked);
   void showPointEntityModelsChanged(bool checked);
   void showBrushesChanged(bool checked);
+  void showDisplacementBrushSidesChanged(bool checked);
   void showTagChanged(bool checked, mdl::TagType::Type tagType);
   void showPatchesChanged(bool checked);
   void faceRenderModeChanged(int id);

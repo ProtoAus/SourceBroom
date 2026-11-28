@@ -19,6 +19,8 @@
 
 #include "mdl/LoadVtfTexture.h"
 
+#include "DecodeBc7.h"
+
 #include "fs/Reader.h"
 #include "fs/ReaderException.h"
 #include "gl/Texture.h"
@@ -29,6 +31,9 @@
 #include <miniz.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <vector>
 #ifdef TB_SOURCE_VTF_ZSTD
@@ -41,6 +46,45 @@ namespace
 {
 // Packed VTF words are little endian, with the first named channel in the low
 // bits. Expand sub-byte UNORM channels by bit replication (no color-space change).
+// Decodes a BC7 mip of w x h texels into tightly packed RGBA8.
+void decodeBc7Image(
+  const unsigned char* input, unsigned char* output, const size_t w, const size_t h)
+{
+  unsigned char texels[64];
+  for (size_t by = 0; by < (h + 3) / 4; ++by)
+  {
+    for (size_t bx = 0; bx < (w + 3) / 4; ++bx, input += 16)
+    {
+      bc7::decodeBlock(input, texels);
+      for (size_t t = 0; t < 16; ++t)
+      {
+        const auto x = bx * 4 + t % 4;
+        const auto y = by * 4 + t / 4;
+        if (x < w && y < h)
+        {
+          std::copy_n(texels + 4 * t, 4, output + 4 * (y * w + x));
+        }
+      }
+    }
+  }
+}
+
+float halfToFloat(const unsigned int half)
+{
+  const auto sign = (half & 0x8000u) ? -1.0f : 1.0f;
+  const auto exponent = static_cast<int>((half >> 10) & 0x1fu);
+  const auto mantissa = static_cast<float>(half & 0x3ffu);
+  if (exponent == 0)
+  {
+    return sign * std::ldexp(mantissa, -24);
+  }
+  if (exponent == 31)
+  {
+    return mantissa == 0.0f ? sign * std::numeric_limits<float>::infinity() : 0.0f;
+  }
+  return sign * std::ldexp(1024.0f + mantissa, exponent - 25);
+}
+
 void convertVtfPixels(
   const unsigned char* input,
   unsigned char* output,
@@ -84,6 +128,34 @@ void convertVtfPixels(
       r = g = b = 255;
       a = input[0];
       break;
+    case 22: // UV88
+      r = static_cast<unsigned char>(
+        static_cast<int>(std::bit_cast<int8_t>(input[0])) + 128);
+      g = static_cast<unsigned char>(
+        static_cast<int>(std::bit_cast<int8_t>(input[1])) + 128);
+      b = 255;
+      break;
+    case 24: // RGBA16161616F, linear HDR (e.g. Black Mesa sky faces)
+    case 25: // RGBA16161616
+    {
+      const auto channel = [&](const size_t c) -> unsigned int {
+        const auto word = static_cast<unsigned int>(input[2 * c])
+                          | (static_cast<unsigned int>(input[2 * c + 1]) << 8);
+        if (format == 25)
+        {
+          return word >> 8;
+        }
+        // Preview: clamp linear radiance to [0, 1], then encode for display.
+        const auto linear = std::clamp(halfToFloat(word), 0.0f, 1.0f);
+        const auto value = c == 3 ? linear : std::pow(linear, 1.0f / 2.2f);
+        return static_cast<unsigned int>(value * 255.0f + 0.5f);
+      };
+      r = channel(0);
+      g = channel(1);
+      b = channel(2);
+      a = channel(3);
+      break;
+    }
     case 9:  // RGB888_BLUESCREEN
     case 10: // BGR888_BLUESCREEN
       r = input[format == 9 ? 0 : 2];
@@ -133,7 +205,9 @@ bool isVtfTexture(const std::filesystem::path& path)
   return kdl::path_to_lower(path.extension()) == ".vtf";
 }
 Result<gl::Texture> loadVtfTexture(
-  fs::Reader& reader, const std::optional<size_t> decodedByteBudget)
+  fs::Reader& reader,
+  const std::optional<size_t> decodedByteBudget,
+  const bool firstImagePreview)
 {
   try
   {
@@ -152,11 +226,14 @@ Result<gl::Texture> loadVtfTexture(
     const auto height = reader.readSize<uint16_t>();
     const auto flags = reader.readUnsignedInt<uint32_t>();
     const auto frames = reader.readSize<uint16_t>();
+    const auto firstFrame = reader.readSize<uint16_t>();
+    const auto faces =
+      (flags & 0x4000) ? (minor < 5 && firstFrame != 0xffff ? 7u : 6u) : 1u;
     if (!width || !height || width > 16384 || height > 16384)
     {
       return Error{"Invalid VTF dimensions"};
     }
-    if (frames != 1 || (flags & 0x4000))
+    if ((!firstImagePreview && (frames != 1 || faces != 1)) || !frames || frames > 2048)
     {
       return Error{"Unsupported animated or cubemap VTF"};
     }
@@ -179,9 +256,9 @@ Result<gl::Texture> loadVtfTexture(
     {
       return Error{"Invalid VTF mip count"};
     }
-    if (format == 70 || format == 71)
+    if (format == 71)
     {
-      return Error{"Unsupported VTF BC7/BC6H image format"};
+      return Error{"Unsupported VTF BC6H image format"};
     }
     GLenum glFormat = 0;
     size_t bytes = 0;
@@ -222,7 +299,13 @@ Result<gl::Texture> loadVtfTexture(
     case 18: // BGRX5551
     case 19: // BGRA4444
     case 21: // BGRA5551
+    case 22: // UV88, signed tangent components (editor preview).
       bytes = 2;
+      convert = true;
+      break;
+    case 24: // RGBA16161616F
+    case 25: // RGBA16161616
+      bytes = 8;
       convert = true;
       break;
     case 5: // I8
@@ -242,6 +325,10 @@ Result<gl::Texture> loadVtfTexture(
     case 15:
       glFormat = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
       block = 16;
+      break;
+    case 70: // BC7 (Strata, Hammer++ icons): decoded to RGBA, not uploaded as BPTC.
+      block = 16;
+      convert = true;
       break;
     default:
       return Error{"Unsupported VTF image format: " + std::to_string(format)};
@@ -383,17 +470,26 @@ Result<gl::Texture> loadVtfTexture(
         {
           return Error{"Invalid VTF AXC Deflate strength"};
         }
-        if (length != 4 + 4 * mips)
+        // One independently compressed entry per image, ordered like uncompressed
+        // VTF payloads: smallest mip first, then frame, then face (e.g. Momentum's
+        // animated dev/water_normal has 9 mips x 29 frames).
+        const auto entries = mips * frames * faces;
+        if (length != 4 + 4 * entries)
         {
           return Error{"Invalid VTF AXC mip size table"};
         }
-        for (size_t i = 0; i < mips; ++i)
+        for (size_t i = 0; i < entries; ++i)
         {
           compressedSizes.push_back(reader.readSize<uint32_t>());
         }
       }
     }
 
+    const auto imagesPerMip = frames * faces;
+    // Compressed size of one image, indexed by stored mip (0 = smallest) and image.
+    const auto compressedSize = [&](const size_t storedMip, const size_t image) {
+      return compressedSizes[storedMip * imagesPerMip + image];
+    };
     // Validate every input range and the entire output budget before allocating
     // pixel buffers. Reader subreaders alone do not validate their length.
     constexpr size_t MaxImageBytes = 256 * 1024 * 1024;
@@ -407,11 +503,11 @@ Result<gl::Texture> loadVtfTexture(
       const auto w = std::max(size_t{1}, width >> i);
       const auto h = std::max(size_t{1}, height >> i);
       const auto encodedSize = size(w, h);
-      if (encodedSize > MaxImageBytes - totalEncoded)
+      if (encodedSize > (MaxImageBytes - totalEncoded) / imagesPerMip)
       {
         return Error{"VTF exceeds 256 MiB encoded image budget"};
       }
-      totalEncoded += encodedSize;
+      totalEncoded += encodedSize * imagesPerMip;
       encodedMipSizes[i] = encodedSize;
       const auto outputSize = convert ? w * h * 4 : encodedSize;
       if (outputSize > MaxImageBytes - totalOutput)
@@ -420,12 +516,16 @@ Result<gl::Texture> loadVtfTexture(
       }
       totalOutput += outputSize;
       mipSizes[i] = outputSize;
-      const auto inputSize = method ? compressedSizes[mips - 1 - i] : encodedSize;
-      if (!inputSize || inputSize > MaxImageBytes || inputSize > remaining)
+      for (size_t image = 0; image < (method ? imagesPerMip : 1); ++image)
       {
-        return Error{"Truncated or oversized VTF mip payload"};
+        const auto inputSize =
+          method ? compressedSize(mips - 1 - i, image) : encodedSize * imagesPerMip;
+        if (!inputSize || inputSize > MaxImageBytes || inputSize > remaining)
+        {
+          return Error{"Truncated or oversized VTF mip payload"};
+        }
+        remaining -= inputSize;
       }
-      remaining -= inputSize;
     }
 
     if (decodedByteBudget && totalOutput > *decodedByteBudget)
@@ -447,12 +547,19 @@ Result<gl::Texture> loadVtfTexture(
       if (!method)
       {
         reader.read(destination, destinationSize);
+        // Decode frame/face zero, validating and skipping all other images per mip.
+        reader.seekForward(destinationSize * (imagesPerMip - 1));
       }
       else
       {
-        const auto inputSize = compressedSizes[mips - 1 - i];
+        // Decode frame/face zero; the other images' sizes were validated above.
+        const auto inputSize = compressedSize(mips - 1 - i, 0);
         auto input = std::vector<unsigned char>(inputSize);
         reader.read(input.data(), input.size());
+        for (size_t image = 1; image < imagesPerMip; ++image)
+        {
+          reader.seekForward(compressedSize(mips - 1 - i, image));
+        }
         if (method == 8)
         {
           auto outputSize = static_cast<mz_ulong>(destinationSize);
@@ -482,7 +589,15 @@ Result<gl::Texture> loadVtfTexture(
         }
 #endif
       }
-      if (convert)
+      if (convert && format == 70)
+      {
+        decodeBc7Image(
+          encoded.data(),
+          buffers[i].data(),
+          std::max(size_t{1}, width >> i),
+          std::max(size_t{1}, height >> i));
+      }
+      else if (convert)
       {
         convertVtfPixels(
           encoded.data(), buffers[i].data(), destinationSize / bytes, format, bytes);
@@ -500,5 +615,28 @@ Result<gl::Texture> loadVtfTexture(
   {
     return Error{e.what()};
   }
+}
+
+gl::Texture makeSourceSolidColorTexture(const std::array<float, 3>& color)
+{
+  constexpr auto Size = size_t{4};
+  auto pixels = gl::TextureBuffer{Size * Size * 4};
+  const auto channel = [&](const size_t i) {
+    return static_cast<unsigned char>(std::clamp(color[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+  };
+  for (size_t i = 0; i < pixels.size(); i += 4)
+  {
+    pixels.data()[i] = channel(0);
+    pixels.data()[i + 1] = channel(1);
+    pixels.data()[i + 2] = channel(2);
+    pixels.data()[i + 3] = 255;
+  }
+  return gl::Texture{
+    Size,
+    Size,
+    RgbaF{color[0], color[1], color[2], 1.0f},
+    GL_RGBA,
+    gl::NoEmbeddedDefaults{},
+    std::move(pixels)};
 }
 } // namespace tb::mdl

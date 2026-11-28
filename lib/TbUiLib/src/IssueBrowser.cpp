@@ -84,6 +84,26 @@ void IssueBrowser::connectObservers()
     m_document.materialCollectionsDidChangeNotifier.connect([&] { m_view->reload(); });
   m_notifierConnection +=
     m_document.entityDefinitionsDidChangeNotifier.connect([&] { m_view->reload(); });
+
+  // Nodes free their issues when they change, are removed or get new materials, models
+  // or definitions; some of that happens outside commands. The list stops reading its
+  // issues at once and collects them again afterwards.
+  const auto forget = [&] { m_view->reload(); };
+  const auto forgetNodes = [&](const auto&) { m_view->reload(); };
+  m_notifierConnection += m_document.documentWillChangeMapNotifier.connect(forget);
+  m_notifierConnection += m_document.nodesWereAddedNotifier.connect(forgetNodes);
+  m_notifierConnection += m_document.nodesWillBeRemovedNotifier.connect(forgetNodes);
+  m_notifierConnection += m_document.nodesWillChangeNotifier.connect(forgetNodes);
+  m_notifierConnection +=
+    m_document.materialCollectionsWillChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.materialUsageCountsDidChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.entityDefinitionsWillChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.gameFileSystemWillChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.gameFileSystemDidChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.modsWillChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.modsDidChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.commandDoNotifier.connect(forgetNodes);
+  m_notifierConnection += m_document.commandUndoNotifier.connect(forgetNodes);
 }
 
 void IssueBrowser::updateFilterFlags()

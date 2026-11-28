@@ -20,7 +20,9 @@
 /* Synthetic Source content controls; no installed assets are redistributed. */
 #include "base/Logger.h"
 #include "fs/File.h"
+#include "fs/PathInfo.h"
 #include "fs/TestEnvironment.h"
+#include "fs/TraversalMode.h"
 #include "gl/Material.h"
 #include "gl/MaterialCollection.h"
 #include "gl/MaterialManager.h"
@@ -49,6 +51,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -57,6 +60,296 @@
 
 namespace tb::mdl
 {
+TEST_CASE("Installed Source profile FGD path opt-in", "[.source-fgd]")
+{
+  const auto* directory = std::getenv("SOURCEBROOM_PROFILE_GAME");
+  const auto* name = std::getenv("SOURCEBROOM_PROFILE_NAME");
+  REQUIRE(directory);
+  REQUIRE(name);
+  const auto* profile = sourceGameProfile(name);
+  REQUIRE(profile);
+  const auto resolved = sourceGameDefinitionFile(name, directory);
+  REQUIRE(resolved);
+  CHECK(resolved->filename() == profile->fgd);
+  CHECK(std::filesystem::is_regular_file(*resolved));
+  std::cout << "SOURCE_FGD " << name << ": " << resolved->string() << '\n';
+}
+
+TEST_CASE("Source profiles identify installed games and their own FGD")
+{
+  CHECK(sourceGameProfiles().size() == 10);
+  CHECK(sourceGameProfile("Unknown game") == nullptr);
+  CHECK(sourceGameProfileForDirectory("/owned/PORTAL2")->name == "Portal 2");
+  CHECK(sourceGameProfile("Source 1 (Generic)")->fgd.empty());
+  auto env = fs::TestEnvironment{};
+  const auto steam = env.dir() / "Steam";
+  for (const auto& profile : sourceGameProfiles())
+  {
+    const auto game =
+      steam / "steamapps/common" / profile.configDirectory / profile.directory;
+    env.createDirectory(std::filesystem::relative(game, env.dir()));
+    if (!profile.fgd.empty())
+    {
+      const auto fgd = game / profile.fgd;
+      env.createFile(std::filesystem::relative(fgd, env.dir()), "// owned synthetic FGD");
+      CHECK(sourceGameDefinitionFile(profile.name, game, {steam}) == fgd);
+    }
+    else
+    {
+      env.createFile(
+        std::filesystem::relative(game / "halflife2.fgd", env.dir()),
+        "// not the generic default");
+      CHECK_FALSE(sourceGameDefinitionFile(profile.name, game, {steam}));
+    }
+  }
+}
+
+TEST_CASE(
+  "Source FGD defaults resolve bin and separate SDK layouts without borrowing another "
+  "game")
+{
+  auto env = fs::TestEnvironment{};
+  const auto steam = env.dir() / "Steam";
+  const auto common = steam / "steamapps/common";
+  const auto game = common / "CSS/cstrike";
+  env.createDirectory(std::filesystem::relative(game, env.dir()));
+  CHECK_FALSE(sourceGameDefinitionFile("Counter-Strike: Source", game, {steam}));
+  const auto sdk = common / "SourceSDK/bin/source2009/bin/cstrike.fgd";
+  env.createDirectory(std::filesystem::relative(sdk.parent_path(), env.dir()));
+  env.createFile(std::filesystem::relative(sdk, env.dir()), "// owned SDK fixture");
+  CHECK(sourceGameDefinitionFile("Counter-Strike: Source", game, {steam}) == sdk);
+  const auto local = game.parent_path() / "bin/cstrike.fgd";
+  env.createDirectory(std::filesystem::relative(local.parent_path(), env.dir()));
+  env.createFile(std::filesystem::relative(local, env.dir()), "// preferred local SDK");
+  CHECK(sourceGameDefinitionFile("Counter-Strike: Source", game, {steam}) == local);
+  CHECK_FALSE(sourceGameDefinitionFile("Momentum Mod", game, {steam}));
+  CHECK_FALSE(sourceGameDefinitionFile("Source 1 (Generic)", game, {steam}));
+  CHECK_FALSE(sourceGameDefinitionFile("Counter-Strike: Source", {}, {steam}));
+}
+
+TEST_CASE(
+  "Source editor images survive unsupported effects without relaxing strict readers")
+{
+  for (const auto* shader :
+       {"LightmappedGeneric", "Sprite", "Refract", "Sky", "WorldTwoTextureBlend"})
+  {
+    const auto text =
+      std::string{shader} + R"( { $basetexture brick/wall $basealphaenvmapmask 1 $decal 1
+           $basetexturetransform "center .5 .5 scale 2 2 rotate 0 translate 0 0"
+           Proxies { AnimatedTexture { animatedtexturevar $basetexture } } })";
+    CAPTURE(shader);
+    CHECK(sourceMaterial(text).is_error());
+    const auto preview = sourceMaterial(text, SourceMaterialMode::EditorPreview);
+    REQUIRE(preview.is_success());
+    CHECK((preview | kdl::value()).baseTexture == "materials/brick/wall.vtf");
+    CHECK((preview | kdl::value()).alphaDomain == img::ImageAlphaDomain::Opaque);
+  }
+  const auto conditional = sourceMaterial(
+    R"(UnlitGeneric { /* desktop selection */ $basetexture x360/image [$X360]
+      $basetexture desktop/image [!$X360] })",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(conditional.is_success());
+  CHECK((conditional | kdl::value()).baseTexture == "materials/desktop/image.vtf");
+  const auto tool = sourceMaterial(
+    "Water { %tooltexture tools/toolswater }", SourceMaterialMode::EditorPreview);
+  REQUIRE(tool.is_success());
+  CHECK((tool | kdl::value()).baseTexture == "materials/tools/toolswater.vtf");
+  for (const auto* invalid :
+       {"Sprite { $basetexture ../secret }",
+        "Water {}",
+        "Sky { /* unterminated",
+        "Sprite { $basetexture C:/private }"})
+  {
+    CHECK(sourceMaterial(invalid, SourceMaterialMode::EditorPreview).is_error());
+  }
+
+  // Generic shaders without an image are a flat $color, like Hammer's helper models.
+  const auto solid = sourceMaterial(
+    R"(VertexLitGeneric { "$color" "{255 51 0}" })", SourceMaterialMode::EditorPreview);
+  REQUIRE(solid.is_success());
+  CHECK((solid | kdl::value()).baseTexture.empty());
+  CHECK((solid | kdl::value()).colorModulation[0] == 1.0f);
+  CHECK((solid | kdl::value()).colorModulation[1] == 0.2f);
+  CHECK((solid | kdl::value()).colorModulation[2] == 0.0f);
+  CHECK(sourceMaterial("VertexLitGeneric {}").is_error());
+  // ...even when they carry a bump map; other shaders show their HDR, normal or DuDv
+  // image like Hammer (sky faces, glass, water).
+  CHECK(
+    (sourceMaterial("VertexLitGeneric { $bumpmap a/b }", SourceMaterialMode::EditorPreview)
+     | kdl::value())
+      .baseTexture.empty());
+  for (const auto& [text, expected] : std::vector<std::pair<std::string, std::string>>{
+         {"Sky { $hdrbasetexture skybox/day }", "materials/skybox/day.vtf"},
+         {"Sky { $hdrcompressedtexture skybox/c $hdrbasetexture skybox/h }",
+          "materials/skybox/c.vtf"},
+         {"Refract { $normalmap glass/n $refracttexture _rt_WaterRefraction }",
+          "materials/glass/n.vtf"},
+         {"Water { $basetexture _rt_x $dudvmap water/d }", "materials/water/d.vtf"}})
+  {
+    CAPTURE(text);
+    const auto result = sourceMaterial(text, SourceMaterialMode::EditorPreview);
+    REQUIRE(result.is_success());
+    CHECK((result | kdl::value()).baseTexture == expected);
+  }
+
+  // Render target names are case-insensitive; a tool texture stands in for them.
+  const auto monitor = sourceMaterial(
+    "UnlitGeneric { $basetexture _rt_Camera %tooltexture dev/dev_monitor }",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(monitor.is_success());
+  CHECK((monitor | kdl::value()).baseTexture == "materials/dev/dev_monitor.vtf");
+  CHECK(sourceMaterial(
+          "Water { $basetexture _RT_WaterReflection }", SourceMaterialMode::EditorPreview)
+          .is_error());
+
+  // A quote ends an unquoted key, as in the engine (L4D's props_industrial/pallet01).
+  const auto adjacent = sourceMaterial(
+    "VertexLitGeneric { $basetexture \"models/props/wood_pallet_01\" "
+    "$detailblendfactor\".7\" $detailblendmode 0 }",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(adjacent.is_success());
+  CHECK(
+    (adjacent | kdl::value()).baseTexture == "materials/models/props/wood_pallet_01.vtf");
+  CHECK(
+    (sourceMaterial(
+       "LightmappedGeneric { $basetexture\"brick/wall\" }", SourceMaterialMode::Strict)
+     | kdl::value())
+      .baseTexture
+    == "materials/brick/wall.vtf");
+
+  // The engine reads a file whose closing braces are missing; so does a preview.
+  const auto unclosed = std::string{
+    R"(UnlitTwoTexture { $basetexture dev/water
+         Proxies { AnimatedTexture { animatedtexturevar $basetexture }
+       })"};
+  CHECK(sourceMaterial(unclosed).is_error());
+  const auto unclosedPreview =
+    sourceMaterial(unclosed, SourceMaterialMode::EditorPreview);
+  REQUIRE(unclosedPreview.is_success());
+  {
+    // A value without its closing quote (as in a CS:GO de_vertigo material): the
+    // preview keeps the lines after it; strict readers refuse.
+    const auto unquoted = std::string{
+      "\"VertexlitGeneric\"\r\n{\r\n\t\"$basetexture\" \"models\\props\\beam\"\r\n"
+      "\t\"$phongBoost\" \"6\r\n\t\"$phongExponent\" \"60\"\r\n"
+      "\t\"$phongTint\" \"{196 232 253}\" \r\n}\r\n"};
+    CHECK(sourceMaterial(unquoted).is_error());
+    const auto preview = sourceMaterial(unquoted, SourceMaterialMode::EditorPreview);
+    REQUIRE(preview.is_success());
+    CHECK(preview.value().baseTexture == "materials/models/props/beam.vtf");
+    // A quoted value that does span lines and is closed reads as before.
+    const auto spanning = sourceMaterial(
+      "UnlitGeneric { $basetexture brick/wall \"$note\" \"two\nlines\" }",
+      SourceMaterialMode::EditorPreview);
+    REQUIRE(spanning.is_success());
+    CHECK(spanning.value().baseTexture == "materials/brick/wall.vtf");
+  }
+  CHECK((unclosedPreview | kdl::value()).baseTexture == "materials/dev/water.vtf");
+  CHECK(sourceMaterial(
+          "UnlitGeneric { $basetexture dev/water", SourceMaterialMode::EditorPreview)
+          .is_success());
+
+  // Sprite anchors are kept for editor sprites; invalid anchors fall back to centred.
+  const auto sprite = sourceMaterial(
+    R"(Sprite { $basetexture editor/probe $spriteorigin "[.5 1]" })",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(sprite.is_success());
+  CHECK((sprite | kdl::value()).spriteOrigin == std::array{0.5f, 1.0f});
+  const auto badAnchor = sourceMaterial(
+    R"(Sprite { $basetexture editor/probe $spriteorigin "[2 x]" })",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(badAnchor.is_success());
+  CHECK_FALSE((badAnchor | kdl::value()).spriteOrigin.has_value());
+}
+
+TEST_CASE("Source material texture paths stay relative on every host")
+{
+  const auto checkPath = [](const std::string& path, const bool valid) {
+    CAPTURE(path, valid);
+    const auto quoted = '"' + path + '"';
+    for (const auto mode :
+         {SourceMaterialMode::Strict,
+          SourceMaterialMode::BaseTexturePreview,
+          SourceMaterialMode::TerrainBlendPreview,
+          SourceMaterialMode::EditorPreview})
+    {
+      CAPTURE(static_cast<int>(mode));
+      const auto result =
+        sourceMaterial("LightmappedGeneric { $basetexture " + quoted + " }", mode);
+      CHECK(result.is_success() == valid);
+      if (valid)
+      {
+        REQUIRE(result.is_success());
+        CHECK(result.value().baseTexture == "materials/brick/wall.vtf");
+      }
+    }
+    for (const auto* parameter :
+         {"$basetexture", "$basetexture2", "$blendmodulatetexture"})
+    {
+      CAPTURE(parameter);
+      auto material = std::string{"WorldVertexTransition { "};
+      for (const auto* key : {"$basetexture", "$basetexture2", "$blendmodulatetexture"})
+      {
+        material += std::string{key} + " "
+                    + (std::string_view{key} == parameter ? quoted : "brick/wall") + " ";
+      }
+      material += "}";
+      CHECK(
+        sourceMaterial(material, SourceMaterialMode::TerrainBlendPreview).is_success()
+        == valid);
+    }
+    for (const auto* key : {"%tooltexture", "$tooltexture"})
+    {
+      CAPTURE(key);
+      CHECK(
+        sourceMaterial(
+          "Water { " + std::string{key} + " " + quoted + " }",
+          SourceMaterialMode::EditorPreview)
+          .is_success()
+        == valid);
+    }
+    CHECK(
+      sourceMaterial(
+        "Water { LightmappedGeneric { $basetexture " + quoted + " } }",
+        SourceMaterialMode::EditorPreview)
+        .is_success()
+      == valid);
+  };
+  // The engine ignores one leading separator, e.g. TF2's "/models/player/items/...".
+  for (const auto* path :
+       {"brick/wall", "brick/wall.vtf", R"(BRICK\WALL.VTF)", "/brick/wall", R"(\brick\wall)"})
+  {
+    checkPath(path, true);
+  }
+  // A quoted KeyValues "\\" unescapes to one backslash, so R"(\\server\share)" reads as
+  // a single leading separator; the unescaped forward-slash UNC form still refuses.
+  for (const auto* path :
+       {"C:/private",
+        R"(C:\private)",
+        "C:private",
+        "brick/wall:stream",
+        "//server/share/private",
+        "../private",
+        "brick/../../private"})
+  {
+    checkPath(path, false);
+  }
+  // A dot that is part of the name keeps its tail (HL2's "face_1.0_c")...
+  const auto texture = [](const std::string& name) {
+    return sourceMaterial("LightmappedGeneric { $basetexture \"" + name + "\" }")
+      .value()
+      .baseTexture.generic_string();
+  };
+  CHECK(texture("brick/wall.v2") == "materials/brick/wall.v2.vtf");
+  CHECK(texture("models/head/face_1.0_c") == "materials/models/head/face_1.0_c.vtf");
+  // ...while the extension of the file a texture was authored from names the .vtf
+  // beside it (TF2 "c_frontierjustice_xmas.psd", Black Mesa "standby.vmt").
+  CHECK(texture("models/weapons/c_xmas.psd") == "materials/models/weapons/c_xmas.vtf");
+  CHECK(texture("vgui/screens/standby.vmt") == "materials/vgui/screens/standby.vtf");
+  CHECK(texture("Brick/Wall.TGA") == "materials/brick/wall.vtf");
+  CHECK(texture("brick/wall.v2.tga") == "materials/brick/wall.v2.vtf");
+}
+
 TEST_CASE("Source translucent opacity is explicit bounded and demanded")
 {
   SECTION("only deliberate basic translucent previews admit a scalar opacity")
@@ -676,6 +969,41 @@ TEST_CASE("Source content catalog profiling opt-in", "[.][source][profiling]")
             << " collections=" << collections.size() << " materials=" << names.size()
             << " registrations=" << resources.size() << " decoded=" << decodes
             << " names_fnv64=" << signature << '\n';
+  if (std::getenv("SOURCEBROOM_AUDIT_ALL_MATERIALS"))
+  {
+    const auto auditStart = std::chrono::steady_clock::now();
+    auto errors = std::map<std::string, std::pair<size_t, std::string>>{};
+    auto loaded = size_t{0};
+    for (const auto& collection : collections)
+    {
+      for (const auto& material : collection.materials())
+      {
+        const auto image = loadTexture(material.relativePath(), material.name(), fs);
+        if (image.is_success())
+        {
+          ++loaded;
+        }
+        else
+        {
+          auto& row = errors[std::get<Error>(image.error()).msg];
+          ++row.first;
+          if (row.second.empty())
+            row.second = material.name();
+        }
+      }
+    }
+    auto failed = size_t{0};
+    for (const auto& [error, row] : errors)
+    {
+      failed += row.first;
+      std::cout << "SOURCE_AUDIT_ERROR count=" << row.first << " sample=" << row.second
+                << " reason=" << error << '\n';
+    }
+    CHECK(loaded + failed == names.size());
+    std::cout << "SOURCE_AUDIT total=" << names.size() << " loaded=" << loaded
+              << " failed=" << failed
+              << " ms=" << ms(auditStart, std::chrono::steady_clock::now()) << '\n';
+  }
 }
 
 TEST_CASE("Source map initial catalog and explicit reload retain loose-file freshness")
@@ -1036,6 +1364,33 @@ TEST_CASE("Source VMT no-cull policy")
   CHECK(sourceMaterial("UnlitGeneric { $basetexture test/pixel $nocull 1 }").is_error());
 }
 
+TEST_CASE("Source wildcard roots retain mixed-case VPKs but exclude payload volumes")
+{
+  auto env = fs::TestEnvironment{};
+  env.createDirectory("custom/folder");
+  for (const auto* name :
+       {"one.vpk", "TWO.VPK", "three.VpK", "payload_000.VPK", "payload_001.vpk", "ignored.txt"})
+  {
+    env.createFile(std::filesystem::path{"custom"} / name, "root selection only");
+  }
+  const auto paths = sourceSearchPaths(
+                       R"(GameInfo { FileSystem { SearchPaths {
+                         Game "|gameinfo_path|custom/*"
+                       } } })",
+                       env.dir())
+                     | kdl::value();
+  auto expected = std::vector<std::filesystem::path>{};
+  for (const auto* name : {"folder", "one.vpk", "TWO.VPK", "three.VpK"})
+  {
+    expected.push_back(env.dir() / "custom" / name);
+  }
+  std::ranges::sort(expected);
+  CHECK(paths == expected);
+  CHECK(std::ranges::none_of(paths, [](const auto& path) {
+    return path.stem().string().starts_with("payload_");
+  }));
+}
+
 TEST_CASE("SourceContent")
 {
   SECTION("gameinfo search order and tokens")
@@ -1256,6 +1611,156 @@ TEST_CASE("SourceContent")
     CHECK(mounted[1] == root / "steamapps/common/test/test/content.vpk");
     CHECK(mounted[2] == root / "steamapps/common/test/test/downloads");
     CHECK(mounted[3] == root / "steamapps/common/test/mount/fallback.vpk");
+
+    // The mounted games are listed by name, and can be left out one by one.
+    write(
+      "steamapps/appmanifest_1.acf", R"(AppState { installdir test name "Test Game" })");
+    const auto mounting = std::string{R"(GameInfo {
+      mount {
+        1 { test { vpk content dir downloads } }
+        999 { fallback "mount/fallback.vpk" }
+        440 { tf { vpk tf2_misc_dir } }
+        31337 { somegame { vpk pak01 } }
+      }
+      FileSystem { SearchPaths { game "|gameinfo_path|." } }
+    })"};
+    CHECK(
+      (sourceMounts(mounting, {root}) | kdl::value())
+      == std::vector<SourceMount>{
+        {"1", "Test Game", true},
+        {"999", "Steam app 999", false},
+        {"440", "Team Fortress 2", false},
+        {"31337", "somegame (Steam app 31337)", false}});
+    CHECK((sourceMounts("GameInfo { FileSystem { } }", {root}) | kdl::value()).empty());
+    CHECK(sourceMounts("GameInfo { mount { tf { } } }", {root}).is_error());
+
+    const auto all = sourceSearchPaths(mounting, games[0], {root}) | kdl::value();
+    REQUIRE(all.size() == 4); // The uninstalled games without a placeholder add nothing.
+    const auto withoutPlaceholder =
+      sourceSearchPaths(mounting, games[0], {root}, {"999"}) | kdl::value();
+    CHECK(
+      withoutPlaceholder == std::vector<std::filesystem::path>{all[0], all[1], all[2]});
+    const auto own =
+      sourceSearchPaths(mounting, games[0], {root}, {"440", "1", "999"}) | kdl::value();
+    CHECK(own == std::vector<std::filesystem::path>{all[0]});
   }
 }
+TEST_CASE(
+  "Source loose mounts defer unrelated subtrees and explicitly refresh demanded content")
+{
+  auto env = fs::TestEnvironment{};
+  env.createFile("gameinfo.txt", R"(GameInfo { FileSystem { SearchPaths {
+    game "|gameinfo_path|."
+  } } })");
+  env.createDirectory("Materials/Sub");
+  const auto original = std::string{"UnlitGeneric { $basetexture brick/original }"};
+  env.createFile("Materials/Sub/Wall.vmt", original);
+  env.createDirectory("Sound");
+  env.createFile("Sound/partial.txt", "never expose a partial subtree");
+  env.createSymLink("Sound/loop", "Sound/loop");
+  auto logger = NullLogger{};
+  auto fs = GameFileSystem{};
+  REQUIRE(fs.initializeSource(env.dir(), logger).is_success());
+  CHECK(fs.pathInfo("Sound") == fs::PathInfo::Directory);
+  auto info = loadSourceMaterial(
+    "materials/sub/wall.vmt", fs, SourceMaterialMode::BaseTexturePreview);
+  REQUIRE(info.is_success());
+  CHECK((info | kdl::value()).baseTexture == "materials/brick/original.vtf");
+  const auto files = fs.find("materials", fs::TraversalMode::Recursive);
+  REQUIRE(files.is_success());
+  CHECK((files | kdl::value()).size() == 2);
+  CHECK(fs.find("Sound", fs::TraversalMode::Recursive).is_error());
+  CHECK(fs.pathInfo("Sound/partial.txt") == fs::PathInfo::Unknown);
+  CHECK(fs.find("materials", fs::TraversalMode::Recursive) == files);
+
+  env.createFile("Materials/Sub/New.vmt", "UnlitGeneric { $basetexture brick/new }");
+  CHECK(fs.pathInfo("materials/sub/new.vmt") == fs::PathInfo::Unknown);
+  REQUIRE(env.remove("Sound/loop"));
+  REQUIRE(fs.reload().is_success());
+  CHECK(fs.pathInfo("materials/sub/new.vmt") == fs::PathInfo::File);
+  CHECK(fs.pathInfo("sound/partial.txt") == fs::PathInfo::File);
+  const auto file = fs.openFile("materials/sub/wall.vmt") | kdl::value();
+  CHECK(file->reader().readString(file->size()) == original);
+}
+
+TEST_CASE(
+  "Source installed game discovery cancellation does not inspect default installations")
+{
+  auto stop = std::stop_source{};
+  stop.request_stop();
+  CHECK(sourceInstalledGames({}, stop.get_token()).is_error());
+  auto env = fs::TestEnvironment{};
+  env.createDirectory("steamapps/common/public/tf");
+  env.createFile("steamapps/appmanifest_1.acf", "AppState { installdir public }");
+  env.createFile("steamapps/common/public/tf/gameinfo.txt", "GameInfo {}");
+  auto complete = sourceInstalledGames({env.dir()}, std::stop_token{});
+  REQUIRE(complete.is_success());
+  CHECK(
+    (complete | kdl::value())
+    == std::vector<std::filesystem::path>{env.dir() / "steamapps/common/public/tf"});
+  CHECK(sourceInstalledGames({env.dir()}, stop.get_token()).is_error());
+}
+
+TEST_CASE("Source search path directories mount their implicit pak archives")
+{
+  // Left 4 Dead, Portal 2 and CS:GO name only directories in gameinfo.txt; the engine
+  // mounts each directory's pak01_dir.vpk, pak02_dir.vpk, ... by itself.
+  const auto package = [](const std::string& name, const std::string& contents) {
+    const auto word = [](std::string& data, const uint32_t value, const size_t bytes) {
+      for (size_t i = 0; i < bytes; ++i)
+      {
+        data += static_cast<char>(value >> (8 * i));
+      }
+    };
+    auto tree = std::string{"txt"} + '\0' + " " + '\0' + name + '\0';
+    word(tree, 0, 4);                                      // CRC
+    word(tree, 0, 2);                                      // preload bytes
+    word(tree, 0x7fff, 2);                                 // stored in this file
+    word(tree, 0, 4);                                      // offset
+    word(tree, static_cast<uint32_t>(contents.size()), 4); // length
+    word(tree, 0xffff, 2);
+    tree.append(3, '\0');
+    auto result = std::string{};
+    word(result, 0x55aa1234, 4);
+    word(result, 1, 4);
+    word(result, static_cast<uint32_t>(tree.size()), 4);
+    return result + tree + contents;
+  };
+  auto env = fs::TestEnvironment{};
+  env.createFile(
+    "gameinfo.txt", "GameInfo { FileSystem { SearchPaths { Game |gameinfo_path|. } } }");
+  const auto read = [&](const char* path) -> std::string {
+    auto fs = GameFileSystem{};
+    auto logger = NullLogger{};
+    REQUIRE(fs.initializeSource(env.dir(), logger).is_success());
+    fs.finishInitialLoad();
+    auto file = fs.openFile(path);
+    if (file.is_error())
+    {
+      return "(missing)";
+    }
+    const auto opened = std::move(file) | kdl::value();
+    return opened->reader().readString(opened->size());
+  };
+
+  CHECK(read("which.txt") == "(missing)");
+  env.createFile("pak01_dir.vpk", package("which", "pak01"));
+  CHECK(read("which.txt") == "pak01");
+
+  // A higher number overrides a lower one, and both stay mounted.
+  env.createFile("pak01_dir.vpk", package("only01", "first"));
+  env.createFile("pak02_dir.vpk", package("which", "pak02"));
+  CHECK(read("which.txt") == "pak02");
+  CHECK(read("only01.txt") == "first");
+
+  // The numbering has no gaps: pak04 is not looked for without pak03.
+  env.createFile("pak04_dir.vpk", package("only04", "fourth"));
+  CHECK(read("only04.txt") == "(missing)");
+
+  // Loose files in the directory override its archives.
+  env.createFile("which.txt", "loose");
+  CHECK(read("which.txt") == "loose");
+  CHECK(read("only01.txt") == "first");
+}
+
 } // namespace tb::mdl

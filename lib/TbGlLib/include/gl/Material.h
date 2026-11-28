@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -101,6 +102,10 @@ private:
   std::string m_name;
   std::string m_collectionName;
   std::filesystem::path m_absolutePath;
+  // Finding the absolute path searches every mount, which costs seconds for a large
+  // Source catalogue but is only needed by OBJ export, so it is resolved on request.
+  // The argument asks for the mount instead; see mountPath().
+  std::function<std::filesystem::path(bool mount)> m_absolutePathResolver;
   std::filesystem::path m_relativePath;
 
   std::shared_ptr<TextureResource> m_textureResource;
@@ -154,10 +159,20 @@ public:
   void setCollectionName(std::string collectionName);
 
   /**
-   * Absolute path of the material
+   * Absolute path of the material: an explicitly set path, else the resolver's result,
+   * else empty (e.g. for materials inside archives).
    */
-  const std::filesystem::path& absolutePath() const;
+  std::filesystem::path absolutePath() const;
   void setAbsolutePath(std::filesystem::path absolutePath);
+  /**
+   * What the material was mounted from: the archive that holds it (.vpk, .wad, ...),
+   * or its own file when it is a loose file. Empty when unknown. A catalogue that
+   * mounts several games (Momentum mounts TF2, CS:S, CS:GO and Portal 2) shows with
+   * this which game a material belongs to.
+   */
+  std::filesystem::path mountPath() const;
+  /** The resolver returns the absolute path, or the mount path when passed true. */
+  void setAbsolutePathResolver(std::function<std::filesystem::path(bool mount)> resolver);
 
   /**
    * Relative path of the material in the game filesystem

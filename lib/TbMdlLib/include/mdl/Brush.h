@@ -103,9 +103,13 @@ public: // face management:
   bool fullySpecified() const;
 
 public: // clone face attributes from matching faces of other brushes
-  void cloneFaceAttributesFrom(const Brush& brush);
+  // Source CSG can label previously unbound result faces at the exact point
+  // where the geometry kernel chooses a matching input boundary. First owner
+  // wins; later coplanar material/UV copies do not replace geometric provenance.
+  void cloneFaceAttributesFrom(const Brush& brush, bool bindUnassignedSourceFaces = false);
   void cloneFaceAttributesFrom(const std::vector<const Brush*>& brushes);
-  void cloneInvertedFaceAttributesFrom(const Brush& brush);
+  void cloneInvertedFaceAttributesFrom(
+    const Brush& brush, bool bindUnassignedSourceFaces = false);
 
 public: // clipping
   Result<void> clip(const vm::bbox3d& worldBounds, BrushFace face);

@@ -19,15 +19,19 @@
 
 #pragma once
 #include "fs/ImageFileSystem.h"
+#include <stop_token>
 namespace tb::fs
 {
 // The directory archive path is required only for entries in numbered archives.
 class VpkFileSystem : public ImageFileSystem<File>
 {
   std::filesystem::path m_path;
+  // Used for the initial index only; released after successful publication.
+  std::stop_token m_stopToken;
 
 public:
-  explicit VpkFileSystem(std::shared_ptr<File> file, std::filesystem::path path = {});
+  explicit VpkFileSystem(
+    std::shared_ptr<File> file, std::filesystem::path path = {}, std::stop_token stopToken = {});
 
 private:
   Result<void> doReadDirectory() override;

@@ -23,6 +23,8 @@
 #include "mdl/NodeContents.h"
 #include "mdl/UpdateLinkedGroupsCommandBase.h"
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,17 +36,26 @@ class SwapNodeContentsCommand : public UpdateLinkedGroupsCommandBase
 {
 protected:
   std::vector<std::pair<Node*, NodeContents>> m_nodes;
+  std::optional<std::pair<size_t, size_t>> m_displacementCreation;
+  bool m_displacementCreationRegistered = false;
   bool m_nativeClip = false;
   bool m_collatable = true;
   bool m_clipRegistered = false;
   bool m_retryableClipRefusal = false;
+  bool m_nativeBrushEdit = false;
+  bool m_brushEditRegistered = false;
+  // Capture only after the first successful do; retries and redo keep that scope.
+  bool m_nativeScopeCaptured = false;
+  std::optional<uint64_t> m_nativeOuterTransactionId;
 
 public:
   SwapNodeContentsCommand(
     std::string name,
     std::vector<std::pair<Node*, NodeContents>> nodes,
     bool nativeClip = false,
-    bool collatable = true);
+    bool collatable = true,
+    bool nativeBrushEdit = false,
+    std::optional<std::pair<size_t, size_t>> displacementCreation = std::nullopt);
   ~SwapNodeContentsCommand() override;
 
   bool performDo(Map& map) override;

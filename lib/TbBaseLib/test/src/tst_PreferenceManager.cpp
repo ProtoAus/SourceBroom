@@ -25,6 +25,7 @@
 #include "kd/k.h"
 
 #include <filesystem>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <unordered_map>
@@ -347,6 +348,24 @@ TEST_CASE("PreferenceManager")
             });
           CHECK(preferenceManager.get(stringPref) == "qwer");
           CHECK(preferenceManager.getPendingValue(stringPref) == "qwer");
+        }
+
+        SECTION("saves a pending value after the caller's preference object is gone")
+        {
+          // A preference may be built on the spot for a computed key, such as one
+          // per game. The pending value must not refer to that object: here its
+          // storage holds another preference by the time the changes are saved.
+          auto preference = std::optional<Preference<std::string>>{};
+          preference.emplace("per/game/key", "");
+          preferenceManager.set(*preference, "qwer");
+          preference.emplace("another/key", "");
+
+          preferenceManager.saveChanges();
+          CHECK(
+            preferenceStore.values
+            == std::unordered_map<std::filesystem::path, Value>{
+              {"per/game/key", "qwer"s},
+            });
         }
 
         SECTION("does not save transient preferences")

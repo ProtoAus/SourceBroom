@@ -1,4 +1,157 @@
-# Try Windows SourceBroom A5.39 — edit imprecise cached brushes
+# Try Windows SourceBroom A5.61 — Offset XYZ / demand-backed folders
+
+## Current Linux follow-up (not a new packaged release)
+
+For an admitted ordinary native brush, **Ctrl+Shift+left-drag a face** creates an
+adjoining brush outward, or splits the brush into two inward. The 2D edge/face
+handle and 3D face paths support freshly drawn brushes too. Escape cancels; the
+edit is one undoable operation. Originals remain intact for outward extension,
+and native identities/UVs/ownership survive save/reopen. Displacements, unknown
+side topology and other guarded CSG inputs still refuse without a partial edit.
+Long repeated large-selection previews retain conservative session registrations;
+capacity reclamation is follow-up work, with save/reopen as the bounded recovery.
+
+CSS icons stay at their original32 logical pixels; Momentum64 is halved to32.
+Native Save As adds `.vmf` to a bare filename, and Build prompts older extensionless
+saves for a new VMF path rather than deleting/renaming the old file. Source-only
+Autodetect uses the native reader for an extensionless file.
+
+The normal compiler selector can switch discovered complete trios without a file
+picker. Linux x86-64 also offers an explicit default-No **Download native Tools++…**
+action, direct from the publisher with a compiled digest pin and bounded safe
+installation. Manual folder selection remains Advanced. It downloads no game/SDK
+assets and does not execute compilers during setup. Momentum still requires its
+explicit BSP20 compatibility opt-in; this is not native BSP25 Tools++ support or
+redistribution permission. See [SOURCE_BUILD.md](SOURCE_BUILD.md).
+
+The existing desktop entry uses the local build executable; restart it to load
+these changes. No new AppImage, publisher release, Hammer or owner visual/game
+acceptance is claimed. Earlier versioned receipts below remain historical.
+
+## Retained Windows A5.61 controls
+
+Choose one existing displacement face, opt in to3D brush, select **Offset XYZ**
+and set world-axis X/Y/Z delta per dab (default0,0,4). Ctrl+Alt+LMB paints complete
+original offset rows with spherical falloff; initial Shift reverses the vector.
+One undo/cancel; no missing-row repair, topology/power/base, other-table or neighbor
+sewing changes. Numeric row initialization stays separate: save/reload before brush.
+
+Prop folders now use demand-backed metadata instead of per-folder Qt items on GUI
+publication;100k-folder structural tests do not bound filtering/layout/cleanup.
+Fresh native observation shares only successful same-call entity ownership results.
+Public VPK/WAD controls interrupt cached traversal and verify retry/payload parity.
+
+Ten targets,8 suites656/452688,18 inspector CTest cases, native case executions
+20/3078 pass. Four owned offset-painted power2/4 SourceBuild rooms pass CSS BSP20/
+Momentum BSP25;2 power6 controls refuse before compiler children. No actual OS-input,
+Hammer/game/custom-asset acceptance or large-map60FPS claim. Whole plan incomplete:
+PLAN_STATUS.md. One normal install, no rollback/version/binary backups/release ZIPs.
+
+## Retained A5.60 — background props / preview placement bounds
+
+- Source Prop Browser discovers mounted MDLs and prepares path/folder metadata on
+  one joined worker. Cancel scan discards; Refresh list/reopen retries. Actions stay
+  disabled until complete current publication. Root/map/teardown changes stop/join
+  before releasing filesystems/loggers; legacy find behavior remains unchanged.
+- Placement keeps the current FGD box by default. Explicit **Use preview model
+  bounds for placement** uses selected-body frame-zero rendered surface bounds,
+  not collision/physics/animation or automatic ground alignment. Missing/invalid
+  bounds refuse without fallback. Skin/body/part staging survives repeated same-map
+  remounts before CPU data is ready; native edits still require an explicit action.
+- Ten targets,8 suites649/441826,18 inspector CTest cases and selected native
+  Windows executions9/581 pass. Local8195 names: constructor2ms/background ready
+  67ms/24 filters39ms. Not huge-tree, bounded cancellation or viewport-FPS proof.
+
+Final GUI insertion/filtering/cleanup, material discovery and OS/lock/sort waits
+remain costs. Further terrain/placement/latency and operator/custom-asset/Hammer/
+engine gates stay open: PLAN_STATUS.md. Exact installed checks use normal receipts.
+Edit COPIES/Save As. One normal in-place install, no rollback/version/binary backups
+or release archives. The whole plan remains incomplete.
+
+## Retained A5.59 — named parts / distance and alpha brushes
+
+- Source Prop Browser now has named **Body part / Choice** controls plus advanced
+  packed body. Stage without mutation, explicitly Apply to a matching selected
+  prop or Place with one undo. Other digits survive; aliases/overflow refuse.
+- Face inspector: enable3D brush, choose **Distance** or **Alpha**, radius and
+  appropriate strength. Ctrl+Alt+left click/drag; Shift-at-start subtracts; Escape
+  cancels, one undo per stroke. Alpha needs complete pre-existing native rows and
+  clamps0..255; no row repair, geometry/power/topology or neighbor edits.
+- Source material folders now prepare progressively with Cancel/Refresh and no
+  partially enabled catalogue. This is loaded metadata, not cold filesystem scans.
+
+Seven suites611/440556 and18 inspector CTest cases pass. Native authoring/freshness
+executions10/2625 pass, plus eight actual normal CSS/Momentum painted-room builds
+for powers2/4; four power6 inputs refuse before any compiler child. Both extended
+original-map controls preserve exact undo/unchanged inputs, but66–69ms visible
+edits/~29ms drags still miss60FPS. Native guards remain, failures are retained.
+
+The whole roadmap remains open: PLAN_STATUS.md. Huge scans, terrain creation/power/
+general deformation, offset paint, placement alignment and actual operator/custom-
+asset/Hammer/in-game acceptance remain. Edit COPIES/Save As; one normal install,
+no rollback/version/binary backups or release archives. Compiler contract remains
+quoted scalar tokens/power2..4; preview powers5/6 are experimental, not SDK support.
+
+## Retained A5.58 bounded native authoring candidate
+
+This remains an experimental Source1 editor, **not completion of the whole plan**.
+See [PLAN_STATUS.md](PLAN_STATUS.md) for the explicit remaining checklist.
+
+- **Props:** View > Source Prop Browser… / Entity inspector. Read selected prop's
+  model/appearance, stage skin family and packed body without editing, then Apply
+  skin/body to a matching selected prop. Placement includes the staged appearance
+  in one undo; model replacement still changes only model. Unsupported/missing/
+  loading data, stale intent and protected native changes refuse. Animation and
+  physics/class correctness are not inferred from a preview.
+- **Terrain:** select one native displacement face, open the Face inspector and
+  enable3D distance brush. Ctrl+Alt+left click/drag paints existing distance samples;
+  Shift at stroke start lowers. Radius/amount are explicit, Escape cancels and one
+  Undo restores the whole stroke. Spherical linear falloff, event-sampled spacing;
+  fast motion may leave gaps. No alpha/offset/base/power/topology/neighbor changes.
+- **Compile:** bounded SourceBuild requires quoted VMF scalar keys/values and one
+  integer displacement power2..4, independent of BSP version/Generic/Tools++ choice.
+  It refuses before a compiler child, without rewriting a file. Powers5/6 can be
+  preserved/experimentally edited but are not compiler acceptance: installed CSS
+  and Momentum VBSPs crash on the power6 control.
+
+Seven complete suites pass604 cases /434903 assertions; selected native Windows
+controls6/812,18 parallel inspector CTest cases. Actual CSS/Momentum pipelines pass
+owned painted power2/4 controls(BSP20/25); power6 is refused without a child. Both
+extended original-map controls retain exact undo and unchanged inputs; visible
+edit medians~69–71ms still miss60FPS. Tiny mesh/preview rendering and compiler-only
+controls are not normal operator, custom-asset, Hammer or in-game acceptance.
+Terrain creation/power/general deformation, broader paint/prop workflow and huge
+scans remain open. Edit copies and Save As; no original is a test write target.
+
+## Retained A5.52 — Source Prop Browser candidate
+
+Open **View > Source Prop Browser…** or **Browse Source props…** in the Entity
+inspector. Browse mounted MDLs and folders, orbit/zoom a selected preview, then
+replace one selected prop's model or place a new prop using a class available in
+the current FGD. Replacement preserves other keys; new placement is one undo.
+Preview skin is not applied, animation/physics aren't simulated, and new props use
+default skin/body. Do not infer engine compatibility from preview success.
+
+All seven full suites pass offscreen (583 cases /431810 assertions), UI88/4195.
+A native synthetic preview passes26 assertions, including real presented frames
+and non-background pixels. Proprietary content, normal mouse workflows, large
+catalogue latency and operator/Hammer/game fidelity remain separate checks.
+
+## Retained A5.51 material workflow candidate
+
+Open **View > Source Material Browser…** or **Browse Source materials…** in the
+Face inspector. The floating window has material folders, lazy previews, full VMT
+paths and all-term search. Browse without painting, then explicitly Apply to the
+current face/brush selection or Use for new brushes. A second click on the same
+Source material no longer clears it. New Source brush UV defaults are0.25; loaded
+UVs stay authored. Final seven suites pass, including offscreen UI85/4107;
+the earlier full native Windows UI84/4098 run also passed.
+
+This starts the [approved Source-first UX](SOURCE_UX_PLAN.md); it does not yet add
+the planned prop selector or displacement sculpt window, nor full VMT/Hammer/game
+preview fidelity. Floating tools remain document-owned and obey native edit guards.
+
+## Retained A5.50 native loading and painted-control candidate
 
 This is an experimental native-VMF editor candidate, not a public release or a
 claim of complete A4/A5 acceptance. CSS and Momentum are the first tested games;
@@ -7,12 +160,14 @@ FTESurf is an optional runtime, not an editor dependency.
 
 ## Start safely
 
-1. Extract the **whole** package to a writable folder and run `SourceBroom.exe`.
+1. Run the normal installed `SourceBroom.exe` from its writable application folder.
    Keep the matching Qt DLLs, plugins, `games/` and other resources beside it;
-   copying only the EXE is not an installed-package test.
+   copying only the EXE is not an installed-package test. Update that same folder
+   in place; the owner requests no rollback packages or additional release trees.
 2. Choose **Counter-Strike: Source**, **Momentum Mod**, or generic **Source 1**.
-   Set its content path to the installed game directory containing `gameinfo.txt`
-   (for example `cstrike` or `momentum`), not just its parent Steam directory.
+   CSS/Momentum content paths are detected from standard Steam libraries. If not
+   detected, set the content path to the game directory containing `gameinfo.txt`
+   (`cstrike` or `momentum`), not its parent Steam directory.
 3. Open a **copy** of an existing VMF, or the authored
    `games/Source-common/starter.vmf`. Use **Save As** to an owned new filename.
    No original user/corpus map is a test write target.
@@ -20,7 +175,256 @@ FTESurf is an optional runtime, not an editor dependency.
    Unsupported operations must refuse preserving-save with a diagnostic. Never
    treat an error as a successful save or overwrite the original to test it.
 
-## A5.39: edit brushes whose caches are slightly off
+## A5.50: native loading and honest painted controls
+
+Native VMF reading/parsing and eligible private scene work now join the cancellable
+initial-loading stages. Source-content failures do not invite native geometry
+repair; cancelled/failed candidates do not replace the current document or publish
+partial texture/model registrations. Legacy/headless callers still run inline.
+The native member inspector invalidates actions while hidden and refreshes when
+shown; storage reuse never reuses stale snapshot identities. Profile picker rows
+have real accessible names/descriptions.
+
+All seven complete suites pass, including Windows/offscreen UI80/3985. Local
+painted controls use a real OpenGL window, verify frame swaps and exact native
+undo bytes, and never write the supplied originals. Final401-step bounded strokes
+pass on both supplied forms. This is not an hours-long/operator acceptance pass:
+an earlier extended attempt timed out waiting for a frame, with its failure
+retained and new owned-window diagnostics added. Latest transactional frame steps
+are roughly34–38ms; visible-member discrete edits remain99–114ms. Use the Entity
+inspector when member inspection is not needed, but do not interpret that layout
+choice as a fix for the visible-pane bottleneck or a60FPS promise.
+
+## Retained A5.49: background initial Source content stages
+
+Normal Source opening now has joined background game/FGD/catalogue stages with
+progress and cooperative Cancel/Escape/window-close. Cancellation waits for worker
+completion and does not replace the current document or publish partial assets.
+An existing map window cannot close out from under a modal open; once it unwinds,
+normal close works again. This is not detached loading or GPU/texture decoding in
+an arbitrary worker. Original VMFs and complete material membership remain protected.
+
+Seven complete suites pass, including native Windows and offscreen UI77/3940.
+Final supplied-map controls retain all55,861 names/exact signature, with658–666 UI
+heartbeats and38ms cancellation return. Native parsing still causes0.40–0.48second
+UI gaps. Judge painted edits/drags and longer sessions separately; no60FPS,
+custom-asset completeness, independent Hammer or operator acceptance is inferred.
+See VALIDATION.md and the installed receipt for the exact normal installation.
+
+## Retained A5.48: lazy content mounts and faster VPK indexing
+
+Gameinfo Source loose mounts index top-level subtrees when demanded instead of
+recursively scanning unused content at mount time. VPK indexing reuses grouped
+parents and immutable shared chunk paths. The complete55,861-material control and
+exact name signature remain intact, with zero catalogue pixel decodes. Local mount
+control improves4.68s to2.75s; deferred materials still cost work on catalogue demand.
+A Windows root-relative VPK entry guard is strengthened, not disabled.
+
+Preference reload fixtures now use atomic QSaveFile replacement without direct-write
+fallback. Compiler timeout fixtures cover a child killed before logging and still
+require timeout, child exit and no further stage/promotion. Production preference/
+compiler policy and all native-save guards are unchanged. Final verification and
+normal-install status are in [validation](VALIDATION.md).
+
+Large first demands and VPK parsing are still synchronous. Normal native loading
+still takes seconds. Judge repeated painted editing/dragging, cancellation, hiding
+and undo/redo in actual sessions; no fresh visual/Hammer/gameplay acceptance is
+claimed. The owner removed old rollback copies; keep original maps untouched and
+fix forward in the single normal application, not a new version folder/archive.
+
+## Retained A5.47: reported editing stalls and loading
+
+A5.46 worked for the operator but was unacceptably slow. The native visgroup
+inspector was validating/rebuilding the map at each observable drag step. It now
+reuses exact immutable-source proofs and waits for the outer edit boundary, with
+stale actions frozen and complete commit/cancel/session-visibility refresh. Native
+preservation guards stay enabled. Allocation-heavy archive path traversal is also
+removed. In local sampled CPU/UI workflows, single edits fall from about0.95s
+to0.094s and intermediate drag steps take24–26ms; these are **not painted FPS**.
+Unsampled normal map-window opening falls from14.72s to8.86s, with the other form
+8.00s. It still takes seconds and needs further loading/rendering qualification.
+
+Current Model362/UI69/FS20/App50/GL21/Render28 pass; both retained CSG maps still
+compile through the current ordinary Build button to BSP25. Reopen a COPY in the
+normal installed application and judge loading, repeated movement/handle drags,
+drag cancellation, session hiding and undo/redo. No further operator performance
+acceptance is recorded yet. See [validation](VALIDATION.md) for timing limits and
+failed attempts; do not equate the model streams with smooth real-game rendering.
+
+## Retained A5.46: ordinary CSG without a conversion or launcher
+
+Use the normal **Edit → CSG → Convex Merge / Subtract / Intersect / Hollow**
+commands with ordinary brush objects selected. Exit vertex/edge/face/modal tools
+first; CSG here acts on brush objects, not selected handles. Hollow uses the
+current grid for wall thickness: a brush that would collapse is unchanged and
+reports that a smaller grid is needed. Subtract uses selected cutters and touching
+editable brushes. Merge/intersection require one common immediate parent.
+
+Native IDs, admitted Source lighting, known caches and object/editor metadata are
+preserved through new fragments, save/reopen and exact undo/redo. Newly created
+hull surfaces get default lighting. Conflicting ambiguous native lighting, opaque/
+reference data, unsupported caches and displacement input refuse the whole edit.
+No reference rewrite, cache repair, numeric-tolerance enlargement or deletion of
+unknown data is used to make a command succeed. Editor resource ceilings are256
+inputs,65,536 input faces and4,096 intermediate/output brushes; use smaller
+operations rather than treating those as compiler limits.
+
+Both supplied forms pass eight retained hollow edits with merge/history controls,
+native saves and reopen. Both edited copies pass actual Momentum VBSP/VVIS/VRAD
+through the normal Build button to BSP25; originals remain unchanged. A5.45 also
+passes full unsegmented vertex/edge/face streams on all2,434 ordinary brushes per
+form, rather than only independent chunks. This does not establish unlimited
+history or instantaneous initial loading. The five terrain brushes remain
+protected from unsupported topology operations.
+
+Model362/App50/GL21/Render28 pass. All eight new CSG UI variants pass; the full
+UI67/68 run retains the known Windows preference-rename failure. See
+[validation](VALIDATION.md) for failed attempts and unresolved gates. Missing
+custom assets, independent matching-Hammer comparison, full-map playthrough and
+remaining terrain/advanced authoring are not declared complete.
+
+## Retained A5.44: duplicate and delete existing terrain brushes
+
+Select an admitted displacement **brush**, rather than a terrain sample/face,
+and use the normal Duplicate or Delete command. The copy receives independent
+native object/side IDs and carries its displacement, raw compiler metadata,
+known base-polygon cache and previously stored distance/alpha/offset edits.
+Supported motion and native save/reopen remain available on the copy. Undo/redo
+restores the same IDs and exact previous bytes, including deletion of loaded or
+generated owners. No conversion, repair or per-map launcher is involved.
+
+Ownership now validates every displacement field and table, including opaque-to-
+preview triangle tags, allowed-vertex masks and offset normals. Classic ten-word
+32-bit and Strata five-word 64-bit masks are checked as exact integers, never
+rounded through floating point, and are copied unchanged. Unknown, duplicate,
+nested or malformed payloads refuse before any command/identity mutation. The
+1,048,576-sample admission limit includes session-retained generated owners and
+undo history; save and reopen if that creation budget is exhausted.
+
+All five terrain owners in BOTH supplied map forms pass duplicate/move/delete,
+retained history, save/reopen and exact byte restoration (542 assertions each).
+Both copies retaining five moved duplicates compile with installed Momentum
+VBSP/VVIS/VRAD to validated BSP25; original inputs remain unchanged. Full
+Model348/App50/GL21/Render28 and offscreen UI67 pass. A supplemental native-Windows
+UI test run has two retained failures unrelated to terrain; see [validation](VALIDATION.md).
+No new runtime playthrough or independent Hammer reopening is claimed.
+
+Still guarded: displacement clipping/CSG/vertex topology, mirror and nonuniform
+scale, creation/power changes, group/brush-entity ownership and unknown/reference
+data. Existing bounded sample editing and sewing are not general sculpting.
+This closes another everyday edit gap, not the complete Source 1 roadmap.
+
+## Retained A5.43: ordinary-brush editing and an actual runtime loop
+
+The full supplied map exposed another real blocker: a complete native editor
+cache can have more rows than its plane-derived convex face. A5.43 validates the
+entire known schema first, carries exact translations unchanged, and rebuilds
+only complete, uniform derived caches for intentional shape edits. It does not
+invent a vertex correspondence or repair compiler planes. Unknown fields,
+malformed counts/indices/tuples, mixed/partial layouts, references and geometry
+limits remain guarded. Whole-owner copy/delete preserves recognized redundant
+caches verbatim when no geometry changes.
+
+Recognized cached brushes can now be grouped, duplicated/deleted in admitted
+native groups, saved, reopened and edited again. The same native membership,
+layout, reference and side-state checks apply; unknown/malformed cached group
+components remain protected instead of being silently flattened.
+
+Both supplied forms pass all 2,434 ordinary brushes through move, rotation,
+uniform/nonuniform scale, mirror, vertex/edge/face movement, clip, duplicate and
+delete audits. Geometry coverage uses complete independent 128-brush segments,
+not a sample. At A5.43 the five displacement brushes passed supported motion but
+refused unsupported deformation/ownership operations atomically; A5.44 above
+supersedes the whole-world-brush duplicate/delete restriction. Terrain
+creation/sculpting and arbitrary native CSG are not added by those milestones.
+
+Retained multi-command edits, cached-group duplication, preserving save/reopen,
+further edits and repeated undo/redo pass on both forms. A production-saved copy
+with a new textured detail platform builds through installed Momentum
+VBSP/VVIS/VRAD to BSP25 using the real **Build & Play** button. The engine loads
+that unique map in Surf mode; an owned runtime spot-check shows the platform and
+a stationary eye position 64 units above its top. This is a targeted collision
+check, not a complete playthrough or human Hammer acceptance. Compiler warnings
+for unavailable custom materials remain visible; those assets are not bundled.
+
+Staged names now retain a sanitized bounded source-map prefix, so `surf_` and
+`bhop_` survive unique builds. No per-map launcher or pre-repair is required.
+Full Model344/App50/GL21/Render28 pass. UI66/67 retains the known unrelated
+QPreferenceStore rename AccessDenied failure; it is not retried or suppressed.
+
+## Retained A5.42: exact cached moves, stable startup and compiler choice
+
+A cached point need not be near a plane-derived vertex to move safely. A proved
+uniform translation now carries every recognized coordinate tuple by that delta,
+without changing its indices, order or shape. Material/UV-only edits preserve the
+cache without trying to certify its geometry. Other edits can prove a unique
+correspondence from a complete shared-coordinate/face incidence graph; cyclic
+checks and the bounded spatial fallback remain. Unknown fields, malformed tuples,
+nonfinite values, bad counts/indices, references and geometry guards still refuse.
+
+The exact reported brush passes vertex and clip edits, native save/reopen, further
+editing and undo/redo in both supplied forms. All2,439 brushes in each form pass
+move/material admission; a full-map move saves and undoes/redoes. This is stronger
+than the earlier sample, not a certification of all possible shape edits. Some
+incomplete cache topologies and unsupported native features remain guarded.
+
+Startup controls are parented before they can show. The owned native startup
+trace now shows only the document window, not the previous stray one-frame panels.
+No artificial delay is used. Large-map loading still takes seconds (about14s in
+one measured run); it is not claimed instant or generally faster.
+
+**Run → Compile… → Compiler tools → Hammer++ / Tools++ (external)** selects a
+complete vbsp++/vvis++/vrad++ folder, automatically when found nearby or by browsing.
+Compiler-family arguments reset; Tools++ uses `-cpu` for VRAD by default. The
+selected game, BSP contract and runtime are retained. Classic Tools++ is not a
+Strata25 compiler: Momentum still needs matching tools, and output-version
+mismatches refuse. Settings scroll so the build buttons/log remain reachable.
+
+The previous full-suite save failure was a temporary sibling exceeding Windows'
+legacy path limit. Native I/O now handles those long paths without relaxing
+exclusive creation, external-change checks, backup or overwrite protections.
+Full Model341/UI67/App50 pass; see [validation](VALIDATION.md) for provenance.
+
+## Retained A5.41: native handle editing and large-map compilation
+
+Use the normal Vertex/Edge/Face tools. Native handle edits can now add/remove/split
+facets of an admitted convex brush; each new facet gets a unique native side ID.
+Engine lighting attributes are inherited, known editor caches are rebuilt for
+intentional shape edits, and undo/redo preserves stable IDs and the original bytes.
+Pure translation still carries the stored cache shape rather than flattening it.
+
+Cache correspondence now uses the face's quarter-vertex-gap bound, not the old
+absolute one-unit cutoff. Matches must remain unique, complete and cyclic. This
+is a derived editor-cache rule, not a relaxation of brush geometry, source IDs,
+opaque data, references or displacement guards. The A5.39 limits below are
+historical where superseded by this section.
+
+The real operator map now passes 25/25 sampled world-brush vertex edits with
+save/reopen/undo/redo in both Strata and Hammer++ forms. Its previous clipping
+refusal is gone (25/25 sampled clips). An actually edited native copy compiled
+through installed Momentum VBSP/VVIS/VRAD to validated BSP25; no original or
+runtime map was overwritten and no game was launched.
+
+Large-map preflight now counts repeated unknown-block warnings (for example
+15,072 point_data blocks) in a first-location summary. It still scans all entries,
+reports later errors, and refuses incomplete/distinct diagnostic-budget overflow.
+No per-map launchers or conversion/pre-repair step are required.
+
+## Retained A5.40: automatic build setup
+
+After saving a native VMF, **Run → Compile…** now starts with that document's game
+folder, not whichever game was built last. It finds a complete matching stock
+VBSP/VVIS/VRAD set and the runtime in known CSS/Momentum layouts. A detected-game
+selector covers Steam libraries; **Auto-detect setup** resets the form from its
+selected game folder. Manual tool overrides remain available and are remembered
+per game directory. Missing tools are listed before Build / Build & Play enable.
+
+Discovery does not install SDKs, start processes, write maps or save settings.
+Build still requires a click, stages a new copy, retains logs and never overwrites
+an existing runtime map. Unknown Source branches stay Generic/manual. Read the
+[short quickstart](QUICKSTART.md); editor feature restrictions below are unchanged.
+
+## Retained A5.39: edit brushes whose caches are slightly off
 
 A5.39 makes brushes with imprecise Strata/Hammer++ caches editable. About 17%
 of the owner's brushes (6,993 of 41,245) store cached vertices 0.0001 to over
@@ -240,7 +644,9 @@ diagnostics. Fresh corpus38/35+same3 reasons/38, edit probes38/35/38 and all ori
 hashes pass. These are not matching-Hammer, human, full-branch or new GPU results.
 
 This is bounded single-vertex offset editing, not sculpt/sew/create/power changes,
-native normal/offset-normal authoring, or a guarantee that arbitrary deformation
+native normal/offset-normal authoring (later exception, 2026-11-20: an unset `0 0 0`
+normal at distance 0 takes the face normal when a distance edit first moves it), or
+a guarantee that arbitrary deformation
 compiles or remains non-self-intersecting. Keep the whole A5.30/A5.29 and A5.25
 recovery kits. Full Source support continues.
 
@@ -986,9 +1392,10 @@ Owner Hammer++/in-game observations remain pending in [lextest.md](../../lextest
 ## Important limits
 
 - Basic plain-brush/point-entity creation, duplication, deletion and limited
-  brush-entity ownership are enabled. Arbitrary face/vertex topology changes,
-  other CSG/arbitrary topology, native layer/linked-instance authoring, displacement
-  creation/sculpt/power/sew and displacement nonuniform scale/shear/flip, overlays
+  brush-entity ownership are enabled. Native vertex/edge/face handle topology edits
+  now have typed side registration. Other CSG/arbitrary topology, native
+  layer/linked-instance authoring, displacement creation/sculpt/power and
+  displacement nonuniform scale/shear/flip, overlays
   and instances remain unsupported. Plain uncached non-displacement brushes
   already support valid nonuniform scale, shear and flip through normal commands;
   six actual Map/UV-lock arms verify planes, texel mapping and exact save/history

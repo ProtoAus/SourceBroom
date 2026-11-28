@@ -22,7 +22,13 @@
 uniform float Brightness;
 uniform sampler2D Material;
 uniform bool ApplyTinting;
+// 0 = real image, 1 = pending, 2 = unavailable (see the tile tooltip).
+uniform int PreviewState;
 uniform vec4 TintColor;
+// A two-texture blend material: its first texture fades into the second from left to
+// right, so both can be seen in its tile.
+uniform bool ApplySourceBlend;
+uniform sampler2D SourceBlendMaterial;
 
 bool passesAlphaFunc(float alpha);
 float materialAlpha(float alpha);
@@ -30,7 +36,19 @@ vec3 materialColor(vec3 color);
 
 void main()
 {
+  if (PreviewState != 0)
+  {
+    float checker = mod(floor(gl_TexCoord[0].s * 8.0) + floor(gl_TexCoord[0].t * 8.0), 2.0);
+    vec3 light = PreviewState == 2 ? vec3(0.75, 0.25, 0.65) : vec3(0.35, 0.40, 0.45);
+    gl_FragColor = vec4(mix(vec3(0.16), light, checker), 1.0);
+    return;
+  }
   gl_FragColor = texture2D(Material, gl_TexCoord[0].st);
+  if (ApplySourceBlend)
+  {
+    vec4 secondary = texture2D(SourceBlendMaterial, gl_TexCoord[0].st);
+    gl_FragColor = mix(gl_FragColor, secondary, smoothstep(0.2, 0.8, gl_TexCoord[0].s));
+  }
 
   // Discard fully-cutout pixels for alpha-tested (masked) materials -- this preview
   // relies purely on GL_BLEND otherwise, which some materials (e.g. a Quake 3 shader

@@ -22,8 +22,10 @@
 #include "base/Notifier.h"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,6 +96,7 @@ private:
    * Holds the states of the currently executing transitions.
    */
   std::vector<TransactionState> m_transactionStack;
+  uint64_t m_outerTransactionGeneration = 0;
 
   struct SubmitAndStoreResult;
 
@@ -220,6 +223,14 @@ public:
    */
   bool isTransactionActive() const;
 
+  /** Per-processor outer scope identity, including empty transactions. Never edit
+   * authority. Nested scopes share the ID; transactionDepth checks top ownership. */
+  std::optional<uint64_t> outerTransactionId() const;
+  uint64_t transactionGeneration() const;
+  // Distinguishes interactive gestures without disrupting one-shot keyboard collation.
+  std::optional<uint64_t> outerLongRunningTransactionId() const;
+  size_t transactionDepth() const;
+
   /**
    * Indicates whether the current document state is observable.
    *
@@ -324,7 +335,10 @@ private:
    * @param command the command to undo
    * @return the result of undoing the given command
    */
-  bool undoCommand(UndoableCommand& command);
+  bool undoCommand(
+    UndoableCommand& command,
+    const std::function<void()>& beforeFailureNotification = {});
+  void clearStack(std::vector<std::unique_ptr<UndoableCommand>>& stack);
 
   /**
    * Stores the given command or collates it with the topmost command on the undo stack.

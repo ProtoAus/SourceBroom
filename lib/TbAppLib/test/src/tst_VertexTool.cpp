@@ -17,6 +17,7 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "fs/TestEnvironment.h"
 #include "gl/Camera.h"
 #include "gl/PerspectiveCamera.h"
 #include "mdl/Brush.h"
@@ -32,6 +33,7 @@
 #include "mdl/NodeHandleManager.h"
 #include "mdl/NodeHandles.h"
 #include "mdl/PickResult.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/InputState.h"
 #include "ui/MapDocument.h"
@@ -40,7 +42,10 @@
 
 #include "kd/result.h"
 
+#include <fstream>
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace tb::ui
 {
@@ -60,9 +65,24 @@ gl::PerspectiveCamera perspectiveCameraFor(const vm::ray3d& pickRay)
 
 TEST_CASE("VertexTool")
 {
+  const auto format = GENERATE(mdl::MapFormat::Standard, mdl::MapFormat::SourceVMF);
+  CAPTURE(format);
+  auto env = fs::TestEnvironment{};
+  const auto native = env.dir() / "native vertex tool.vmf";
+  {
+    auto stream = std::ofstream{native};
+    stream << "world { id 1 classname worldspawn }\n";
+    REQUIRE(stream);
+  }
   auto fixture = MapDocumentFixture{};
-  auto& document = fixture.create();
+  auto& document = format == mdl::MapFormat::SourceVMF
+                     ? fixture.load(native, mdl::MapFixtureConfig{.mapFormat = format})
+                     : fixture.create(mdl::MapFixtureConfig{.mapFormat = format});
   auto& map = document.map();
+  if (format == mdl::MapFormat::SourceVMF)
+  {
+    REQUIRE(map.vmfScene());
+  }
 
   auto builder = mdl::BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
   auto* brushNode =
@@ -423,6 +443,11 @@ TEST_CASE("VertexTool")
         mdl::VertexHandle{vm::vec3d{-16, 16, 16}});
       CHECK(tool.actionName() == "Move Vertices");
     }
+  }
+  if (format == mdl::MapFormat::SourceVMF)
+  {
+    const auto saved = map.vmfScene()->serialize(map.worldNode());
+    CHECK_NOTHROW(mdl::VmfScene::read(saved, map.worldBounds()));
   }
 }
 

@@ -100,6 +100,8 @@ private:
   AssetReference<gl::Material> m_materialReference;
   BrushFaceGeometry* m_geometry = nullptr;
   std::shared_ptr<const SourceDisplacement> m_sourceDisplacement;
+  // Native Source world units per luxel; null preserves unprojectable/unknown data.
+  std::optional<int> m_sourceLightmapScale;
 
   mutable size_t m_lineNumber = 0;
   mutable size_t m_lineCount = 0;
@@ -129,7 +131,8 @@ public:
     m_materialReference,
     m_uvCoordSystem,
     m_preservePlanePrecision,
-    m_sourceDisplacement);
+    m_sourceDisplacement,
+    m_sourceLightmapScale);
 
   /**
    * Creates a face using TB's default UV projection for the given map format and the
@@ -253,6 +256,8 @@ public:
       displacement ? std::make_shared<const SourceDisplacement>(std::move(*displacement))
                    : nullptr;
   }
+  std::optional<int> sourceLightmapScale() const { return m_sourceLightmapScale; }
+  void setSourceLightmapScale(std::optional<int> scale) { m_sourceLightmapScale = scale; }
   vm::vec3d center() const;
   vm::bbox3d bounds() const;
   vm::vec3d boundsCenter() const;

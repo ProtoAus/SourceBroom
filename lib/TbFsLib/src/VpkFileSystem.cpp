@@ -27,11 +27,19 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
 namespace tb::fs
 {
-VpkFileSystem::VpkFileSystem(std::shared_ptr<File> file, std::filesystem::path path)
+VpkFileSystem::VpkFileSystem(
+  std::shared_ptr<File> file, std::filesystem::path path, std::stop_token stopToken)
   : ImageFileSystem{std::move(file)}
   , m_path{std::move(path)}
+  , m_stopToken{std::move(stopToken)}
 {
 }
 
@@ -39,6 +47,10 @@ Result<void> VpkFileSystem::doReadDirectory()
 {
   try
   {
+    if (m_stopToken.stop_requested())
+    {
+      return Error{"VPK indexing cancelled"};
+    }
     auto reader = m_file->reader();
     if (reader.readUnsignedInt<uint32_t>() != 0x55aa1234)
     {
@@ -67,17 +79,37 @@ Result<void> VpkFileSystem::doReadDirectory()
       return Error{"VPK embedded data exceeds archive"};
     }
     const auto string = [&]() {
+      if (m_stopToken.stop_requested())
+      {
+        throw ReaderException{"VPK indexing cancelled"};
+      }
       auto s = std::string{};
       while (const auto c = tree.readChar<char>())
       {
+        if ((s.size() & 255u) == 0 && m_stopToken.stop_requested())
+        {
+          throw ReaderException{"VPK indexing cancelled"};
+        }
         s += c;
       }
       return s;
     };
+    // Many thousands of entries share the same numbered archive. Own its path once,
+    // rather than formatting/converting and allocating it in every file closure.
+    auto archives =
+      std::unordered_map<unsigned int, std::shared_ptr<const std::filesystem::path>>{};
+    const auto archiveStem = m_path.stem().string();
+    const auto archiveParent = m_path.parent_path();
     for (auto ext = string(); !ext.empty(); ext = string())
     {
       for (auto dir = string(); !dir.empty(); dir = string())
       {
+        auto* directory = static_cast<ImageDirectoryEntry*>(nullptr);
+        auto previousParent = std::filesystem::path{};
+        // Directory entry validated and resolved for this tree directory by its first
+        // plain file name. Later plain names share its parent and checks, so they skip
+        // building, splitting and validating a whole path (most of indexing's cost).
+        auto* plainDirectory = static_cast<ImageDirectoryEntry*>(nullptr);
         for (auto name = string(); !name.empty(); name = string())
         {
           tree.readUnsignedInt<uint32_t>(); // CRC is not an authenticity check.
@@ -97,49 +129,97 @@ Result<void> VpkFileSystem::doReadDirectory()
           }
           auto preload = std::string(preloadSize, '\0');
           tree.read(preload.data(), preloadSize);
-          const auto path = std::filesystem::path{kdl::str_to_lower(
-            (dir == " " ? "" : dir + "/") + name + (ext == " " ? "" : "." + ext))};
-          if (path.is_absolute() || path.has_root_name())
+          auto fileName = kdl::str_to_lower(name + (ext == " " ? "" : "." + ext));
+          // A colon can make a name a root name on Windows ("c:name"), which the
+          // full validation below refuses.
+          const auto plainName = fileName != "." && fileName != ".."
+                                 && fileName.find_first_of("/\\:") == std::string::npos;
+          auto filename = std::filesystem::path{};
+          auto parent = std::optional<std::filesystem::path>{};
+          if (plainName && plainDirectory)
           {
-            return Error{"Absolute VPK entry path"};
+            filename = std::move(fileName);
           }
-          for (const auto& part : path)
+          else
           {
-            if (part == "..")
+            const auto path = std::filesystem::path{kdl::str_to_lower(
+              (dir == " " ? "" : dir + "/") + name + (ext == " " ? "" : "." + ext))};
+            if (path.has_root_path())
             {
-              return Error{"Parent traversal in VPK entry"};
+              return Error{"Absolute VPK entry path"};
             }
+            for (const auto& part : path)
+            {
+              if (part == "..")
+              {
+                return Error{"Parent traversal in VPK entry"};
+              }
+            }
+            parent = path.parent_path();
+            filename = path.filename();
           }
-          auto archivePath = m_path;
+          auto archivePath = std::shared_ptr<const std::filesystem::path>{};
           if (archive != 0x7fff && length)
           {
-            auto stem = m_path.stem().string();
-            if (!stem.ends_with("_dir"))
+            if (!archiveStem.ends_with("_dir"))
             {
               return Error{"VPK requires a _dir archive path"};
             }
-            stem.resize(stem.size() - 4);
-            archivePath =
-              m_path.parent_path() / fmt::format("{}_{:03}.vpk", stem, archive);
+            const auto [it, inserted] = archives.try_emplace(archive);
+            if (inserted)
+            {
+              it->second = std::make_shared<const std::filesystem::path>(
+                archiveParent
+                / fmt::format(
+                  "{}_{:03}.vpk",
+                  archiveStem.substr(0, archiveStem.size() - 4),
+                  archive));
+            }
+            archivePath = it->second;
+          }
+          if (parent)
+          {
+            // Resolve the grouped parent once. A nonstandard name containing separators
+            // still works: refresh before changing parents, since ancestor vectors can
+            // move.
+            if (!directory || *parent != previousParent)
+            {
+              directory = &findOrCreateCachedDirectory(
+                *parent, std::get<ImageDirectoryEntry>(m_root));
+              previousParent = *parent;
+              // Creating directories can move sibling entries; only this one is current.
+              plainDirectory = nullptr;
+            }
+            if (plainName)
+            {
+              plainDirectory = directory;
+            }
+          }
+          else
+          {
+            directory = plainDirectory;
           }
           const auto start = archive == 0x7fff ? headerSize + treeSize + offset : offset;
           addFile(
-            path,
+            *directory,
+            filename,
             [file = m_file,
              archivePath,
              archive,
              start,
              length,
              preload = std::move(preload)]() -> Result<std::shared_ptr<File>> {
+              // Metadata alone can refuse this asset; do not demand its chunk first.
+              // Keep admission deferred until file demand, not directory indexing.
+              constexpr size_t MaxAssetBytes = 256 * 1024 * 1024;
+              if (length > MaxAssetBytes - preload.size())
+              {
+                return Error{"VPK asset exceeds 256 MiB budget"};
+              }
               const auto read =
                 [&](std::shared_ptr<File> source) -> Result<std::shared_ptr<File>> {
                 try
                 {
-                  constexpr size_t MaxAssetBytes = 256 * 1024 * 1024;
-                  if (length > MaxAssetBytes - preload.size())
-                  {
-                    return Error{"VPK asset exceeds 256 MiB budget"};
-                  }
                   if (
                     length && (start > source->size() || length > source->size() - start))
                   {
@@ -148,7 +228,7 @@ Result<void> VpkFileSystem::doReadDirectory()
                   auto data =
                     source->reader().subReaderFromBegin(length ? start : 0, length);
                   auto buffer = std::make_unique<char[]>(preload.size() + length);
-                  std::copy(preload.begin(), preload.end(), buffer.get());
+                  std::ranges::copy(preload, buffer.get());
                   data.read(buffer.get() + preload.size(), length);
                   return std::static_pointer_cast<File>(
                     std::make_shared<OwningBufferFile>(
@@ -163,7 +243,7 @@ Result<void> VpkFileSystem::doReadDirectory()
               {
                 return read(file);
               }
-              return Disk::openFile(archivePath) | kdl::and_then(read);
+              return Disk::openFile(*archivePath) | kdl::and_then(read);
             });
         }
       }
@@ -172,6 +252,7 @@ Result<void> VpkFileSystem::doReadDirectory()
     {
       return Error{"Trailing VPK directory bytes"};
     }
+    m_stopToken = {};
     return kdl::void_success;
   }
   catch (const ReaderException& e)

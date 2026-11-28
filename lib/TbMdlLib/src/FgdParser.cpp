@@ -42,6 +42,9 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <memory>
 #include <string>
 #include <vector>
@@ -86,6 +89,10 @@ Result<PropertyValueTypes::IOParameterType> parseIOParameterType(
     {"bool", IOParameterType::Boolean},
     {"boolean", IOParameterType::Boolean}, // for better compatibility
     {"ehandle", IOParameterType::EHandle},
+    {"vector", IOParameterType::Vector},
+    {"color255", IOParameterType::Color255},
+    {"target_destination", IOParameterType::TargetDestination},
+    {"script", IOParameterType::Script},
   };
 
   if (
@@ -98,11 +105,45 @@ Result<PropertyValueTypes::IOParameterType> parseIOParameterType(
   return Error{fmt::format("Unknown IO parameter type: {}", typeName)};
 }
 
+// Hammer class header helpers with no SourceBroom rendering yet (grid snapping, face
+// lists, rope animators, instance/overlay previews...). They are valid FGD syntax.
+bool isIgnoredHammerHelper(const std::string_view name)
+{
+  // Includes Strata/Hammer++ additions such as Momentum's catapult and light helpers.
+  static constexpr auto names = std::array<std::string_view, 23>{
+    "animator",
+    "axis",
+    "catapult",
+    "clusteredlight",
+    "cylinder",
+    "halfgridsnap",
+    "instance",
+    "keyframe",
+    "light",
+    "lightprop",
+    "obb",
+    "orientedboundingbox",
+    "orientedwidthheight",
+    "orientedwidthheighthalf",
+    "origin",
+    "overlay",
+    "overlay_transition",
+    "quadbounds",
+    "sidelist",
+    "sweptplayerhull",
+    "vecline",
+    "wirebox",
+    "worldtext"};
+  return std::ranges::any_of(
+    names, [&](const auto candidate) { return kdl::ci::str_is_equal(name, candidate); });
+}
+
 } // namespace
 
-
-FgdTokenizer::FgdTokenizer(const std::string_view str)
-  : Tokenizer{tokenNames(), str, "", 0}
+// Source FGDs (e.g. Momentum's) escape quotes inside strings as \"; Quake FGDs may
+// contain literal backslashes before a closing quote, so escaping stays opt-in.
+FgdTokenizer::FgdTokenizer(const std::string_view str, const bool escapeQuotes)
+  : Tokenizer{tokenNames(), str, escapeQuotes ? "\"" : "", escapeQuotes ? '\\' : '\0'}
 {
 }
 
@@ -212,7 +253,7 @@ FgdParser::FgdParser(
   const std::filesystem::path& path,
   const bool normalizeSourceStudioProperties)
   : EntityDefinitionParser{defaultEntityColor}
-  , m_tokenizer{FgdTokenizer{str}}
+  , m_tokenizer{FgdTokenizer{str, normalizeSourceStudioProperties}}
   , m_normalizeSourceStudioProperties{normalizeSourceStudioProperties}
 {
   if (!path.empty() && path.is_absolute())
@@ -315,7 +356,34 @@ std::optional<EntityDefinitionClassInfo> FgdParser::parseClassInfo(ParserStatus&
   {
     return parseSolidClassInfo(status);
   }
-  if (kdl::ci::str_is_equal(classname, "@PointClass"))
+  if (kdl::ci::str_is_equal(classname, "@MapSize"))
+  {
+    // Hammer metadata, not an entity class or authority to change map bounds.
+    m_tokenizer.nextToken(FgdToken::OParenthesis);
+    m_tokenizer.nextToken(FgdToken::Integer | FgdToken::Decimal);
+    m_tokenizer.nextToken(FgdToken::Comma);
+    m_tokenizer.nextToken(FgdToken::Integer | FgdToken::Decimal);
+    m_tokenizer.nextToken(FgdToken::CParenthesis);
+    return std::nullopt;
+  }
+  if (kdl::ci::str_is_equal(classname, "@MaterialExclusion"))
+  {
+    skipMetadataBlock();
+    return std::nullopt;
+  }
+  if (kdl::ci::str_is_equal(classname, "@AutoVisGroup"))
+  {
+    m_tokenizer.nextToken(FgdToken::Equality);
+    m_tokenizer.nextToken(FgdToken::String);
+    skipMetadataBlock();
+    return std::nullopt;
+  }
+  if (
+    kdl::ci::str_is_equal(classname, "@PointClass")
+    || kdl::ci::str_is_equal(classname, "@NPCClass")
+    || kdl::ci::str_is_equal(classname, "@KeyFrameClass")
+    || kdl::ci::str_is_equal(classname, "@MoveClass")
+    || kdl::ci::str_is_equal(classname, "@FilterClass"))
   {
     return parsePointClassInfo(status);
   }
@@ -409,12 +477,18 @@ EntityDefinitionClassInfo FgdParser::parseClassInfo(
     {
       if (classInfo.modelDefinition)
       {
-        status.warn(token.location(), "Found multiple model properties");
+        // Hammer FGDs routinely pair an icon with a helper model; the last one is shown.
+        const auto message = "Found multiple model properties";
+        m_normalizeSourceStudioProperties ? status.debug(token.location(), message)
+                                          : status.warn(token.location(), message);
       }
       const auto sourceStudio = kdl::ci::str_is_equal(typeName, "studio")
                                 || kdl::ci::str_is_equal(typeName, "studioprop");
       classInfo.modelDefinition = parseModel(
-        status, kdl::ci::str_is_equal(typeName, "sprite") || sourceStudio, sourceStudio);
+        status,
+        kdl::ci::str_is_equal(typeName, "sprite") || sourceStudio,
+        sourceStudio,
+        kdl::ci::str_is_equal(typeName, "iconsprite"));
     }
     else if (kdl::ci::str_is_equal(typeName, "decal"))
     {
@@ -423,6 +497,23 @@ EntityDefinitionClassInfo FgdParser::parseClassInfo(
         status.warn(token.location(), "Found multiple decal properties");
       }
       classInfo.decalDefinition = parseDecal();
+    }
+    else if (
+      kdl::ci::str_is_equal(typeName, "sphere") || kdl::ci::str_is_equal(typeName, "line")
+      || kdl::ci::str_is_equal(typeName, "lightcone")
+      || kdl::ci::str_is_equal(typeName, "lightconenew")
+      || kdl::ci::str_is_equal(typeName, "frustum"))
+    {
+      if (auto helper = parseEntityHelper(status, typeName, token.location()))
+      {
+        classInfo.helpers.push_back(std::move(*helper));
+      }
+    }
+    else if (isIgnoredHammerHelper(typeName))
+    {
+      // Editor-only Hammer visuals this editor does not draw; not a definition error.
+      status.debug(token.location(), fmt::format("Ignoring Hammer helper '{}'", typeName));
+      skipClassProperty(status);
     }
     else
     {
@@ -447,6 +538,169 @@ EntityDefinitionClassInfo FgdParser::parseClassInfo(
   classInfo.propertyDefinitions = parsePropertyDefinitions(status);
 
   return classInfo;
+}
+
+std::vector<std::vector<std::string>> FgdParser::parseHelperArguments()
+{
+  // "(255 255 0, targetname, target)" -> {{"255", "255", "0"}, {"targetname"}, ...}.
+  auto groups = std::vector<std::vector<std::string>>{};
+  if (!m_tokenizer.peekToken().hasType(FgdToken::OParenthesis))
+  {
+    return groups;
+  }
+  m_tokenizer.nextToken();
+  auto group = std::vector<std::string>{};
+  // A nested parenthesis belongs to its argument, so the class header that follows
+  // still parses; such an argument simply is not a number or a property name.
+  auto depth = size_t{0};
+  while (true)
+  {
+    const auto token = m_tokenizer.nextToken();
+    if (token.hasType(FgdToken::Eof))
+    {
+      throw ParserException{token.location(), "Unterminated helper arguments"};
+    }
+    if (token.hasType(FgdToken::OParenthesis))
+    {
+      ++depth;
+    }
+    else if (token.hasType(FgdToken::CParenthesis))
+    {
+      if (depth == 0)
+      {
+        break;
+      }
+      --depth;
+    }
+    else if (depth == 0 && token.hasType(FgdToken::Comma))
+    {
+      groups.push_back(std::move(group));
+      group.clear();
+      continue;
+    }
+    group.push_back(token.data());
+  }
+  if (!group.empty() || !groups.empty())
+  {
+    groups.push_back(std::move(group));
+  }
+  return groups;
+}
+
+std::optional<EntityHelper> FgdParser::parseEntityHelper(
+  ParserStatus& status, const std::string_view name, const FileLocation& location)
+{
+  const auto arguments = parseHelperArguments();
+  const auto key = [&](const size_t i) -> std::optional<std::string> {
+    return i < arguments.size() && arguments[i].size() == 1
+             ? std::optional{arguments[i].front()}
+             : std::nullopt;
+  };
+  const auto number = [&](const size_t i) -> std::optional<float> {
+    if (const auto value = key(i))
+    {
+      auto result = 0.0f;
+      const auto* end = value->data() + value->size();
+      if (std::from_chars(value->data(), end, result).ptr == end)
+      {
+        return result;
+      }
+    }
+    return std::nullopt;
+  };
+  const auto invalid = [&]() -> std::optional<EntityHelper> {
+    status.warn(location, fmt::format("Ignoring malformed '{}' helper", name));
+    return std::nullopt;
+  };
+
+  if (kdl::ci::str_is_equal(name, "sphere"))
+  {
+    if (arguments.size() > 1 || (arguments.size() == 1 && !key(0)))
+    {
+      return invalid();
+    }
+    return SphereHelper{key(0).value_or("radius")};
+  }
+  if (kdl::ci::str_is_equal(name, "line"))
+  {
+    if (
+      (arguments.size() != 3 && arguments.size() != 5) || arguments[0].size() != 3
+      || !key(1) || !key(2) || (arguments.size() == 5 && (!key(3) || !key(4))))
+    {
+      return invalid();
+    }
+    auto rgb = vm::vec3f{};
+    for (size_t i = 0; i < 3; ++i)
+    {
+      const auto& component = arguments[0][i];
+      const auto* end = component.data() + component.size();
+      if (std::from_chars(component.data(), end, rgb[i]).ptr != end)
+      {
+        return invalid();
+      }
+    }
+    auto color = Color::fromVec(rgb);
+    if (color.is_error())
+    {
+      return invalid();
+    }
+    return LineHelper{
+      std::move(color) | kdl::value(),
+      *key(1),
+      *key(2),
+      arguments.size() == 5 ? key(3) : std::nullopt,
+      arguments.size() == 5 ? key(4) : std::nullopt};
+  }
+  if (kdl::ci::str_is_equal(name, "lightconenew"))
+  {
+    auto helper = LightConeHelper{"theta", "phi", "LightColor", 1.0f, 0.5f};
+    helper.innerKey = key(0).value_or(helper.innerKey);
+    helper.outerKey = key(1).value_or(helper.outerKey);
+    helper.colorKey = key(2).value_or(helper.colorKey);
+    return helper;
+  }
+  if (kdl::ci::str_is_equal(name, "lightcone"))
+  {
+    auto helper = LightConeHelper{};
+    helper.innerKey = key(0).value_or(helper.innerKey);
+    helper.outerKey = key(1).value_or(helper.outerKey);
+    helper.colorKey = key(2).value_or(helper.colorKey);
+    helper.pitchScale = number(3).value_or(helper.pitchScale);
+    return helper;
+  }
+  if (kdl::ci::str_is_equal(name, "frustum"))
+  {
+    auto helper = FrustumHelper{};
+    helper.fovKey = key(0).value_or(helper.fovKey);
+    helper.nearKey = key(1).value_or(helper.nearKey);
+    helper.farKey = key(2).value_or(helper.farKey);
+    helper.colorKey = key(3).value_or(helper.colorKey);
+    helper.pitchScale = number(4).value_or(helper.pitchScale);
+    return helper;
+  }
+  return invalid();
+}
+
+void FgdParser::skipMetadataBlock()
+{
+  m_tokenizer.nextToken(FgdToken::OBracket);
+  auto depth = size_t{1};
+  while (depth != 0)
+  {
+    const auto token = m_tokenizer.nextToken();
+    if (token.hasType(FgdToken::Eof))
+    {
+      throw ParserException{token.location(), "Unterminated FGD metadata block"};
+    }
+    if (token.hasType(FgdToken::OBracket))
+    {
+      ++depth;
+    }
+    else if (token.hasType(FgdToken::CBracket))
+    {
+      --depth;
+    }
+  }
 }
 
 void FgdParser::skipMainClass()
@@ -485,7 +739,10 @@ std::vector<std::string> FgdParser::parseSuperClasses()
 }
 
 ModelDefinition FgdParser::parseModel(
-  ParserStatus& status, const bool allowEmptyExpression, const bool sourceStudio)
+  ParserStatus& status,
+  const bool allowEmptyExpression,
+  const bool sourceStudio,
+  const bool allowExtraArguments)
 {
   m_tokenizer.nextToken(FgdToken::OParenthesis);
 
@@ -542,6 +799,41 @@ ModelDefinition FgdParser::parseModel(
       }
     }
     m_tokenizer.restore(snapshot);
+  }
+
+  if (allowExtraArguments)
+  {
+    // Some games append Hammer-only arguments after the sprite path, e.g. Black Mesa's
+    // iconsprite("editor/ai_goal_lead.vmt", 16). Only the leading path is a model.
+    const auto snapshot = m_tokenizer.snapshot();
+    const auto hasExtraArguments = m_tokenizer.nextToken().hasType(FgdToken::String)
+                                   && m_tokenizer.peekToken().hasType(FgdToken::Comma);
+    m_tokenizer.restore(snapshot);
+    if (hasExtraArguments)
+    {
+      auto modelDefinition =
+        parseModelDefinition(m_tokenizer, status, FgdToken::Comma)
+        | kdl::if_error([](const auto& e) { throw ParserException{e.msg}; })
+        | kdl::value();
+      auto depth = size_t{1};
+      while (depth != 0)
+      {
+        const auto token = m_tokenizer.nextToken();
+        if (token.hasType(FgdToken::Eof))
+        {
+          throw ParserException{token.location(), "Unterminated model arguments"};
+        }
+        if (token.hasType(FgdToken::OParenthesis))
+        {
+          ++depth;
+        }
+        else if (token.hasType(FgdToken::CParenthesis))
+        {
+          --depth;
+        }
+      }
+      return modelDefinition;
+    }
   }
 
   return parseModelDefinition(m_tokenizer, status, FgdToken::CParenthesis)
@@ -687,7 +979,7 @@ PropertyDefinition FgdParser::parsePropertyDefinition(ParserStatus& status)
   }
   if (kdl::ci::str_is_equal(typeName, "flags"))
   {
-    return parseFlagsPropertyDefinition(std::move(propertyKey));
+    return parseFlagsPropertyDefinition(status, std::move(propertyKey));
   }
   if (kdl::ci::str_is_equal(typeName, "origin"))
   {
@@ -821,10 +1113,16 @@ PropertyDefinition FgdParser::parseChoicesPropertyDefinition(
     readOnly};
 }
 
-PropertyDefinition FgdParser::parseFlagsPropertyDefinition(std::string propertyKey)
+PropertyDefinition FgdParser::parseFlagsPropertyDefinition(
+  ParserStatus& status, std::string propertyKey)
 {
-  // Flag property definitions do not have descriptions or defaults, see
-  // https://developer.valvesoftware.com/wiki/FGD
+  // Valve's flag property definitions have no descriptions or defaults (see
+  // https://developer.valvesoftware.com/wiki/FGD), but some games' FGDs add them, e.g.
+  // Momentum's gamemodes(flags) : "Which gamemodes..." = [ ... ].
+  const auto readOnly = parseReadOnlyFlag(status);
+  auto propertyShortDescription = parsePropertyDescription();
+  const auto propertyDefaultValue = parseDefaultIntegerValue(status);
+  auto propertyLongDescription = parsePropertyDescription();
 
   m_tokenizer.nextToken(FgdToken::Equality);
   m_tokenizer.nextToken(FgdToken::OBracket);
@@ -832,7 +1130,7 @@ PropertyDefinition FgdParser::parseFlagsPropertyDefinition(std::string propertyK
   auto token = m_tokenizer.nextToken(FgdToken::Integer | FgdToken::CBracket);
 
   auto flags = std::vector<PropertyValueTypes::Flag>{};
-  auto defaultValue = 0;
+  auto defaultValue = propertyDefaultValue.value_or(0);
 
   while (token.type() != FgdToken::CBracket)
   {
@@ -870,9 +1168,9 @@ PropertyDefinition FgdParser::parseFlagsPropertyDefinition(std::string propertyK
   return {
     std::move(propertyKey),
     PropertyValueTypes::Flags{std::move(flags), defaultValue},
-    "",
-    "",
-    false};
+    std::move(propertyShortDescription),
+    std::move(propertyLongDescription),
+    readOnly};
 }
 
 PropertyDefinition FgdParser::parseOriginPropertyDefinition(
@@ -961,13 +1259,29 @@ PropertyDefinition FgdParser::parseUnknownPropertyDefinition(
 
 bool FgdParser::parseReadOnlyFlag(ParserStatus& /* status */)
 {
-  auto token = m_tokenizer.peekToken();
-  if (token.hasType(FgdToken::Word) && token.data() == "readonly")
+  // Hammer also accepts "report" here (show the value in the entity report); it does
+  // not restrict editing.
+  auto readOnly = false;
+  for (auto token = m_tokenizer.peekToken(); token.hasType(FgdToken::Word);
+       token = m_tokenizer.peekToken())
   {
+    const auto isReadOnly = token.data() == "readonly";
+    if (!isReadOnly && !kdl::ci::str_is_equal(token.data(), "report"))
+    {
+      break;
+    }
+    // The next property may itself be named like a flag, e.g. `report(string)` after a
+    // property without a description.
+    const auto beforeFlag = m_tokenizer.snapshot();
     m_tokenizer.nextToken();
-    return true;
+    if (m_tokenizer.peekToken().hasType(FgdToken::OParenthesis))
+    {
+      m_tokenizer.restore(beforeFlag);
+      break;
+    }
+    readOnly = readOnly || isReadOnly;
   }
-  return false;
+  return readOnly;
 }
 
 std::string FgdParser::parsePropertyDescription()
@@ -996,12 +1310,18 @@ std::optional<std::string> FgdParser::parseDefaultStringValue(ParserStatus& stat
     if (token.type() == FgdToken::String)
     {
       token = m_tokenizer.nextToken();
-      return token.data();
+      // Source strings escape a quote; unescape defaults like descriptions.
+      return m_normalizeSourceStudioProperties
+               ? kdl::str_replace_every(token.data(), "\\\"", "\"")
+               : token.data();
     }
     if (token.type() == FgdToken::Integer || token.type() == FgdToken::Decimal)
     {
       token = m_tokenizer.nextToken();
-      status.warn(token.location(), "Found numeric default value for string property");
+      // Valve FGDs commonly write unquoted numeric defaults for string keys.
+      const auto message = "Found numeric default value for string property";
+      m_normalizeSourceStudioProperties ? status.debug(token.location(), message)
+                                        : status.warn(token.location(), message);
       return token.data();
     }
   }
@@ -1149,22 +1469,23 @@ Color FgdParser::parseColor()
 std::string FgdParser::parseString()
 {
   auto token = m_tokenizer.nextToken(FgdToken::String);
-  if (m_tokenizer.peekToken().hasType(FgdToken::Plus))
+  auto str = token.data();
+  while (m_tokenizer.peekToken().hasType(FgdToken::Plus))
   {
-    auto str = std::stringstream{};
-    str << token.data();
-    do
-    {
-      m_tokenizer.nextToken();
-      token = m_tokenizer.nextToken(FgdToken::String);
-      str << token.data();
-    } while (m_tokenizer.peekToken().hasType(FgdToken::Plus));
-    return str.str();
+    m_tokenizer.nextToken();
+    str += m_tokenizer.nextToken(FgdToken::String).data();
   }
-  else
+
+  // Hammer tolerates a dangling continuation with no following string, as in Source SDK
+  // 2013's halflife2.fgd. The tokenizer only emits Plus before a string, so a lone "+"
+  // arrives as an integer (a sign without digits) or word, never a valid property name.
+  token = m_tokenizer.peekToken();
+  if (token.hasType(FgdToken::Integer | FgdToken::Word) && token.data() == "+")
   {
-    return token.data();
+    m_tokenizer.nextToken();
   }
+  return m_normalizeSourceStudioProperties ? kdl::str_replace_every(str, "\\\"", "\"")
+                                           : str;
 }
 
 std::vector<EntityDefinitionClassInfo> FgdParser::parseInclude(ParserStatus& status)

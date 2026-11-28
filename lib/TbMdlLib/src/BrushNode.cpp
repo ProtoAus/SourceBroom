@@ -126,6 +126,21 @@ Brush BrushNode::setBrush(Brush brush)
   return brush;
 }
 
+std::unique_ptr<BrushNode> BrushNode::cloneWithBrush(const Brush& brush) const
+{
+  auto result = std::make_unique<BrushNode>(brush);
+  for (auto i = size_t{0}; i < brush.faceCount(); ++i)
+  {
+    if (brush.face(i).selected())
+    {
+      result->selectFace(i);
+    }
+  }
+  cloneLinkId(*result);
+  cloneAttributes(*result);
+  return result;
+}
+
 bool BrushNode::hasSelectedFaces() const
 {
   return m_selectedFaceCount > 0u;
@@ -368,7 +383,7 @@ void BrushNode::doPick(
 {
   if (editorContext.visible(*this))
   {
-    if (const auto hit = findFaceHit(ray))
+    if (const auto hit = findFaceHit(ray, !editorContext.showDisplacementBrushSides()))
     {
       const auto [distance, faceIndex] = *hit;
       const auto hitPoint = vm::point_at_distance(ray, distance);
@@ -387,11 +402,20 @@ void BrushNode::doFindNodesContaining(const vm::vec3d& point, std::vector<Node*>
 }
 
 std::optional<std::tuple<double, size_t>> BrushNode::findFaceHit(
-  const vm::ray3d& ray) const
+  const vm::ray3d& ray, const bool displacementSidesHidden) const
 {
   auto result = std::optional<std::tuple<double, size_t>>{};
+  // The closest hit among the faces the 3D view draws: with hidden displacement brush
+  // sides those are the displacement faces and the selected faces of an unselected
+  // displacement brush (see render::BrushRenderer::DefaultFilter::visible).
+  auto drawnResult = std::optional<std::tuple<double, size_t>>{};
   if (vm::intersect_ray_bbox(ray, logicalBounds()))
   {
+    const auto sidesHidden =
+      displacementSidesHidden && !selected()
+      && std::ranges::any_of(m_brush.faces(), [](const auto& face) {
+           return face.sourceDisplacement() != nullptr;
+         });
     for (size_t i = 0u; i < m_brush.faceCount(); ++i)
     {
       const auto& face = m_brush.face(i);
@@ -401,10 +425,19 @@ std::optional<std::tuple<double, size_t>> BrushNode::findFaceHit(
         {
           result = std::tuple{*distance, i};
         }
+        if (
+          sidesHidden && (face.sourceDisplacement() || face.selected())
+          && (!drawnResult || *distance < std::get<0>(*drawnResult)))
+        {
+          drawnResult = std::tuple{*distance, i};
+        }
       }
     }
   }
-  return result;
+  // A side that is not drawn must not shield the surface of its own brush from the
+  // cursor. It still takes a pick that misses the surface, so the brush can be
+  // selected from a 2D view and by its outline.
+  return drawnResult ? drawnResult : result;
 }
 
 Node* BrushNode::doGetContainer()

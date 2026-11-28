@@ -21,8 +21,10 @@
 
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,6 +91,9 @@ private:
   std::string m_source;
   std::vector<VmfEntry> m_entries;
   std::vector<VmfEntryId> m_roots;
+  // Only escaped names need owned decoding; ordinary keys borrow m_source.
+  // Store no source views, so default document copy/move remains safe.
+  std::map<VmfEntryId, std::string> m_decodedKeys;
 
   VmfDocument() = default;
 
@@ -97,7 +102,8 @@ public:
   static VmfDocument parse(std::string source);
   /** Caller-supplied entry budget checked before each allocation. Bytes must also
    * be bounded by file readers before constructing the source string. */
-  static VmfDocument parse(std::string source, size_t maxEntries);
+  static VmfDocument parse(
+    std::string source, size_t maxEntries, std::stop_token stopToken = {});
 
   const std::string& source() const;
   const std::vector<VmfEntry>& entries() const;
@@ -106,6 +112,11 @@ public:
   std::string_view tokenText(const VmfToken& token) const;
   /** Removes outer quotes only; deliberately does not decode escape sequences. */
   std::string_view tokenContents(const VmfToken& token) const;
+
+  /** Decodes only VMF's escaped quote/backslash, retaining case, unknown escapes
+   * and repeated entries. Immutable view, invalidated by document assignment/move.
+   * Throws std::out_of_range for a foreign entry ID. */
+  std::string_view decodedKey(VmfEntryId entry) const;
 
   /**
    * Copies original bytes, replacing only explicitly selected value tokens.

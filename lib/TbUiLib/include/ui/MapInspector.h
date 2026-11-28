@@ -44,6 +44,7 @@ class MapInspector : public TabBookPage
 private:
   CollapsibleTitledPanel* m_mapPropertiesEditor = nullptr;
   CollapsibleTitledPanel* m_modEditor = nullptr;
+  NotifierConnection m_connections;
 
 public:
   explicit MapInspector(

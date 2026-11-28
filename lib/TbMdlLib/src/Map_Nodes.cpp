@@ -23,6 +23,7 @@
 #include "base/Uuid.h"
 #include "mdl/AddRemoveNodesCommand.h"
 #include "mdl/BrushNode.h"
+#include "mdl/CommandProcessor.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
@@ -56,6 +57,7 @@
 #include "kd/string_format.h"
 
 #include <algorithm>
+#include <optional>
 #include <ranges>
 #include <set>
 
@@ -361,10 +363,30 @@ Node& parentForNodes(const Map& map, const std::vector<Node*>& nodes)
 
 namespace
 {
+void deleteDetachedAdditions(const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
+{
+  auto detached = std::set<Node*>{};
+  for (const auto& [parent, children] : nodes)
+  {
+    for (auto* child : children)
+    {
+      if (child && !child->parent())
+      {
+        detached.insert(child);
+      }
+    }
+  }
+  for (auto* child : detached)
+  {
+    delete child;
+  }
+}
+
 std::vector<Node*> addNodesImpl(
   Map& map,
   const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
-  const bool nativeDuplication)
+  const bool nativeDuplication,
+  const std::optional<uint64_t> ownedRoot = std::nullopt)
 {
   contract_assert(std::ranges::all_of(nodes, [&](const auto& parentAndChildren) {
     const auto& [parent, children] = parentAndChildren;
@@ -391,29 +413,22 @@ std::vector<Node*> addNodesImpl(
       map.logger().error() << "Native VMF addition refused: " << e.what();
       // addNodes takes detached-root ownership even when admission fails. Do not
       // destroy an already-parented object if an invalid caller supplied one.
-      auto detached = std::set<Node*>{};
-      for (const auto& [parent, children] : nodes)
-      {
-        for (auto* child : children)
-        {
-          if (!child->parent())
-          {
-            detached.insert(child);
-          }
-        }
-      }
-      for (auto* child : detached)
-      {
-        delete child;
-      }
+      deleteDetachedAdditions(nodes);
       return {};
     }
   }
 
-  auto transaction = Transaction{map, "Add Objects"};
+  auto transaction = std::optional<Transaction>{};
+  if (!ownedRoot)
+  {
+    transaction.emplace(map, "Add Objects");
+  }
   if (!map.executeAndStore(AddRemoveNodesCommand::add(nodes)))
   {
-    transaction.cancel();
+    if (transaction)
+    {
+      transaction->cancel();
+    }
     return {};
   }
 
@@ -423,9 +438,16 @@ std::vector<Node*> addNodesImpl(
 
   const auto addedNodes =
     nodes | std::views::values | std::views::join | kdl::ranges::to<std::vector>();
+  // The owned native path admitted only inherited fresh brush state under a
+  // visible/unlocked owner. No visibility/lock wrappers or nested transaction
+  // may close a scope installed by an observer during AddRemoveNodesCommand.
+  if (ownedRoot)
+  {
+    return addedNodes;
+  }
   ensureNodesVisible(map, addedNodes);
   ensureNodesUnlocked(map, addedNodes);
-  if (!transaction.commit())
+  if (!transaction->commit())
   {
     return {};
   }
@@ -438,6 +460,32 @@ std::vector<Node*> addNodes(
   Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
 {
   return addNodesImpl(map, nodes, false);
+}
+
+std::vector<Node*> addNativeBrushesInTransaction(
+  Map& map,
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  const uint64_t outerTransactionId)
+{
+  const auto valid =
+    map.vmfScene() && !nodes.empty() && map.commandProcessor().transactionDepth() == 1
+    && map.commandProcessor().outerTransactionId() == outerTransactionId
+    && std::ranges::all_of(nodes, [](const auto& entry) {
+         const auto& [parent, children] = entry;
+         return parent && parent->visible() && parent->editable() && !children.empty()
+                && std::ranges::all_of(children, [](const auto* child) {
+                     return child && dynamic_cast<const BrushNode*>(child)
+                            && !child->parent()
+                            && child->visibilityState() == VisibilityState::Inherited
+                            && child->lockState() == LockState::Inherited;
+                   });
+       });
+  if (!valid)
+  {
+    deleteDetachedAdditions(nodes);
+    return {};
+  }
+  return addNodesImpl(map, nodes, false, outerTransactionId);
 }
 
 void duplicateSelectedNodes(Map& map)

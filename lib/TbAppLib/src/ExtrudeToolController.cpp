@@ -72,8 +72,9 @@ void ExtrudeToolController::pick(
 {
   if (handleInput(inputState))
   {
-    if (const auto hit = doPick(inputState.pickRay(), inputState.camera(), pickResult);
-        hit.isMatch())
+    if (
+      const auto hit = doPick(inputState.pickRay(), inputState.camera(), pickResult);
+      hit.isMatch())
     {
       pickResult.addHit(hit);
     }
@@ -217,6 +218,10 @@ struct ExtrudeDragDelegate : public HandleDragTrackerDelegate
       }
 
       const auto moveDelta = proposedHandlePosition - dragState.initialHandlePosition;
+      if (vm::is_zero(moveDelta, vm::Cd::almost_zero()))
+      {
+        return dragState.initialHandlePosition;
+      }
       const auto moveDirection = vm::normalize(moveDelta);
       const auto moveDistance = vm::dot(moveDelta, moveDirection);
 
@@ -542,6 +547,10 @@ struct StampDragDelegate : public HandleDragTrackerDelegate
       }
 
       const auto moveDelta = proposedHandlePosition - dragState.initialHandlePosition;
+      if (vm::is_zero(moveDelta, vm::Cd::almost_zero()))
+      {
+        return dragState.initialHandlePosition;
+      }
       const auto moveDirection = vm::normalize(moveDelta);
       const auto moveDistance = vm::dot(moveDelta, moveDirection);
 
@@ -648,8 +657,9 @@ std::unique_ptr<GestureTracker> ExtrudeToolController::acceptMouseDrag(
   const auto& hit = inputState.pickResult().first(type(ExtrudeTool::ExtrudeHitType));
   if (hit.isMatch())
   {
-    if (inputState.modifierKeysPressed(
-          ModifierKeys::Shift | ModifierKeys::CtrlCmd | ModifierKeys::Alt))
+    if (
+      inputState.modifierKeysPressed(
+        ModifierKeys::Shift | ModifierKeys::CtrlCmd | ModifierKeys::Alt))
     {
       m_tool.beginStamp();
       return createStampDragTracker(m_tool, inputState, hit);

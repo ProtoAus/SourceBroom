@@ -24,6 +24,7 @@
 
 #include "kd/contracts.h"
 
+#include <atomic>
 #include <cassert>
 
 namespace tb::ui
@@ -37,8 +38,17 @@ std::ofstream openLogFile(const std::filesystem::path& path)
   std::filesystem::create_directories(path.parent_path(), ec);
   contract_assert(!ec);
 
-  return std::ofstream{path, std::ios::out};
+  // Start this session's log, then append to it. Another instance, or a test run, that
+  // opens the same file then adds its lines at the end instead of writing at a stale
+  // offset, which used to leave runs of NUL bytes and overwrite the session's lines.
+  {
+    auto truncate = std::ofstream{path, std::ios::out | std::ios::trunc};
+  }
+  return std::ofstream{path, std::ios::out | std::ios::app};
 }
+
+// Set once instance() has opened its log; closeInstance must not open one itself.
+auto openedInstance = std::atomic<FileLogger*>{nullptr};
 
 } // namespace
 
@@ -51,12 +61,21 @@ FileLogger::FileLogger(const std::filesystem::path& filePath)
 FileLogger& FileLogger::instance()
 {
   static auto Instance = FileLogger{ui::SystemPaths::logFilePath()};
+  openedInstance.store(&Instance);
   return Instance;
+}
+
+void FileLogger::closeInstance()
+{
+  if (auto* opened = openedInstance.load())
+  {
+    opened->m_stream.close();
+  }
 }
 
 void FileLogger::doLog(const LogLevel /* level */, const std::string_view message)
 {
-  if (m_stream)
+  if (m_stream.is_open() && m_stream)
   {
     m_stream << message << std::endl;
   }

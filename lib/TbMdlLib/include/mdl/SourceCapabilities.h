@@ -72,6 +72,11 @@ struct SourceRequiredTarget
 struct SourceCapabilityOptions
 {
   std::optional<SourceRequiredTarget> requiredTarget;
+  // Explicit caller/compiler admission policy, not inferred from BSP/editor
+  // versions and not editor geometry permission. Absence preserves assessment-
+  // only behavior; bounded SourceBuild supplies the stock SDK contract.
+  std::optional<unsigned> compilerMaxDisplacementPower;
+  bool requireQuotedScalarTokens = false;
   size_t maxEntries = 1'000'000;
   size_t maxSourceBytes = 128 * 1024 * 1024;
   /** Includes the final assessment-limit error if findings are truncated. */

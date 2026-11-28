@@ -146,6 +146,51 @@ PathInfo VirtualFileSystem::pathInfo(const std::filesystem::path& path) const
            : PathInfo::Unknown;
 }
 
+Result<PathInfo> VirtualFileSystem::queryPathInfo(
+  const std::filesystem::path& path, const std::stop_token stopToken) const
+{
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
+  doQueryProgress(QueryPhase::BeforeLock);
+  const auto lock = std::shared_lock{*m_mutex};
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
+  for (auto it = m_mountPoints.rbegin(); it != m_mountPoints.rend(); ++it)
+  {
+    if (stopToken.stop_requested())
+    {
+      return Error{"File system query cancelled"};
+    }
+    const auto& mountPoint = *it;
+    if (matches(mountPoint, path))
+    {
+      const auto pathSuffix = suffix(mountPoint, path);
+      auto info = mountPoint.mountedFileSystem->queryPathInfo(pathSuffix, stopToken);
+      if (info.is_error())
+      {
+        return std::get<Error>(info.error());
+      }
+      if ((info | kdl::value()) != PathInfo::Unknown)
+      {
+        return info;
+      }
+    }
+  }
+
+  return std::ranges::any_of(
+           m_mountPoints | std::views::reverse,
+           [&](const auto& mountPoint) {
+             return kdl::path_has_prefix(
+               kdl::path_to_lower(mountPoint.path), kdl::path_to_lower(path));
+           })
+           ? PathInfo::Directory
+           : PathInfo::Unknown;
+}
+
 const FileSystemMetadata* VirtualFileSystem::metadata(
   const std::filesystem::path& path, const std::string& key) const
 {
@@ -224,15 +269,33 @@ std::vector<std::filesystem::path> findMatchesForCommonPrefix(
 Result<std::vector<std::filesystem::path>> findInMountedFileSystem(
   const VirtualMountPoint& mountPoint,
   const std::filesystem::path& path,
-  const TraversalMode& traversalMode)
+  const TraversalMode& traversalMode,
+  const std::optional<std::stop_token> stopToken)
 {
-  if (mountPoint.mountedFileSystem->pathInfo(path) == PathInfo::Directory)
+  // An explicitly supplied token (even an empty one) opts into strict query errors.
+  const auto info = stopToken
+                      ? mountPoint.mountedFileSystem->queryPathInfo(path, *stopToken)
+                      : Result<PathInfo>{mountPoint.mountedFileSystem->pathInfo(path)};
+  if (info.is_error())
   {
-    return mountPoint.mountedFileSystem->find(path, traversalMode)
-           | kdl::transform([&](auto paths) {
-               return paths | kdl::views::as_rvalue
-                      | std::views::transform([&](auto p) { return mountPoint.path / p; })
-                      | kdl::ranges::to<std::vector>();
+    return std::get<Error>(info.error());
+  }
+  if ((info | kdl::value()) == PathInfo::Directory)
+  {
+    auto found = stopToken ? mountPoint.mountedFileSystem->find(
+                               path, traversalMode, matchAnyPath, *stopToken)
+                           : mountPoint.mountedFileSystem->find(path, traversalMode);
+    return std::move(found)
+           | kdl::and_then([&](auto paths) -> Result<std::vector<std::filesystem::path>> {
+               for (auto& p : paths)
+               {
+                 if (stopToken && stopToken->stop_requested())
+                 {
+                   return Error{"File system query cancelled"};
+                 }
+                 p = mountPoint.path / p;
+               }
+               return paths;
              });
   }
   return std::vector<std::filesystem::path>{};
@@ -241,8 +304,13 @@ Result<std::vector<std::filesystem::path>> findInMountedFileSystem(
 Result<std::vector<std::filesystem::path>> findMatchesForMountedFileSystem(
   const VirtualMountPoint& mountPoint,
   const std::filesystem::path& path,
-  const TraversalMode& traversalMode)
+  const TraversalMode& traversalMode,
+  const std::optional<std::stop_token> stopToken)
 {
+  if (stopToken && stopToken->stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
   if (kdl::path_has_prefix(mountPoint.path, path))
   {
     // search path is a prefix of the mountpoint
@@ -255,7 +323,7 @@ Result<std::vector<std::filesystem::path>> findMatchesForMountedFileSystem(
         kdl::path_length(mountPoint.path) - kdl::path_length(path)))
     {
       // traverse into the mounted file system
-      return findInMountedFileSystem(mountPoint, "", *nestedTraversalMode)
+      return findInMountedFileSystem(mountPoint, "", *nestedTraversalMode, stopToken)
              | kdl::transform([&](auto matchesForMountedFileSystem) {
                  return kdl::views::concat(
                           std::move(matchesForMountPointSuffix),
@@ -269,7 +337,7 @@ Result<std::vector<std::filesystem::path>> findMatchesForMountedFileSystem(
   {
     // mountpoint path is a prefix of search path, so search the mounted file system
     const auto pathSuffix = kdl::path_clip(path, kdl::path_length(mountPoint.path));
-    return findInMountedFileSystem(mountPoint, pathSuffix, traversalMode);
+    return findInMountedFileSystem(mountPoint, pathSuffix, traversalMode, stopToken);
   }
 
   return std::vector<std::filesystem::path>{};
@@ -280,11 +348,40 @@ Result<std::vector<std::filesystem::path>> findMatchesForMountedFileSystem(
 Result<std::vector<std::filesystem::path>> VirtualFileSystem::doFind(
   const std::filesystem::path& path, const TraversalMode& traversalMode) const
 {
+  return findMountedPaths(path, traversalMode, std::nullopt);
+}
+
+void VirtualFileSystem::doQueryProgress(const QueryPhase) const {}
+
+Result<std::vector<std::filesystem::path>> VirtualFileSystem::doFind(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::stop_token stopToken) const
+{
+  return findMountedPaths(path, traversalMode, stopToken);
+}
+
+Result<std::vector<std::filesystem::path>> VirtualFileSystem::findMountedPaths(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::optional<std::stop_token> stopToken) const
+{
+  if (stopToken)
+  {
+    doQueryProgress(QueryPhase::BeforeLock);
+  }
   const auto lock = std::shared_lock{*m_mutex};
   return m_mountPoints | std::views::transform([&](const auto& mountPoint) {
-           return findMatchesForMountedFileSystem(mountPoint, path, traversalMode);
+           if (stopToken)
+           {
+             doQueryProgress(QueryPhase::EnumerateMount);
+           }
+           return findMatchesForMountedFileSystem(
+             mountPoint, path, traversalMode, stopToken);
          })
-         | kdl::fold | kdl::transform([](auto nestedPaths) {
+         | kdl::fold
+         | kdl::and_then(
+           [&](auto nestedPaths) -> Result<std::vector<std::filesystem::path>> {
              if (nestedPaths.empty())
              {
                return std::vector<std::filesystem::path>{};
@@ -299,9 +396,21 @@ Result<std::vector<std::filesystem::path>> VirtualFileSystem::doFind(
 
              for (size_t i = 0; i < nestedPaths.size(); ++i)
              {
+               if (stopToken && stopToken->stop_requested())
+               {
+                 return Error{"File system query cancelled"};
+               }
                const auto& paths = nestedPaths[i];
                for (const auto& p : paths)
                {
+                 if (stopToken)
+                 {
+                   doQueryProgress(QueryPhase::MergePath);
+                 }
+                 if (stopToken && stopToken->stop_requested())
+                 {
+                   return Error{"File system query cancelled"};
+                 }
                  lastOccurrence[p.generic_string()] = i;
                }
              }
@@ -311,13 +420,20 @@ Result<std::vector<std::filesystem::path>> VirtualFileSystem::doFind(
                auto& paths = nestedPaths[i];
                for (auto& p : paths)
                {
+                 if (stopToken)
+                 {
+                   doQueryProgress(QueryPhase::MergePath);
+                 }
+                 if (stopToken && stopToken->stop_requested())
+                 {
+                   return Error{"File system query cancelled"};
+                 }
                  if (lastOccurrence[p.generic_string()] == i)
                  {
                    result.push_back(std::move(p));
                  }
                }
              }
-
 
              return result;
            });
@@ -378,6 +494,21 @@ Result<std::vector<std::filesystem::path>> WritableVirtualFileSystem::doFind(
 {
   return m_virtualFs.find(path, traversalMode);
 }
+
+Result<std::vector<std::filesystem::path>> WritableVirtualFileSystem::doFind(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::stop_token stopToken) const
+{
+  return m_virtualFs.find(path, traversalMode, matchAnyPath, stopToken);
+}
+
+Result<PathInfo> WritableVirtualFileSystem::queryPathInfo(
+  const std::filesystem::path& path, const std::stop_token stopToken) const
+{
+  return m_virtualFs.queryPathInfo(path, stopToken);
+}
+
 
 Result<std::shared_ptr<File>> WritableVirtualFileSystem::doOpenFile(
   const std::filesystem::path& path) const

@@ -118,9 +118,10 @@ void IssueBrowserView::createGui()
 
   m_stackedLayout = new QStackedLayout{};
   m_stackedLayout->setContentsMargins(0, 0, 0, 0);
+  // QStackedLayout shows its first page immediately. Parent the layout first.
+  setLayout(m_stackedLayout);
   m_stackedLayout->addWidget(m_tableView);
   m_stackedLayout->addWidget(m_validatingLabel);
-  setLayout(m_stackedLayout);
 }
 
 int IssueBrowserView::hiddenIssueTypes() const
@@ -233,12 +234,14 @@ void IssueBrowserView::applyQuickFix(const mdl::IssueQuickFix& quickFix)
 std::vector<const mdl::Issue*> IssueBrowserView::collectIssues(
   const QList<QModelIndex>& indices) const
 {
-  auto issues = indices | std::views::filter(&QModelIndex::isValid)
-                | std::views::transform([&](const auto& index) {
-                    const auto row = static_cast<size_t>(index.row());
-                    return m_tableModel->issues().at(row);
-                  })
-                | kdl::ranges::to<std::vector>();
+  const auto& current = m_tableModel->issues();
+  auto issues =
+    indices | std::views::filter([&](const auto& index) {
+      return index.isValid() && static_cast<size_t>(index.row()) < current.size();
+    })
+    | std::views::transform(
+      [&](const auto& index) { return current[static_cast<size_t>(index.row())]; })
+    | kdl::ranges::to<std::vector>();
 
   // The QModelIndex list returned by getSelection() contains duplicates
   // (not sure why, current row and selected row?)
@@ -254,15 +257,19 @@ std::vector<const mdl::IssueQuickFix*> IssueBrowserView::collectQuickFixes(
     return {};
   }
 
+  const auto& current = m_tableModel->issues();
+  if (current.empty())
+  {
+    return {};
+  }
   auto issueTypes = ~static_cast<mdl::IssueType>(0);
   for (const auto& index : indices)
   {
-    if (!index.isValid())
+    if (!index.isValid() || static_cast<size_t>(index.row()) >= current.size())
     {
       continue;
     }
-    const auto* issue = m_tableModel->issues().at(static_cast<size_t>(index.row()));
-    issueTypes &= issue->type();
+    issueTypes &= current[static_cast<size_t>(index.row())]->type();
   }
 
   return m_document.map().worldNode().quickFixes(issueTypes);
@@ -368,6 +375,7 @@ void IssueBrowserView::hideIssues()
 
 void IssueBrowserView::invalidate()
 {
+  m_tableModel->forgetIssues();
   m_valid = false;
   m_tableView->setEnabled(false);
   m_tableView->setUpdatesEnabled(false);
@@ -399,12 +407,26 @@ void IssueBrowserModel::setIssues(std::vector<const mdl::Issue*> issues)
 {
   beginResetModel();
   m_issues = std::move(issues);
+  m_issuesCurrent = true;
   endResetModel();
 }
 
-const std::vector<const mdl::Issue*>& IssueBrowserModel::issues()
+void IssueBrowserModel::forgetIssues()
 {
-  return m_issues;
+  // No model reset here: this runs inside document notifications, which can come from
+  // the table's own selection handling.
+  m_issuesCurrent = false;
+}
+
+bool IssueBrowserModel::issuesCurrent() const
+{
+  return m_issuesCurrent;
+}
+
+const std::vector<const mdl::Issue*>& IssueBrowserModel::issues() const
+{
+  static const auto none = std::vector<const mdl::Issue*>{};
+  return m_issuesCurrent ? m_issues : none;
 }
 
 int IssueBrowserModel::rowCount(const QModelIndex& parent) const
@@ -420,7 +442,7 @@ int IssueBrowserModel::columnCount(const QModelIndex& parent) const
 QVariant IssueBrowserModel::data(const QModelIndex& index, const int role) const
 {
   if (
-    !index.isValid() || index.row() < 0
+    !m_issuesCurrent || !index.isValid() || index.row() < 0
     || index.row() >= static_cast<int>(m_issues.size()) || index.column() < 0
     || index.column() >= 2)
   {

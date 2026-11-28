@@ -21,6 +21,7 @@
 
 #include "base/FileLocation.h"
 #include "base/ParserException.h"
+#include "mdl/MapLoadContext.h"
 
 #include <algorithm>
 #include <limits>
@@ -80,11 +81,14 @@ class Lexer
 private:
   std::string_view m_source;
   size_t m_position = 0;
+  std::stop_token m_stopToken;
 
 public:
-  explicit Lexer(const std::string_view source)
+  explicit Lexer(const std::string_view source, std::stop_token stopToken = {})
     : m_source{source}
+    , m_stopToken{std::move(stopToken)}
   {
+    checkCancelled();
     if (source.starts_with("\xff\xfe") || source.starts_with("\xfe\xff"))
     {
       fail(source, 0, "UTF-16 VMF input is not supported");
@@ -101,6 +105,7 @@ public:
 
   Token next()
   {
+    checkCancelled();
     skipTrivia();
     const auto start = m_position;
     if (m_position == m_source.size())
@@ -117,6 +122,7 @@ public:
     case '"':
       while (m_position < m_source.size())
       {
+        checkLongToken();
         const auto c = m_source[m_position++];
         if (c == '"')
         {
@@ -131,6 +137,7 @@ public:
     default:
       while (m_position < m_source.size())
       {
+        checkLongToken();
         const auto c = m_source[m_position];
         if (isWhitespace(c) || c == '{' || c == '}' || c == '"' || startsComment())
         {
@@ -143,6 +150,22 @@ public:
   }
 
 private:
+  void checkCancelled() const
+  {
+    if (m_stopToken.stop_requested())
+    {
+      throw MapLoadCancelled{};
+    }
+  }
+
+  void checkLongToken() const
+  {
+    if ((m_position & 4095u) == 0)
+    {
+      checkCancelled();
+    }
+  }
+
   bool startsComment() const
   {
     return m_source.substr(m_position, 2) == "//"
@@ -153,6 +176,7 @@ private:
   {
     while (m_position < m_source.size())
     {
+      checkLongToken();
       if (isWhitespace(m_source[m_position]))
       {
         ++m_position;
@@ -210,11 +234,12 @@ VmfDocument VmfDocument::parse(std::string source)
   return parse(std::move(source), std::numeric_limits<size_t>::max());
 }
 
-VmfDocument VmfDocument::parse(std::string source, const size_t maxEntries)
+VmfDocument VmfDocument::parse(
+  std::string source, const size_t maxEntries, std::stop_token stopToken)
 {
   auto document = VmfDocument{};
   document.m_source = std::move(source);
-  auto lexer = Lexer{document.m_source};
+  auto lexer = Lexer{document.m_source, stopToken};
   auto parents = std::vector<VmfEntryId>{};
 
   while (true)
@@ -258,6 +283,27 @@ VmfDocument VmfDocument::parse(std::string source, const size_t maxEntries)
     {
       fail(document.m_source, key.source.offset, "VMF exceeds the caller's entry budget");
     }
+    const auto rawKey = document.tokenContents(key.source);
+    if (rawKey.find('\\') != std::string_view::npos)
+    {
+      auto decoded = std::string{};
+      decoded.reserve(rawKey.size());
+      for (size_t i = 0; i < rawKey.size(); ++i)
+      {
+        if ((i & 4095u) == 0 && stopToken.stop_requested())
+        {
+          throw MapLoadCancelled{};
+        }
+        if (
+          rawKey[i] == '\\' && i + 1 < rawKey.size()
+          && (rawKey[i + 1] == '\\' || rawKey[i + 1] == '"'))
+        {
+          ++i;
+        }
+        decoded += rawKey[i];
+      }
+      document.m_decodedKeys.emplace(id, std::move(decoded));
+    }
     const auto parent = parents.empty() ? std::nullopt : std::optional{parents.back()};
     document.m_entries.push_back(
       VmfEntry{
@@ -279,6 +325,16 @@ VmfDocument VmfDocument::parse(std::string source, const size_t maxEntries)
       parents.push_back(id);
     }
   }
+}
+
+std::string_view VmfDocument::decodedKey(const VmfEntryId entry) const
+{
+  const auto& key = m_entries.at(entry).key;
+  if (const auto found = m_decodedKeys.find(entry); found != m_decodedKeys.end())
+  {
+    return found->second;
+  }
+  return tokenContents(key);
 }
 
 const std::string& VmfDocument::source() const

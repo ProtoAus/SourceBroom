@@ -2,6 +2,10 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateManual.cmake)
 
 set(APP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set(TB_RESOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+# Retain upstream fixtures/backends in the repository, but ship only Source profiles.
+set(SOURCEBROOM_GAME_DIRS
+    Source-common Source-CSS Source-Generic Source-Momentum Source-HL2 Source-TF2
+    Source-BMS Source-Portal Source-Portal2 Source-L4D Source-L4D2)
 
 set(APP_SOURCE
     "${APP_SOURCE_DIR}/Main.cpp"
@@ -39,7 +43,11 @@ if(APPLE)
 
     # Configure game resources
     # Collect all game resources
-    file(GLOB_RECURSE MACOSX_GAME_FILES CONFIGURE_DEPENDS RELATIVE ${TB_RESOURCE_DIR}/games "${TB_RESOURCE_DIR}/games/*")
+    set(MACOSX_GAME_FILES)
+    foreach(GAME_DIR IN LISTS SOURCEBROOM_GAME_DIRS)
+        file(GLOB_RECURSE GAME_FILES CONFIGURE_DEPENDS RELATIVE ${TB_RESOURCE_DIR}/games "${TB_RESOURCE_DIR}/games/${GAME_DIR}/*")
+        list(APPEND MACOSX_GAME_FILES ${GAME_FILES})
+    endforeach()
 
     # Set correct locations for game files
     foreach(GAME_FILE ${MACOSX_GAME_FILES})
@@ -48,18 +56,6 @@ if(APPLE)
 
         set(APP_SOURCE ${APP_SOURCE} ${GAME_FILE})
         set_source_files_properties(${GAME_FILE} PROPERTIES  MACOSX_PACKAGE_LOCATION Resources/games/${GAME_FILE_DIR} HEADER_FILE_ONLY ON)
-    endforeach()
-
-    # Collect all untested game resources. These are only bundled in Debug builds.
-    file(GLOB_RECURSE MACOSX_GAME_TESTING_FILES CONFIGURE_DEPENDS RELATIVE ${TB_RESOURCE_DIR}/games-testing "${TB_RESOURCE_DIR}/games-testing/*")
-
-    # Set correct locations for untested game files.
-    foreach(GAME_FILE ${MACOSX_GAME_TESTING_FILES})
-        get_filename_component(GAME_FILE_DIR "${GAME_FILE}" DIRECTORY)
-        set(GAME_FILE "${TB_RESOURCE_DIR}/games-testing/${GAME_FILE}")
-
-        list(APPEND MACOSX_GAME_TESTING_SOURCE_FILES "${GAME_FILE}")
-        set_source_files_properties(${GAME_FILE} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/games/${GAME_FILE_DIR} HEADER_FILE_ONLY ON)
     endforeach()
 
     # Configure shaders
@@ -298,17 +294,16 @@ if(WIN32 OR ${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
     # Copy default resources to resources directory
     tb_add_post_build_copy_directory(TrenchBroom "${TB_RESOURCE_DIR}/defaults/" "${APP_RESOURCE_DEST_DIR}/defaults")
 
-    # Copy game files to resources directory
-    tb_add_post_build_copy_directory(TrenchBroom "${TB_RESOURCE_DIR}/games/" "${APP_RESOURCE_DEST_DIR}/games")
+    # Source-only product resources, including Debug builds.
+    foreach(GAME_DIR IN LISTS SOURCEBROOM_GAME_DIRS)
+        tb_add_post_build_copy_directory(TrenchBroom "${TB_RESOURCE_DIR}/games/${GAME_DIR}" "${APP_RESOURCE_DEST_DIR}/games/${GAME_DIR}")
+    endforeach()
 
-    # Copy untested game files to resources directory in Debug builds.
-    add_custom_command(TARGET TrenchBroom POST_BUILD
-        COMMAND ${CMAKE_COMMAND}
-            -D TB_CONFIG=$<CONFIG>
-            -D REQUIRED_CONFIG=Debug
-            -D SRC="${TB_RESOURCE_DIR}/games-testing/"
-            -D DST="${APP_RESOURCE_DEST_DIR}/games"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyDirectoryIfConfig.cmake")
+    if(WIN32)
+        # Runtime ICO decoding is required for locally installed Source game icons.
+        # It is not detected by scanning the executable's linked DLL imports.
+        tb_add_post_build_copy_files(TrenchBroom "${APP_RESOURCE_DEST_DIR}/imageformats" "$<TARGET_FILE:Qt6::QICOPlugin>")
+    endif()
 
     # Copy shader files to resources directory
     tb_add_post_build_copy_directory(TrenchBroom "${TB_RESOURCE_DIR}/shader" "${APP_RESOURCE_DEST_DIR}/shader")
@@ -379,6 +374,10 @@ if(WIN32)
             "$<TARGET_FILE_DIR:TrenchBroom>/styles"
             "$<TARGET_FILE_DIR:TrenchBroom>/tls"
             DESTINATION . COMPONENT TrenchBroom)
+    install(FILES "$<TARGET_FILE:Qt6::QICOPlugin>" DESTINATION imageformats COMPONENT TrenchBroom)
+    foreach(GAME_DIR IN LISTS SOURCEBROOM_GAME_DIRS)
+        install(DIRECTORY "${TB_RESOURCE_DIR}/games/${GAME_DIR}" DESTINATION games COMPONENT TrenchBroom)
+    endforeach()
 
     
     #Manual
@@ -393,7 +392,6 @@ if(WIN32)
     install(DIRECTORY
             "${TB_RESOURCE_DIR}/defaults"
             "${TB_RESOURCE_DIR}/fonts"
-            "${TB_RESOURCE_DIR}/games"
             "${TB_RESOURCE_DIR}/graphics/images"
             "${TB_RESOURCE_DIR}/shader"
             "${TB_RESOURCE_DIR}/stylesheets"
@@ -457,22 +455,32 @@ elseif(APPLE)
 elseif(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 
+    # Preserve executable/resource/profile paths; desktop identity is independent.
     set(LINUX_RESOURCE_LOCATION "share/TrenchBroom")
-    set(LINUX_TARGET_RESOURCE_DIRECTORY ${CPACK_PACKAGING_INSTALL_PREFIX}/${LINUX_RESOURCE_LOCATION})
-
-    # add mime type definitions
-    install(FILES "${TB_RESOURCE_DIR}/linux/trenchbroom.xml" DESTINATION "share/mime/packages/" COMPONENT TrenchBroom)
-
-    # configure install scripts
-    configure_file(${TB_RESOURCE_DIR}/linux/postinst ${CMAKE_CURRENT_BINARY_DIR}/linux/postinst @ONLY)
-    configure_file(${TB_RESOURCE_DIR}/linux/prerm ${CMAKE_CURRENT_BINARY_DIR}/linux/prerm @ONLY)
-    configure_file(${TB_RESOURCE_DIR}/linux/postrm ${CMAKE_CURRENT_BINARY_DIR}/linux/postrm @ONLY)
+    set(SOURCEBROOM_DESKTOP_ID "sourcebroom")
+    set(SOURCEBROOM_LINUX_DESKTOP_FILE "${CMAKE_CURRENT_BINARY_DIR}/linux/${SOURCEBROOM_DESKTOP_ID}.desktop")
+    configure_file("${TB_RESOURCE_DIR}/linux/sourcebroom.desktop.in" "${SOURCEBROOM_LINUX_DESKTOP_FILE}" @ONLY)
+    install(FILES "${SOURCEBROOM_LINUX_DESKTOP_FILE}" DESTINATION "share/applications" COMPONENT TrenchBroom)
+    install(FILES "${TB_RESOURCE_DIR}/linux/trenchbroom.xml"
+        DESTINATION "share/mime/packages" RENAME "${SOURCEBROOM_DESKTOP_ID}.xml" COMPONENT TrenchBroom)
+    foreach(ICON_SIZE IN ITEMS 16 22 24 32 48 64 128 192 512)
+        install(FILES "${TB_RESOURCE_DIR}/linux/icons/icon_${ICON_SIZE}.png"
+            DESTINATION "share/icons/hicolor/${ICON_SIZE}x${ICON_SIZE}/apps"
+            RENAME "${SOURCEBROOM_DESKTOP_ID}.png" COMPONENT TrenchBroom)
+    endforeach()
+    install(FILES "${TB_RESOURCE_DIR}/graphics/images/AppIcon.png"
+        DESTINATION "share/icons/hicolor/256x256/apps"
+        RENAME "${SOURCEBROOM_DESKTOP_ID}.png" COMPONENT TrenchBroom)
+    # Declarative install files work under DESTDIR. Legacy xdg-mutating hooks are
+    # intentionally not configured or invoked, and no MIME default is changed.
 
     # add files
     install(TARGETS TrenchBroom RUNTIME DESTINATION bin COMPONENT TrenchBroom)
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fonts"           DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/defaults"        DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)
-    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/games"           DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)
+    foreach(GAME_DIR IN LISTS SOURCEBROOM_GAME_DIRS)
+        install(DIRECTORY "${TB_RESOURCE_DIR}/games/${GAME_DIR}" DESTINATION ${LINUX_RESOURCE_LOCATION}/games COMPONENT TrenchBroom)
+    endforeach()
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/manual"          DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/images"          DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shader"          DESTINATION ${LINUX_RESOURCE_LOCATION} COMPONENT TrenchBroom)

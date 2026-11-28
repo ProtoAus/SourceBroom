@@ -28,6 +28,7 @@
 
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace tb::gl
@@ -58,6 +59,30 @@ auto makeTextureLoadedState(
   }
 
   return TextureLoadedState{std::move(buffers)};
+}
+
+auto textureUploadBytes(
+  const GLenum format,
+  const bool disableMipMaps,
+  const std::vector<TextureBuffer>& buffers,
+  const size_t width,
+  const size_t height)
+{
+  auto transfer = size_t{0};
+  auto resident = size_t{0};
+  const auto levels =
+    disableMipMaps ? std::min(size_t{1}, buffers.size()) : buffers.size();
+  for (auto level = size_t{0}; level < levels; ++level)
+  {
+    const auto dimensions = sizeAtMipLevel(width, height, level);
+    const auto pixels = dimensions.x() * dimensions.y();
+    const auto compressed = isCompressedFormat(format);
+    transfer +=
+      compressed ? buffers[level].size() : pixels * bytesPerPixelForFormat(format);
+    // Uncompressed uploadTexture requests GL_RGBA storage, even for RGB sources.
+    resident += compressed ? buffers[level].size() : pixels * 4;
+  }
+  return std::pair{transfer, resident};
 }
 
 auto uploadTexture(
@@ -358,9 +383,15 @@ void Texture::upload(Gl& gl)
   m_state = std::visit(
     kdl::overload(
       [&](const TextureLoadedState& textureLoadedState) -> TextureState {
-        // Skip mipmaps and force GL_NEAREST filtering for a hard alpha cutout, to
-        // avoid it blurring into a semi-transparent fringe.
-        const auto disableMipMaps = m_alphaDomain == img::ImageAlphaDomain::Binary;
+        // Keep legacy pixel-art cutouts unchanged, but Source cutouts have authored
+        // mip chains and alpha-test thresholds. Dropping their mips causes shimmer.
+        const auto disableMipMaps =
+          m_alphaDomain == img::ImageAlphaDomain::Binary
+          && !std::holds_alternative<SourceEmbeddedDefaults>(m_embeddedDefaults);
+        m_residentBytesEstimate =
+          textureUploadBytes(
+            m_format, disableMipMaps, textureLoadedState.buffers, m_width, m_height)
+            .second;
         const auto [textureId, useMipmap] = uploadTexture(
           gl, m_format, disableMipMaps, textureLoadedState.buffers, m_width, m_height);
         return TextureReadyState{textureId, useMipmap};
@@ -384,6 +415,7 @@ void Texture::upload(Gl& gl)
 
 void Texture::drop(Gl& gl)
 {
+  m_residentBytesEstimate = 0;
   if (m_sourceBlendMaskTexture)
   {
     m_sourceBlendMaskTexture->drop(gl);
@@ -418,13 +450,45 @@ const std::vector<TextureBuffer>& Texture::buffersIfLoaded() const
     m_state);
 }
 
+ResourceMemoryUsage Texture::memoryUsage() const
+{
+  auto result = ResourceMemoryUsage{.known = true};
+  if (const auto* loaded = std::get_if<TextureLoadedState>(&m_state))
+  {
+    for (const auto& buffer : loaded->buffers)
+    {
+      result.cpuBufferBytes += buffer.size();
+    }
+    const auto legacyCutout =
+      m_alphaDomain == img::ImageAlphaDomain::Binary
+      && !std::holds_alternative<SourceEmbeddedDefaults>(m_embeddedDefaults);
+    result.pendingUploadBytes =
+      textureUploadBytes(m_format, legacyCutout, loaded->buffers, m_width, m_height)
+        .first;
+  }
+  result.residentBytesEstimate = m_residentBytesEstimate;
+  for (const auto* layer : {m_sourceBlendTexture.get(), m_sourceBlendMaskTexture.get()})
+  {
+    if (layer)
+    {
+      const auto memory = layer->memoryUsage();
+      result.cpuBufferBytes += memory.cpuBufferBytes;
+      result.pendingUploadBytes += memory.pendingUploadBytes;
+      result.residentBytesEstimate += memory.residentBytesEstimate;
+    }
+  }
+  return result;
+}
+
 void Texture::setFilterMode(
   Gl& gl, const int minFilter, const int magFilter, const bool useMipmap) const
 {
-  if (m_alphaDomain == img::ImageAlphaDomain::Binary)
+  const auto legacyCutout =
+    m_alphaDomain == img::ImageAlphaDomain::Binary
+    && !std::holds_alternative<SourceEmbeddedDefaults>(m_embeddedDefaults);
+  if (legacyCutout)
   {
-    // Force GL_NEAREST filtering for a hard alpha cutout, to avoid it blurring into a
-    // semi-transparent fringe.
+    // Preserve the old hard pixel-art cutout policy for non-Source textures.
     gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     gl.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   }
@@ -433,7 +497,18 @@ void Texture::setFilterMode(
     gl.texParameteri(
       GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, textureFilterMode(minFilter, useMipmap));
     gl.texParameteri(
-      GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, textureFilterMode(magFilter, useMipmap));
+      GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, textureFilterMode(magFilter, false));
+  }
+
+  const auto maximum = gl.maxTextureAnisotropy();
+  if (maximum > 1.0f)
+  {
+    const auto smooth =
+      minFilter == GL_LINEAR_MIPMAP_LINEAR || minFilter == GL_LINEAR_MIPMAP_NEAREST;
+    gl.texParameterf(
+      GL_TEXTURE_2D,
+      0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */,
+      !legacyCutout && useMipmap && smooth ? std::min(16.0f, maximum) : 1.0f);
   }
 }
 

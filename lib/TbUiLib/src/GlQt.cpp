@@ -19,7 +19,11 @@
 
 #include "ui/GlQt.h"
 
+#include <QOpenGLContext>
 #include <QOpenGLFunctions_2_1>
+
+#include <algorithm>
+#include <cmath>
 
 namespace tb::ui
 {
@@ -529,6 +533,31 @@ void GlQt::compressedTexImage2D(
 {
   m_gl.glCompressedTexImage2D(
     target, level, internalformat, width, height, border, imageSize, data);
+}
+
+GLfloat GlQt::maxTextureAnisotropy()
+{
+  if (m_maxTextureAnisotropy == 0.0f)
+  {
+    const auto* context = QOpenGLContext::currentContext();
+    if (!context)
+    {
+      return 1.0f; // Do not cache absence before the context is made current.
+    }
+    m_maxTextureAnisotropy = 1.0f;
+    if (
+      context->hasExtension("GL_EXT_texture_filter_anisotropic")
+      || context->hasExtension("GL_ARB_texture_filter_anisotropic"))
+    {
+      auto maximum = GLfloat{1.0f};
+      m_gl.glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, &maximum);
+      if (std::isfinite(maximum))
+      {
+        m_maxTextureAnisotropy = std::max(maximum, 1.0f);
+      }
+    }
+  }
+  return m_maxTextureAnisotropy;
 }
 
 void GlQt::texParameterf(const GLenum target, const GLenum pname, const GLfloat param)

@@ -22,6 +22,7 @@
 #include "base/Color.h"
 #include "base/FileLocation.h"
 #include "mdl/DecalDefinition.h"
+#include "mdl/EntityHelper.h"
 #include "mdl/ModelDefinition.h"
 #include "mdl/PropertyDefinition.h"
 
@@ -61,6 +62,8 @@ struct EntityDefinitionClassInfo
 
   std::vector<PropertyDefinition> propertyDefinitions;
   std::vector<std::string> superClasses;
+  // Hammer helpers; last so positional initialisation of earlier members is unchanged.
+  std::vector<EntityHelper> helpers = {};
 
   kdl_reflect_decl(
     EntityDefinitionClassInfo,
@@ -73,7 +76,8 @@ struct EntityDefinitionClassInfo
     modelDefinition,
     decalDefinition,
     propertyDefinitions,
-    superClasses);
+    superClasses,
+    helpers);
 };
 
 bool addPropertyDefinition(

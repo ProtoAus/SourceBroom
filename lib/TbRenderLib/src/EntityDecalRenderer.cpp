@@ -32,6 +32,7 @@
 #include "mdl/UvCoordSystem.h"
 #include "mdl/WorldNode.h"
 #include "render/BrushRendererArrays.h"
+#include "render/RenderContext.h"
 
 #include "kd/contracts.h"
 #include "kd/overload.h"
@@ -61,7 +62,7 @@ std::optional<mdl::DecalSpecification> getDecalSpecification(
          | kdl::value_or(std::nullopt);
 }
 
-using Vertex = gl::VertexTypes::P3NT2::Vertex;
+using Vertex = mdl::BrushRendererBrushCache::Vertex;
 std::vector<Vertex> createDecalBrushFace(
   const mdl::EntityNode& entityNode,
   const mdl::BrushNode& brushNode,
@@ -144,7 +145,7 @@ std::vector<Vertex> createDecalBrushFace(
   const auto norm = vm::vec3f{plane.normal};
   return verts | std::views::transform([&](const auto& v) {
            const auto uv = uvCoordSystem.uvCoords(v, uvAttrs, textureSize);
-           return Vertex{vm::vec3f{v}, norm, uv};
+           return Vertex{vm::vec3f{v}, norm, uv, vm::vec4f{0, 16, 0, 0}};
          })
          | kdl::ranges::to<std::vector>();
 }
@@ -414,7 +415,7 @@ void EntityDecalRenderer::validateDecalData(
 
     auto [vertBlock, vertDest] =
       m_vertexArray->getPointerToInsertVerticesAt(vertices.size());
-    std::memcpy(vertDest, vertices.data(), vertices.size() * sizeof(*vertDest));
+    std::copy(vertices.begin(), vertices.end(), vertDest);
     data.vertexHolderKey = vertBlock;
 
     const auto brushVerticesStartIndex = GLuint(vertBlock->pos);
@@ -439,8 +440,10 @@ void EntityDecalRenderer::validateDecalData(
   data.validated = true;
 }
 
-void EntityDecalRenderer::render(RenderContext&, RenderBatch& renderBatch)
+void EntityDecalRenderer::render(RenderContext& context, RenderBatch& renderBatch)
 {
+  if (context.showSourceLightmapScale())
+    return; // Density belongs to the underlying side.
   // update any invalidated entities if required
   for (auto& [ent, data] : m_entities)
   {

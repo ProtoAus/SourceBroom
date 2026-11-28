@@ -26,6 +26,7 @@
 
 #include "kd/path_hash.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
@@ -71,6 +72,9 @@ private:
 
   CreateEntityModelDataResource m_createResource;
   Logger& m_logger;
+  // External Source previews must report unsupported studio versions, not fall
+  // through to unrelated model loaders with borrowed manager callbacks.
+  bool m_sourcePreviewOnly;
 
   // Cache Quake 3 shaders to use when loading models
   std::vector<Quake3Shader> m_shaders;
@@ -81,22 +85,37 @@ private:
   mutable std::unordered_set<ModelSpecification> m_rendererMismatches;
 
   mutable std::vector<gl::MaterialRenderer*> m_unpreparedRenderers;
+  // Paths that were asked for and are not in the mounted content, and those of them
+  // already reported. A game's definitions name editor models and icons that an
+  // install does not always have (Momentum's name six); that is nobody's error.
+  mutable std::unordered_set<std::filesystem::path, kdl::path_hash> m_missingModels;
+  mutable std::unordered_set<std::filesystem::path, kdl::path_hash> m_reportedMissing;
+  uint64_t m_revision;
 
 public:
   EntityModelManager(
     const GameInfo& gameInfo,
     const fs::FileSystem& gameFilesystem,
     CreateEntityModelDataResource createResource,
-    Logger& logger);
+    Logger& logger,
+    bool sourcePreviewOnly = false);
   ~EntityModelManager();
 
   void clear();
+  // Changes whenever clear() destroys the models and renderers this manager handed out,
+  // and is unique across all managers in the process (see nextCatalogueRevision).
+  uint64_t revision() const;
   void reloadShaders(kdl::task_manager& taskManager);
 
   gl::MaterialRenderer* renderer(const ModelSpecification& spec) const;
 
   const EntityModelFrame* frame(const ModelSpecification& spec) const;
   const EntityModel* model(const std::filesystem::path& path) const;
+  // Whether model() was asked for this path and the mounted content does not have it.
+  bool missing(const std::filesystem::path& path) const;
+  // One warning per path: for a model that an entity of the map names itself, which
+  // its author can do something about, unlike a default model of the definitions.
+  void warnMissing(const std::filesystem::path& path) const;
 
   const std::vector<const EntityModel*> findEntityModelsByTextureResourceId(
     const std::vector<gl::ResourceId>& resourceIds) const;

@@ -34,9 +34,14 @@ namespace tb::mdl
 {
 
 MapFixture::MapFixture()
+  : MapFixture{nullptr}
+{
+}
+
+MapFixture::MapFixture(std::unique_ptr<Logger> logger)
   : m_taskManager{createTestTaskManager()}
   , m_resourceManager{std::make_unique<gl::ResourceManager>()}
-  , m_logger{std::make_unique<NullLogger>()}
+  , m_logger{logger ? std::move(logger) : std::make_unique<NullLogger>()}
 {
 }
 

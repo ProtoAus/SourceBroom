@@ -1,0 +1,5 @@
+#!/bin/sh
+# Keep Qt's executable/resource base at usr/bin, not the wrapper in the AppDir root.
+# linuxdeploy's outer launcher still sources the platform-theme hook first.
+appdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+exec "$appdir/usr/bin/trenchbroom" "$@"

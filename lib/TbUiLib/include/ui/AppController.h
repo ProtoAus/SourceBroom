@@ -23,6 +23,7 @@
 #include <QtSystemDetection>
 
 #include "base/Result.h"
+#include "gl/ResourceStats.h"
 
 #include <filesystem>
 #include <memory>
@@ -65,6 +66,25 @@ class MapWindowManager;
 class RecentDocuments;
 class WelcomeWindow;
 
+struct GlResourceDiagnostics
+{
+  size_t callbacks = 0;
+  size_t idleCallbacks = 0;
+  size_t contextActivations = 0;
+  size_t contextFailures = 0;
+  size_t uploads = 0;
+  size_t uploadBytes = 0;
+  std::chrono::steady_clock::duration lastElapsed{};
+  std::chrono::steady_clock::duration maxElapsed{};
+  std::chrono::steady_clock::duration maxUploadElapsed{};
+  std::chrono::steady_clock::duration maxNotificationElapsed{};
+  std::chrono::steady_clock::duration maxContextElapsed{};
+  std::chrono::steady_clock::duration maxCleanupElapsed{};
+  std::chrono::steady_clock::duration lastContextElapsed{};
+  std::chrono::steady_clock::duration lastCleanupElapsed{};
+  gl::ResourceProcessMetrics lastProcess;
+};
+
 class AppController : public QObject
 {
   Q_OBJECT
@@ -90,6 +110,10 @@ private:
   std::unique_ptr<ActionManager> m_actionManager;
   std::unique_ptr<WelcomeWindow> m_welcomeWindow;
   std::unique_ptr<AboutDialog> m_aboutDialog;
+  bool m_openingDocument = false;
+  bool m_profileGlResources = false;
+  bool m_glResourceErrorReported = false;
+  GlResourceDiagnostics m_glResourceDiagnostics;
 
 public:
   AppController(
@@ -125,12 +149,23 @@ public:
 
   ActionManager& actionManager();
 
+  void setResourceProfilingEnabled(const bool enabled)
+  {
+    m_profileGlResources = enabled;
+    m_glResourceDiagnostics = {};
+  }
+  const GlResourceDiagnostics& resourceDiagnostics() const
+  {
+    return m_glResourceDiagnostics;
+  }
+
   void askForAutoUpdates();
   void triggerAutoUpdateCheck();
 
   bool newDocument();
   void openDocument();
   bool openDocument(const std::filesystem::path& path);
+  bool isOpeningDocument() const { return m_openingDocument; }
 
   void showWelcomeWindow();
 

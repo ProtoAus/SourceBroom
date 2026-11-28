@@ -40,15 +40,16 @@ GameInfo makeGameInfo(GameConfig gameConfig)
     static const auto installed = sourceInstalledGames();
     if (installed)
     {
-      const auto expected = gameConfig.name == "Counter-Strike: Source" ? "cstrike"
-                            : gameConfig.name == "Momentum Mod"         ? "momentum"
-                                                                        : "";
-      for (const auto& path : installed.value())
+      if (const auto* profile = sourceGameProfile(gameConfig.name))
       {
-        if (path.filename() == expected && !std::string_view{expected}.empty())
+        for (const auto& path : installed.value())
         {
-          defaultPath = path;
-          break;
+          const auto* candidate = sourceGameProfileForDirectory(path);
+          if (candidate && candidate->directory == profile->directory)
+          {
+            defaultPath = path;
+            break;
+          }
         }
       }
     }

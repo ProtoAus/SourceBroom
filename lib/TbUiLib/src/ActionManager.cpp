@@ -1419,22 +1419,34 @@ void ActionManager::createGroupsMenu()
 void ActionManager::createToolsMenu()
 {
   auto& toolsMenu = createMainMenu("Tools");
-  toolsMenu.addItem(addAction(Action{
-    "Menu/Edit/Tools/Brush Tool",
-    "Brush Tool",
-    ActionContext::Any,
-    KeySequence{"B"},
-    [](auto& context) { context.mapWindow().toolBox().toggleAssembleBrushTool(); },
-    [](const auto& context) {
-      return context.hasDocument()
-             && context.mapWindow().toolBox().canToggleAssembleBrushTool();
-    },
-    [](const auto& context) {
-      return context.hasDocument()
-             && context.mapWindow().toolBox().assembleBrushToolActive();
-    },
-    std::filesystem::path{"BrushTool.svg"},
-  }));
+  toolsMenu.addItem(addAction(
+    Action{
+      "Menu/Edit/Tools/Surf Ramp Builder...",
+      "Surf Ramp Builder...",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) { context.mapWindow().showSurfRampBuilder(); },
+      [](const auto& context) {
+        return context.hasDocument() && context.mapWindow().canBuildSurfRamp();
+      },
+    }));
+  toolsMenu.addItem(addAction(
+    Action{
+      "Menu/Edit/Tools/Brush Tool",
+      "Brush Tool",
+      ActionContext::Any,
+      KeySequence{"B"},
+      [](auto& context) { context.mapWindow().toolBox().toggleAssembleBrushTool(); },
+      [](const auto& context) {
+        return context.hasDocument()
+               && context.mapWindow().toolBox().canToggleAssembleBrushTool();
+      },
+      [](const auto& context) {
+        return context.hasDocument()
+               && context.mapWindow().toolBox().assembleBrushToolActive();
+      },
+      std::filesystem::path{"BrushTool.svg"},
+    }));
   toolsMenu.addItem(addAction(Action{
     "Menu/Edit/Tools/Clip Tool",
     "Clip Tool",
@@ -1760,6 +1772,28 @@ void ActionManager::createViewMenu()
     },
   }));
 
+  viewMenu.addItem(addAction(Action{
+    "Menu/View/Source Material Browser...",
+    "Source Material Browser...",
+    ActionContext::Any,
+    KeySequence{},
+    [](auto& context) { context.mapWindow().browseSourceMaterials(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().canBrowseSourceMaterials();
+    },
+  }));
+
+  viewMenu.addItem(addAction(Action{
+    "Menu/View/Source Prop Browser...",
+    "Source Prop Browser...",
+    ActionContext::Any,
+    KeySequence{},
+    [](auto& context) { context.mapWindow().browseSourceProps(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().canBrowseSourceMaterials();
+    },
+  }));
+
   auto& cameraMenu = viewMenu.addMenu("Camera");
   cameraMenu.addItem(addAction(Action{
     "Menu/View/Camera/Move to Next Point",
@@ -2056,7 +2090,7 @@ void ActionManager::createHelpMenu()
   }));
   helpMenu.addItem(addAction(Action{
     "Menu/File/About TrenchBroom",
-    "About TrenchBroom",
+    "About SourceBroom",
     ActionContext::Any,
     KeySequence{},
     [](auto& context) { context.appController().showAboutDialog(); },

@@ -23,9 +23,11 @@
 
 #include "gl/GlManager.h"
 #include "mdl/GameInfo.h"
+#include "mdl/MapFormat.h"
 #include "ui/AppController.h"
 #include "ui/MapDocument.h"
 #include "ui/MapWindow.h"
+#include "ui/SourceLoadProgress.h"
 
 #include "kd/contracts.h"
 
@@ -85,9 +87,15 @@ Result<void> MapWindowManager::loadDocument(
   std::filesystem::path path,
   const bool readOnlyVmfPreview)
 {
+  auto progress = std::unique_ptr<SourceLoadProgress>{};
+  if (mapFormat == mdl::MapFormat::SourceVMF)
+  {
+    progress = std::make_unique<SourceLoadProgress>();
+  }
+  const auto loadContext = progress ? progress->context() : mdl::MapLoadContext{};
   if (shouldCreateWindowForDocument())
   {
-    return MapDocument::loadDocument(
+    auto loaded = MapDocument::loadDocument(
              m_appController.environmentConfig(),
              gameInfo,
              mapFormat,
@@ -95,20 +103,32 @@ Result<void> MapWindowManager::loadDocument(
              std::move(path),
              m_appController.taskManager(),
              m_appController.glManager().resourceManager(),
-             readOnlyVmfPreview)
+             readOnlyVmfPreview,
+             loadContext);
+    if (progress)
+    {
+      progress->finish();
+    }
+    return std::move(loaded)
            | kdl::transform([&](auto document) { createMapWindow(std::move(document)); });
   }
 
   auto* mapWindow = topMapWindow();
   contract_assert(mapWindow != nullptr);
 
-  return mapWindow->document().load(
+  auto loaded = mapWindow->document().load(
     m_appController.environmentConfig(),
     gameInfo,
     mapFormat,
     worldBounds,
     std::move(path),
-    readOnlyVmfPreview);
+    readOnlyVmfPreview,
+    loadContext);
+  if (progress)
+  {
+    progress->finish();
+  }
+  return loaded;
 }
 
 bool MapWindowManager::allMapWindowsClosed() const

@@ -7,12 +7,9 @@
 #include "mdl/BrushNode.h"
 #include "mdl/Map.h"
 #include "mdl/NativeVisgroupCommand.h"
-#include "mdl/Node.h"
 #include "mdl/VmfScene.h"
-#include "mdl/WorldNode.h"
 
 #include <algorithm>
-#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -33,36 +30,11 @@ NativeVisgroupSnapshot nativeVisgroups(const Map& map)
 
 NativeVisgroupView nativeVisgroupView(const Map& map)
 {
-  auto view = NativeVisgroupView{nativeVisgroups(map), {}};
-  auto indices = std::map<NativeVisgroupMemberId, size_t>{};
-  for (const auto& member : view.metadata.members)
-  {
-    if (member.active && member.projected)
-      indices.emplace(member.id, view.members.size());
-    view.members.push_back({member.id, std::nullopt, std::nullopt});
-  }
   if (const auto* scene = map.vmfScene())
   {
-    if (scene->isReadOnlyPreview())
-      view.metadata.refusalReason =
-        "Visgroup authoring is unavailable in read-only VMF preview";
-    const auto visit = [&](auto&& self, const Node& node) -> void {
-      if (const auto member = scene->registeredVisgroupMember(node))
-      {
-        const auto found = indices.find(*member);
-        if (found != indices.end())
-        {
-          auto& display = view.members[found->second];
-          display.effectiveNativeVisibility = node.effectiveNativeVisibility();
-          display.sessionVisible = node.sessionVisible();
-        }
-      }
-      for (const auto* child : node.children())
-        self(self, *child);
-    };
-    visit(visit, map.worldNode());
+    return scene->visgroupView(map.worldNode());
   }
-  return view;
+  return {nativeVisgroups(map), {}};
 }
 
 NativeVisgroupApplyResult applyNativeVisgroups(

@@ -334,16 +334,22 @@ bool Brush::fullySpecified() const
   });
 }
 
-void Brush::cloneFaceAttributesFrom(const Brush& brush)
+void Brush::cloneFaceAttributesFrom(
+  const Brush& brush, const bool bindUnassignedSourceFaces)
 {
   for (auto& destination : m_faces)
   {
     if (const auto sourceIndex = brush.findFace(destination.boundary()))
     {
       const auto& source = brush.face(*sourceIndex);
+      if (bindUnassignedSourceFaces && destination.lineNumber() == 0)
+      {
+        destination.setFilePosition(source.lineNumber(), 1);
+      }
       destination.setMaterialName(source.materialName());
       destination.setUvAttributes(source.uvAttributes()) | kdl::ignore();
       destination.setSurfaceAttributes(source.surfaceAttributes());
+      destination.setSourceLightmapScale(source.sourceLightmapScale());
 
       if (auto snapshot = source.takeUvCoordSystemSnapshot())
       {
@@ -372,6 +378,7 @@ void Brush::cloneFaceAttributesFrom(const std::vector<const Brush*>& brushes)
       face.setMaterialName(bestMatch->materialName());
       face.setUvAttributes(bestMatch->uvAttributes()) | kdl::ignore();
       face.setSurfaceAttributes(bestMatch->surfaceAttributes());
+      face.setSourceLightmapScale(bestMatch->sourceLightmapScale());
 
       if (auto snapshot = bestMatch->takeUvCoordSystemSnapshot())
       {
@@ -382,17 +389,23 @@ void Brush::cloneFaceAttributesFrom(const std::vector<const Brush*>& brushes)
   }
 }
 
-void Brush::cloneInvertedFaceAttributesFrom(const Brush& brush)
+void Brush::cloneInvertedFaceAttributesFrom(
+  const Brush& brush, const bool bindUnassignedSourceFaces)
 {
   for (auto& destination : m_faces)
   {
     if (const auto sourceIndex = brush.findFace(destination.boundary().flip()))
     {
       const auto& source = brush.face(*sourceIndex);
+      if (bindUnassignedSourceFaces && destination.lineNumber() == 0)
+      {
+        destination.setFilePosition(source.lineNumber(), 1);
+      }
       // Todo: invert the face attributes?
       destination.setMaterialName(source.materialName());
       destination.setUvAttributes(source.uvAttributes()) | kdl::ignore();
       destination.setSurfaceAttributes(source.surfaceAttributes());
+      destination.setSourceLightmapScale(source.sourceLightmapScale());
 
       if (auto snapshot = source.takeUvCoordSystemSnapshot())
       {
@@ -1097,6 +1110,7 @@ void Brush::applyUvLock(
       const auto snapshot = leftClone.takeUvCoordSystemSnapshot();
       rightFace.setUvAttributes(leftClone.uvAttributes()) | kdl::ignore();
       rightFace.setSurfaceAttributes(leftClone.surfaceAttributes());
+      rightFace.setSourceLightmapScale(leftClone.sourceLightmapScale());
       if (snapshot)
       {
         // Note, the wrap style doesn't matter because the source and destination faces
@@ -1274,11 +1288,12 @@ Result<Brush> Brush::createBrush(
              return Brush::create(worldBounds, std::move(faces));
            })
          | kdl::transform([&](Brush&& brush) {
-             brush.cloneFaceAttributesFrom(*this);
+             const auto bindSourceFaces = mapFormat == MapFormat::SourceVMF;
+             brush.cloneFaceAttributesFrom(*this, bindSourceFaces);
              for (const auto* subtrahend : subtrahends)
              {
-               brush.cloneFaceAttributesFrom(*subtrahend);
-               brush.cloneInvertedFaceAttributesFrom(*subtrahend);
+               brush.cloneFaceAttributesFrom(*subtrahend, bindSourceFaces);
+               brush.cloneInvertedFaceAttributesFrom(*subtrahend, bindSourceFaces);
              }
              return std::move(brush);
            });

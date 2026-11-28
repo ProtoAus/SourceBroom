@@ -110,6 +110,36 @@ TEST_CASE("DiskFileSystem")
       CHECK(errors.size() == 1);
     }
 
+    SECTION("root traversal errors retain the previous complete generation")
+    {
+      auto env = makeTestEnvironment();
+      env.createDirectory("mount");
+      env.createFile("mount/retained.txt", "previous generation");
+      const auto root = env.dir() / "mount";
+      auto errors = std::vector<std::string>{};
+      const auto report = [&](const Error& error) { errors.push_back(error.msg); };
+      auto healthy = DiskFileSystem{root, report};
+      REQUIRE(healthy.pathInfo("retained.txt") == PathInfo::File);
+      REQUIRE(errors.empty());
+
+      // A self-referencing root fails iterator construction, not increment. Unlike
+      // chmod-based tests this also acts when run with elevated privileges.
+      std::filesystem::rename(root, env.dir() / "parked");
+      env.createSymLink("mount", "mount");
+      CHECK(healthy.reload().is_error());
+      CHECK(healthy.pathInfo("retained.txt") == PathInfo::File);
+      auto failed = DiskFileSystem{root, report};
+      REQUIRE(errors.size() == 1);
+      CHECK(errors.front().find("Failed to reload") != std::string::npos);
+      CHECK(failed.pathInfo("retained.txt") == PathInfo::Unknown);
+
+      REQUIRE(env.remove("mount"));
+      std::filesystem::rename(env.dir() / "parked", root);
+      REQUIRE(failed.reload().is_success());
+      CHECK(failed.pathInfo("retained.txt") == PathInfo::File);
+      CHECK(errors.size() == 1);
+    }
+
     SECTION("constructing over a non-existent root does not error")
     {
       auto env = makeTestEnvironment();
@@ -599,6 +629,45 @@ TEST_CASE("WritableDiskFileSystem")
     CHECK(fs.pathInfo("test2.map") == fs::PathInfo::File);
     CHECK(fs.pathInfo("dir1/test2.map") == fs::PathInfo::File);
   }
+}
+
+TEST_CASE("Disk initial indexing cancellation is visible and does not poison reload")
+{
+  auto env = TestEnvironment{};
+  env.createDirectory("materials");
+  env.createFile("materials/probe.vmt", "unchanged");
+  auto stop = std::stop_source{};
+  stop.request_stop();
+  auto errors = std::vector<std::string>{};
+  auto fs = DiskFileSystem{
+    env.dir(),
+    [&](const Error& error) { errors.push_back(error.msg); },
+    stop.get_token()};
+  REQUIRE(errors.size() == 1);
+  CHECK(errors.front().find("cancelled") != std::string::npos);
+  CHECK(fs.pathInfo("materials/probe.vmt") == PathInfo::Unknown);
+  REQUIRE(fs.reload().is_success());
+  CHECK(fs.pathInfo("materials/probe.vmt") == PathInfo::File);
+  CHECK(env.loadFile("materials/probe.vmt") == "unchanged");
+}
+
+TEST_CASE("DiskFileSystem warm find cancellation rejects filtered empty success")
+{
+  auto env = TestEnvironment{};
+  env.createFile("probe.txt", "probe");
+  const auto fs = DiskFileSystem{env.dir()};
+  auto stop = std::stop_source{};
+  const auto found = fs.find(
+    "",
+    TraversalMode::Recursive,
+    [&](const auto&, const auto&) {
+      stop.request_stop();
+      return false;
+    },
+    stop.get_token());
+  REQUIRE(found.is_error());
+  CHECK(std::get<Error>(found.error()).msg.find("cancelled") != std::string::npos);
+  CHECK(fs.find("", TraversalMode::Recursive).is_success());
 }
 
 } // namespace tb::fs

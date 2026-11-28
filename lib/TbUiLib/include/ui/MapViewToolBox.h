@@ -25,7 +25,9 @@
 #include "vm/vec.h"
 
 #include <memory>
+#include <cstdint>
 
+class QTimer;
 class QStackedLayout;
 class QWidget;
 
@@ -46,7 +48,9 @@ class MapDocument;
 class MoveObjectsTool;
 class ExtrudeTool;
 class RotateTool;
+class SourceEntityDirectionTool;
 class SweepTool;
+class SurfRampTool;
 class ScaleTool;
 class ShearTool;
 class VertexTool;
@@ -67,7 +71,10 @@ private:
   std::unique_ptr<MoveObjectsTool> m_moveObjectsTool;
   std::unique_ptr<ExtrudeTool> m_extrudeTool;
   std::unique_ptr<RotateTool> m_rotateTool;
+  std::unique_ptr<SourceEntityDirectionTool> m_entityDirectionTool;
+  bool m_syncingEntityDirection = false;
   std::unique_ptr<SweepTool> m_sweepTool;
+  std::unique_ptr<SurfRampTool> m_surfRampTool;
   std::unique_ptr<ScaleTool> m_scaleTool;
   std::unique_ptr<ShearTool> m_shearTool;
   std::unique_ptr<VertexTool> m_vertexTool;
@@ -77,12 +84,17 @@ private:
 
   QWidget* m_emptyToolPage = nullptr;
   QWidget* m_rotateToolPage = nullptr;
+  QWidget* m_entityDirectionToolPage = nullptr;
   QWidget* m_sweepToolPage = nullptr;
   QWidget* m_scaleToolPage = nullptr;
   QWidget* m_controlPointToolPage = nullptr;
   QWidget* m_drawShapeToolPage = nullptr;
 
   NotifierConnection m_notifierConnection;
+  uint64_t m_entityDirectionSyncMapGeneration = 0;
+  uint64_t m_entityDirectionSyncTransactionGeneration = 0;
+  // Destroy queued callbacks before tools, independent of the layout's lifetime.
+  std::unique_ptr<QTimer> m_entityDirectionSyncTimer;
 
 public:
   MapViewToolBox(MapDocument& map, QStackedLayout* bookCtrl);
@@ -110,8 +122,17 @@ public: // tools
   const RotateTool& rotateTool() const;
   RotateTool& rotateTool();
 
+  const SourceEntityDirectionTool& entityDirectionTool() const;
+  SourceEntityDirectionTool& entityDirectionTool();
+  bool entityDirectionToolActive() const;
+
   const SweepTool& sweepTool() const;
   SweepTool& sweepTool();
+
+  const SurfRampTool& surfRampTool() const;
+  SurfRampTool& surfRampTool();
+  bool surfRampToolActive() const;
+  void toggleSurfRampTool();
 
   const ScaleTool& scaleTool() const;
   ScaleTool& scaleTool();
@@ -199,6 +220,8 @@ private: // notification
   void selectionDidChange(const mdl::SelectionChange& selectionChange);
 
   void updateToolPage();
+  void queueEntityDirectionSync();
+  void syncEntityDirectionTool();
 };
 
 } // namespace ui

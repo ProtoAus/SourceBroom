@@ -34,12 +34,16 @@
 #include "kd/ranges/contains.h"
 
 #include <cstdlib>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace tb::ui::SystemPaths
 {
 namespace
 {
+
+std::optional<std::filesystem::path> userDataDirectoryOverride;
 
 std::filesystem::path appImageDirectory()
 {
@@ -82,6 +86,11 @@ std::filesystem::path userDataDirectory()
       | kdl::optional_transform([](const auto& path) { return path.parent_path(); })
       | kdl::optional_value_or(appDirectory());
     return parentPath / "config";
+  }
+
+  if (userDataDirectoryOverride)
+  {
+    return *userDataDirectoryOverride;
   }
 
 #if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
@@ -187,6 +196,11 @@ void setPortable()
 void setPortable(bool newState)
 {
   portableState = newState;
+}
+
+void setUserDataDirectoryOverride(std::optional<std::filesystem::path> path)
+{
+  userDataDirectoryOverride = std::move(path);
 }
 
 } // namespace tb::ui::SystemPaths

@@ -111,6 +111,16 @@ void EditorContext::setShowPatches(const bool showPatches)
   m_showPatches = showPatches;
 }
 
+bool EditorContext::showDisplacementBrushSides() const
+{
+  return m_showDisplacementBrushSides;
+}
+
+void EditorContext::setShowDisplacementBrushSides(const bool showDisplacementBrushSides)
+{
+  m_showDisplacementBrushSides = showDisplacementBrushSides;
+}
+
 bool EditorContext::blockSelection() const
 {
   return m_blockSelection;

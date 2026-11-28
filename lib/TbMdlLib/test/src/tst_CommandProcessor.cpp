@@ -154,6 +154,7 @@ struct DoPerformDo
 struct DoPerformUndo
 {
   bool returnSuccess;
+  bool retryableFailure = false;
 };
 struct DoCollateWith
 {
@@ -174,6 +175,7 @@ class TestCommand : public UndoableCommand
 private:
   mutable std::vector<TestCommandCall> m_expectedCalls;
   bool m_retryableFailure = false;
+  bool m_retryableUndoFailure = false;
   std::shared_ptr<TestCommandLifetime> m_lifetime;
 
 public:
@@ -197,6 +199,7 @@ public:
   }
 
   bool canRetryFailedRedo() const override { return m_retryableFailure; }
+  bool canRetryFailedUndo() const override { return m_retryableUndoFailure; }
 
 private:
   template <class T>
@@ -218,6 +221,7 @@ private:
   bool doPerformUndo(Map&) override
   {
     const auto expectedCall = popCall<DoPerformUndo>();
+    m_retryableUndoFailure = !expectedCall.returnSuccess && expectedCall.retryableFailure;
     return expectedCall.returnSuccess;
   }
 
@@ -246,9 +250,9 @@ public:
    * Sets an expectation that doPerformUndo() should be called.
    * When called, it will return the given `returnSuccess` value.
    */
-  void expectUndo(const bool returnSuccess)
+  void expectUndo(const bool returnSuccess, const bool retryableFailure = false)
   {
-    m_expectedCalls.emplace_back(DoPerformUndo{returnSuccess});
+    m_expectedCalls.emplace_back(DoPerformUndo{returnSuccess, retryableFailure});
   }
 
   /**
@@ -277,6 +281,48 @@ public:
 };
 
 } // namespace
+
+TEST_CASE("CommandProcessor outer scope identity includes empty and nested lifetimes")
+{
+  auto fixture = MapFixture{};
+  auto& map = fixture.create();
+  auto& processor = map.commandProcessor();
+  CHECK_FALSE(processor.outerTransactionId());
+  CHECK_FALSE(processor.outerLongRunningTransactionId());
+  CHECK(processor.transactionDepth() == 0);
+  map.startTransaction("Same name", TransactionScope::LongRunning);
+  const auto first = processor.outerTransactionId();
+  REQUIRE(first);
+  CHECK(processor.outerLongRunningTransactionId() == first);
+  CHECK(processor.transactionDepth() == 1);
+  map.startTransaction("Inner", TransactionScope::Oneshot);
+  CHECK(processor.outerTransactionId() == first);
+  CHECK(processor.outerLongRunningTransactionId() == first);
+  CHECK(processor.transactionDepth() == 2);
+  REQUIRE(map.commitTransaction());
+  CHECK(processor.outerTransactionId() == first);
+  CHECK(processor.transactionDepth() == 1);
+  processor.rollbackTransaction(); // A rollback is not scope termination.
+  CHECK(processor.outerTransactionId() == first);
+  map.cancelTransaction(); // Empty cancellation emits no content/history event.
+  CHECK_FALSE(processor.outerTransactionId());
+  CHECK(processor.transactionDepth() == 0);
+  map.startTransaction("Same name", TransactionScope::LongRunning);
+  REQUIRE(processor.outerTransactionId());
+  CHECK(processor.outerTransactionId() != first);
+  CHECK(processor.transactionDepth() == 1);
+  map.cancelTransaction();
+  CHECK_FALSE(processor.outerTransactionId());
+  CHECK_FALSE(processor.outerLongRunningTransactionId());
+  map.startTransaction("Keyboard edit", TransactionScope::Oneshot);
+  REQUIRE(processor.outerTransactionId());
+  CHECK_FALSE(processor.outerLongRunningTransactionId());
+  map.startTransaction("Nested gesture", TransactionScope::LongRunning);
+  CHECK_FALSE(processor.outerLongRunningTransactionId());
+  map.cancelTransaction();
+  map.cancelTransaction();
+  CHECK_FALSE(map.canUndoCommand());
+}
 
 TEST_CASE("CommandProcessor")
 {
@@ -546,6 +592,132 @@ TEST_CASE("CommandProcessor")
     CHECK(
       getNotifications()
       == std::vector<Notification>{CN{CN::Type::Do, ptr}, CN{CN::Type::DoFailed, ptr}});
+  }
+
+  SECTION("certified failed undo is restored before observers and retries")
+  {
+    const auto baseline = map.modificationCount();
+    auto command = std::make_unique<TestCommand>("retry undo", true);
+    auto* ptr = command.get();
+    ptr->expectDo(true);
+    REQUIRE(commandProcessor.executeAndStore(std::move(command)));
+    auto observer = NotifierConnection{};
+    observer += commandProcessor.commandUndoFailedNotifier.connect([&](Command& refused) {
+      CHECK(&refused == ptr);
+      REQUIRE(commandProcessor.canUndo());
+      CHECK(*commandProcessor.undoCommandName() == "retry undo");
+      CHECK(refused.state() == Command::CommandState::Done);
+      CHECK(map.modificationCount() == baseline + 1);
+      CHECK_FALSE(commandProcessor.undo());
+      CHECK_FALSE(commandProcessor.redo());
+    });
+    for (int i = 0; i < 2; ++i)
+    {
+      ptr->expectUndo(false, true);
+      CHECK_FALSE(commandProcessor.undo());
+      CHECK(commandProcessor.canUndo());
+      CHECK_FALSE(commandProcessor.canRedo());
+    }
+    ptr->expectUndo(true);
+    REQUIRE(commandProcessor.undo());
+    CHECK(map.modificationCount() == baseline);
+    CHECK(commandProcessor.canRedo());
+  }
+
+  SECTION("certified undo notification keeps a cleared command alive")
+  {
+    const auto throwing = GENERATE(false, true);
+    const auto lifetime = std::make_shared<TestCommandLifetime>();
+    auto command =
+      std::make_unique<TestCommand>("undo notification lifetime", false, lifetime);
+    auto* ptr = command.get();
+    ptr->expectDo(true);
+    REQUIRE(commandProcessor.executeAndStore(std::move(command)));
+    ptr->expectUndo(false, true);
+    auto observer = NotifierConnection{};
+    observer += commandProcessor.commandUndoFailedNotifier.connect([&](Command& refused) {
+      CHECK(lifetime->alive);
+      REQUIRE(commandProcessor.canUndo());
+      commandProcessor.clear();
+      CHECK(lifetime->alive);
+      CHECK(refused.name() == "undo notification lifetime");
+      CHECK_FALSE(commandProcessor.undo());
+      CHECK_FALSE(commandProcessor.redo());
+      if (throwing)
+        throw std::runtime_error{"undo observer aborted"};
+    });
+    if (throwing)
+      CHECK_THROWS_AS(commandProcessor.undo(), std::runtime_error);
+    else
+      CHECK_FALSE(commandProcessor.undo());
+    CHECK_FALSE(lifetime->alive);
+    CHECK(lifetime->destructions == 1);
+    CHECK_FALSE(commandProcessor.canUndo());
+    CHECK_FALSE(commandProcessor.canRedo());
+    REQUIRE(commandProcessor.executeAndStore(
+      std::make_unique<NullCommand>("after undo observer")));
+    CHECK(commandProcessor.canUndo());
+  }
+
+  SECTION("guarded transaction redo rolls back its completed prefix")
+  {
+    const auto baseline = map.modificationCount();
+    auto first = std::make_unique<TestCommand>("prefix", true);
+    auto last = std::make_unique<TestCommand>("guarded redo", true);
+    auto* p = first.get();
+    auto* q = last.get();
+    p->expectDo(true);
+    p->expectCollate(q, false);
+    q->expectDo(true);
+    commandProcessor.startTransaction(
+      "guarded redo transaction", TransactionScope::Oneshot);
+    REQUIRE(commandProcessor.executeAndStore(std::move(first)));
+    REQUIRE(commandProcessor.executeAndStore(std::move(last)));
+    commandProcessor.commitTransaction();
+    q->expectUndo(true);
+    p->expectUndo(true);
+    REQUIRE(commandProcessor.undo());
+    p->expectDo(true);
+    q->expectDo(false, true);
+    p->expectUndo(true);
+    CHECK_FALSE(commandProcessor.redo());
+    CHECK(commandProcessor.canRedo());
+    CHECK_FALSE(commandProcessor.canUndo());
+    CHECK(map.modificationCount() == baseline);
+    p->expectDo(true);
+    q->expectDo(true);
+    REQUIRE(commandProcessor.redo());
+    CHECK(map.modificationCount() == baseline + 2);
+  }
+
+  SECTION("guarded transaction undo restores its already undone suffix")
+  {
+    const auto baseline = map.modificationCount();
+    auto first = std::make_unique<TestCommand>("guarded undo", true);
+    auto last = std::make_unique<TestCommand>("suffix", true);
+    auto* p = first.get();
+    auto* q = last.get();
+    p->expectDo(true);
+    p->expectCollate(q, false);
+    q->expectDo(true);
+    commandProcessor.startTransaction(
+      "guarded undo transaction", TransactionScope::Oneshot);
+    REQUIRE(commandProcessor.executeAndStore(std::move(first)));
+    REQUIRE(commandProcessor.executeAndStore(std::move(last)));
+    commandProcessor.commitTransaction();
+    q->expectUndo(true);
+    p->expectUndo(false, true);
+    q->expectDo(true);
+    CHECK_FALSE(commandProcessor.undo());
+    CHECK(commandProcessor.canUndo());
+    CHECK_FALSE(commandProcessor.canRedo());
+    CHECK(map.modificationCount() == baseline + 2);
+    CHECK(p->state() == Command::CommandState::Done);
+    CHECK(q->state() == Command::CommandState::Done);
+    q->expectUndo(true);
+    p->expectUndo(true);
+    REQUIRE(commandProcessor.undo());
+    CHECK(map.modificationCount() == baseline);
   }
 
   SECTION("doSuccessfulCommandAndFailAtUndo")
@@ -1050,12 +1222,13 @@ TEST_CASE("CommandProcessor")
   {
     using T = std::tuple<bool, bool>;
 
-    const auto [outerIsModification, innerIsModification] = GENERATE(values<T>({
-      {false, false},
-      {false, true},
-      {true, false},
-      {true, true},
-    }));
+    const auto [outerIsModification, innerIsModification] = GENERATE(
+      values<T>({
+        {false, false},
+        {false, true},
+        {true, false},
+        {true, true},
+      }));
 
     CAPTURE(outerIsModification, innerIsModification);
 

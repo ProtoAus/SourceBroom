@@ -8,4 +8,9 @@
 		</magic>
 		<glob pattern="*.map"/>
 	</mime-type>
+	<mime-type type="application/x-vmf">
+		<comment>Source VMF map source file</comment>
+		<sub-class-of type="text/plain"/>
+		<glob pattern="*.vmf"/>
+	</mime-type>
 </mime-info>

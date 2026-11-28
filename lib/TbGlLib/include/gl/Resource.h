@@ -22,6 +22,7 @@
 #include "ResourceId.h"
 #include "base/Macros.h"
 #include "base/Result.h"
+#include "gl/ResourceStats.h"
 
 #include "kd/overload.h"
 #include "kd/reflection_impl.h"
@@ -54,12 +55,26 @@ struct ProcessContext
 {
   Gl& gl;
   ErrorHandler errorHandler;
+  std::shared_ptr<void> loadingKeepAlive = {};
+  // Optional. Receives the failures of on-demand resources instead of errorHandler.
+  // Such a resource is only loaded because a view or a scene reference asked for it,
+  // and a view presents the failure itself, so a caller may report these differently.
+  ErrorHandler onDemandErrorHandler = {};
 };
 
 class TaskResult
 {
+private:
+  // Kept in the actual polymorphic base so typed finishLoading casts stay valid.
+  // Derived payload is destroyed before this ownership is released.
+  std::shared_ptr<void> m_loadingKeepAlive;
+
 public:
   virtual ~TaskResult() = default;
+  void setLoadingKeepAlive(std::shared_ptr<void> keepAlive)
+  {
+    m_loadingKeepAlive = std::move(keepAlive);
+  }
 };
 
 template <typename T>
@@ -170,25 +185,50 @@ Result<T> loadResource(const ResourceLoader<T>& loader)
 }
 
 template <typename T>
-ResourceState<T> triggerLoading(ResourceUnloaded<T> state, TaskRunner taskRunner)
+ResourceState<T> triggerLoading(
+  ResourceUnloaded<T> state, TaskRunner taskRunner, std::shared_ptr<void> keepAlive = {})
 {
-  auto future = taskRunner([loader = std::move(state.loader)]() {
-    return std::make_unique<LoaderTaskResult<T>>(loadResource<T>(loader));
-  });
-  return ResourceLoading<T>{std::move(future)};
+  try
+  {
+    auto future = taskRunner([loader = std::move(state.loader), keepAlive]() {
+      auto result = std::make_unique<LoaderTaskResult<T>>(loadResource<T>(loader));
+      result->setLoadingKeepAlive(keepAlive);
+      return result;
+    });
+    return ResourceLoading<T>{std::move(future)};
+  }
+  catch (const std::exception& e)
+  {
+    return ResourceFailed{"Resource scheduling failed: " + std::string{e.what()}};
+  }
+  catch (...)
+  {
+    return ResourceFailed{"Resource scheduling failed with an unknown exception"};
+  }
 }
 
 template <typename T>
 ResourceState<T> finishLoading(ResourceLoading<T> state)
 {
+  if (!state.future.valid())
+  {
+    return ResourceFailed{"Invalid future"};
+  }
   if (state.future.wait_for(std::chrono::seconds{0}) == std::future_status::ready)
   {
-    if (!state.future.valid())
+    auto taskResult = std::unique_ptr<TaskResult>{};
+    try
     {
-      return ResourceFailed{"Invalid future"};
+      taskResult = state.future.get();
     }
-
-    auto taskResult = state.future.get();
+    catch (const std::exception& e)
+    {
+      return ResourceFailed{"Resource future failed: " + std::string{e.what()}};
+    }
+    if (!taskResult)
+    {
+      return ResourceFailed{"Resource task returned no result"};
+    }
     auto loaderTaskResult = static_cast<LoaderTaskResult<T>*>(taskResult.get());
 
     return std::move(loaderTaskResult->get())
@@ -255,6 +295,18 @@ private:
   ResourceState<T> m_state;
   ResourceLoadingPolicy m_loadingPolicy = ResourceLoadingPolicy::Eager;
   std::shared_ptr<std::atomic_bool> m_loadingRequested;
+  std::shared_ptr<void> m_loadingKeepAlive;
+
+  void releaseFinishedLoading()
+  {
+    if (
+      std::holds_alternative<ResourceReady<T>>(m_state)
+      || std::holds_alternative<ResourceFailed>(m_state)
+      || std::holds_alternative<ResourceDropped>(m_state))
+    {
+      m_loadingKeepAlive.reset();
+    }
+  }
 
   kdl_reflect_inline(Resource, m_state);
 
@@ -274,6 +326,23 @@ public:
   const ResourceId& id() const { return m_id; }
 
   const ResourceState<T>& state() const { return m_state; }
+
+  ResourcePhase phase() const { return static_cast<ResourcePhase>(m_state.index()); }
+
+  ResourceMemoryUsage memoryUsage() const
+  {
+    if constexpr (requires(const T& value) { value.memoryUsage(); })
+    {
+      return std::visit(
+        kdl::overload(
+          [](const ResourceLoaded<T>& state) { return state.resource.memoryUsage(); },
+          [](const ResourceReady<T>& state) { return state.resource.memoryUsage(); },
+          [](const ResourceDropping<T>& state) { return state.resource.memoryUsage(); },
+          [](const auto&) { return ResourceMemoryUsage{.known = true}; }),
+        m_state);
+    }
+    return {};
+  }
 
   // Set before publishing a resource. Requests may also come from scene references.
   void setLoadingPolicy(const ResourceLoadingPolicy policy)
@@ -342,6 +411,10 @@ public:
   bool process(TaskRunner taskRunner, const ProcessContext& context)
   {
     const auto previousStateIndex = m_state.index();
+    if (std::holds_alternative<ResourceUnloaded<T>>(m_state) && needsProcessing())
+    {
+      m_loadingKeepAlive = context.loadingKeepAlive;
+    }
     m_state = std::visit(
       kdl::overload(
         [&](ResourceUnloaded<T> state) -> ResourceState<T> {
@@ -349,7 +422,7 @@ public:
           {
             return state;
           }
-          return detail::triggerLoading(std::move(state), taskRunner);
+          return detail::triggerLoading(std::move(state), taskRunner, m_loadingKeepAlive);
         },
         [&](ResourceLoading<T> state) -> ResourceState<T> {
           return detail::finishLoading(std::move(state));
@@ -363,11 +436,16 @@ public:
         [](auto state) -> ResourceState<T> { return state; }),
       std::move(m_state));
 
+    releaseFinishedLoading();
     if (previousStateIndex != m_state.index())
     {
       if (const auto* failedState = std::get_if<ResourceFailed>(&m_state))
       {
-        context.errorHandler(m_id, failedState->error);
+        const auto& handler = m_loadingPolicy == ResourceLoadingPolicy::OnDemand
+                                  && context.onDemandErrorHandler
+                                ? context.onDemandErrorHandler
+                                : context.errorHandler;
+        handler(m_id, failedState->error);
       }
       return true;
     }
@@ -386,6 +464,7 @@ public:
         [&](ResourceDropping<T> state) -> ResourceState<T> { return state; },
         [](auto) -> ResourceState<T> { return ResourceDropped{}; }),
       std::move(m_state));
+    releaseFinishedLoading();
   }
 
   void loadSync()
@@ -404,6 +483,7 @@ public:
         },
         [](auto state) -> ResourceState<T> { return state; }),
       std::move(m_state));
+    releaseFinishedLoading();
   }
 
   void uploadSync(Gl& gl)
@@ -415,6 +495,7 @@ public:
         },
         [](auto state) -> ResourceState<T> { return state; }),
       std::move(m_state));
+    releaseFinishedLoading();
   }
 
   void dropSync(Gl& gl)
@@ -429,6 +510,7 @@ public:
         },
         [](auto) -> ResourceState<T> { return ResourceDropped{}; }),
       std::move(m_state));
+    releaseFinishedLoading();
   }
 };
 

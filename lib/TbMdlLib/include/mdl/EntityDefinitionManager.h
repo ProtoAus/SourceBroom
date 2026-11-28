@@ -22,6 +22,7 @@
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionGroup.h"
 
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -36,8 +37,10 @@ class EntityDefinitionManager
 private:
   std::vector<EntityDefinition> m_definitions;
   std::vector<EntityDefinitionGroup> m_groups;
+  uint64_t m_revision = 0;
 
 public:
+  EntityDefinitionManager();
   ~EntityDefinitionManager();
 
   void setDefinitions(std::vector<EntityDefinition> newDefinitions);
@@ -50,6 +53,11 @@ public:
   const std::vector<EntityDefinition>& definitions() const;
 
   const std::vector<EntityDefinitionGroup>& groups() const;
+
+  // Changes whenever the definitions are replaced or cleared, and is unique across all
+  // managers in the process: equal revisions mean borrowed EntityDefinition pointers
+  // and references are still valid.
+  uint64_t revision() const;
 
 private:
   void updateIndices();

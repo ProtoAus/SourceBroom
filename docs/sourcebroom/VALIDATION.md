@@ -1,11 +1,3114 @@
-# SourceBroom validation — A5.39 imprecise caches and entity hidden solids
+# SourceBroom validation — A5.83 anisotropy and interactive tools
+
+## 2026-11-19 follow-up: actual local AppImage / native desktop controls
+
+Local executable: `../build/SourceBroom.AppImage` from the checkout,88,766,968bytes
+(~84.65MiB), SHA256 `3f151adea2034f616703ebc95ae45d408012ed753e80eaf6b0bd7a41223ebbc6`.
+Not installed/published or promoted to a new release. Bundled libraries require up to
+**GLIBC2.43**; older-distribution portability is **not certified**. Release artifacts
+need the older supported build baseline and separate distribution acceptance.
+
+Actual packaging failures are retained: old embedded strip rejects DT_RELR host
+libraries (explicit localNO_STRIP=1 keeps symbols); relative output outside CPack's
+owned tree fails the external handoff (fixed absolute output/declarations); direct
+payload version passes while the old wrapped AppRun aborts/exits127 (gdb confirms Qt
+plugin base at root). New custom AppRun execs real usr/bin/trenchbroom, preserving
+argv/CWD/resource base. A temporary root qt.conf was diagnostic only, not the fix.
+Explicit StartupWMClass matches observed SourceBroom X11 class; legacy Exec/profile/
+resource/MIME identities and Wayland sourcebroom app_id remain. No core editor,
+render-quality, save/refusal, authority or admission-default change.
+
+Final owned controls:
+
+- AppImage CPack build succeeds in explicit image-only mode; no real release ZIP.
+  Default ZIP and image-only output handoff tested with authored dummy fixture.
+- Install checker28checks; actual AppImage39/backend on XCB/Wayland. Real launcher
+  version/help/portable-CLI smoke, plugins/resources/desktop/icons/MIME and unrelated
+  CWD pass; no owner MIME defaults installed. Portable help is not profile-persistence
+  acceptance. Earlier offscreen selection failed because package bundles native QPAs;
+  checker now requires/preflights exact QPA, not a fallback or forced offscreen bundle.
+- Actual mounted image6/6 backend/theme combinations (portal,GTK3,qt6ct), in addition
+  to extract-and-run checks. Official tool assets verified by release SHA256; runtime
+  commit/provenance and library requirements recorded privately.
+- Python regressions6/6. Fresh read-only review reports no blockers and one P2 maps
+  parser finding: split() lost spaces in loaded Qt paths. Extracted old behavior plus
+  authored Unicode/space test fails1/6; fixed five-column split passes6/6. Final native
+  probe rerun from a real space/Unicode AppDir passes8/8; no host-Qt substitution.
+- Qt/GL probe8backend/app-scale samples: measured XCB DPR1/1.25/1.5/2; Wayland's
+  1.25base gives1.25/1.5625/1.875/2.5. Frame dimensions match measured DPR. This is
+  controlled app scaling, not changing/moving between physical monitor scales.
+  Final delivered bundle's100runtime library/plugin files match the tested extraction.
+- Real portal OpenFile and Request.Close per backend, filtered to own sender. The
+  probe creates its dialog after the event loop starts; pre-exec construction had
+  selected a widget helper and correctly failed portal proof. Qt6.12 hide sends no
+  Close, so explicit sole-owned-request cleanup is used. **Not physical Cancel,
+  selected-file usability, arbitrary portal or Qt programmatic-hide acceptance.**
+- Native Source quality43assertions×8 backend/app-scale controls, including frame
+  save; authored aspect/mip/filter/aniso/reset and quad reuse pass. Effective Source
+  test DPR was not directly logged: do not substitute separate probe DPR values.
+  Synthetic1001-material/64-brush painted edit/drag/undo under bundled Qt passes
+  100assertions/backend, input unchanged/native undo exact. Not a manual packaged
+  editing session, general FPS claim or GPU-residency accounting.
+- Actual extracted packaged-editor startup: XCB one visible owned welcome window,
+  PID/class verified, own WM_DELETE exit0. Wayland sourcebroom app_id and surface
+  buffer observed then own SIGTERM(-15); **not normal Wayland close/grouping**.
+  Initial private startup-check case assumption/absent class-key failures retained.
+
+The first independent review runner failed on workstation Node/libsimdjson ABI36/37
+mismatch. Work stopped for that lane; the operator's separate bot repaired it. Node
+v26.13.1 exit0/ABI37 verified before a fresh review, with no provider/CLI fallback or
+system-library repair by this workstream. Review was source-only, no independent
+runtime reproduction; the P2 correction has parent red/green and live-path evidence.
+Standalone probe compiles and explicit clangd check against its own compilation DB
+reports0errors; the main editor's fallback DB is not the probe's configuration.
+Earlier full873/873 core results remain historical; no unrelated rerun is claimed
+for packaging/tool-only changes. See [DEVELOPMENT.md](DEVELOPMENT.md) for commands and
+[lextest.md](../../lextest.md) for remaining physical/operator/cross-distro gates.
+
+## 2026-11-19 follow-up: existing VPK budget before numbered-chunk access
+
+The existing256MiB combined preload/body safety check moves to the start of the
+payload-demand closure, before chunk dispatch/open. Directory admission stays deferred
+and complete; preload-only dispatch, range/path checks and token lifetime stay unchanged.
+Oversized missing chunks now give the known budget error rather than an open error.
+This is not a new default cap, handle cache or measured ordinary-load speedup.
+
+The final authored fixture fails **2/17 assertions** against unmodified production:
+only the oversized missing-chunk diagnostics differ. After the move **17/17 pass**;
+maximum encoded length, preload accounting, missing/tiny chunks, exact-budget archive
+range error and exact ordinary concatenated bytes are checked. Initial protected-method
+compile error, unescaped-comma no-test selection and incorrect range-error expectation
+are retained separately and corrected before the actual red run; none counts as red.
+
+App/checker plus filesystem/model/GL/UI test binaries rebuild. Focused **6/6** and full
+headless **873/873 in52.58s** pass. A subsequent direct-include-only test cleanup is
+rebuilt/rechecked separately. Fresh bounded source/preimage review finds no issues;
+it performed no runtime reproduction. Native GPU/UI controls from the preceding batch
+were not rerun for this payload-refusal-only change. No installed game assets/user maps,
+new package, syscall-count, broad latency or exploit claim.
+
+Commands from workspace `sourcebroom`:
+
+```bash
+cmake --build build --target TbFsLibTest TbMdlLibTest TbGlLibTest TbUiLibTest TrenchBroom SourceBroomVmfCheck --parallel 2
+(cd build/lib/TbFsLib/test && ./TbFsLibTest 'VPK grouped insertion retains complete paths\, guards and archive lifetimes' --section 'oversized metadata refuses before demanding a numbered chunk')
+QT_QPA_PLATFORM=offscreen ctest --test-dir build -R '[Vv][Pp][Kk]|^SourceContent|^GameFileSystem' --output-on-failure
+QT_QPA_PLATFORM=offscreen ctest --test-dir build -j2 --output-on-failure
+```
+
+## 2026-11-19 follow-up: safe Name-order reuse / empty-tag notifications
+
+New browser regression initially fails20/85 assertions on repeated Name sorts;
+new no-smart-tags regression fails1/16 on a real brush visit. Complete reference
+pointer sequences, old unstable tie/subset behavior, live Usage/Used-only, grouped
+shadowed entries, in-place names, manager/revision/generation lifetime keys, enabled
+paths and cold selective-sort item counts remain checked. The first profiler setup
+counts20,008 rather than20,000 because collection publication appends; explicit clear
+corrects the fixture before measured before/after runs. No product claim uses that run.
+
+Three warm 20k-material / 12-query layout samples, each with identical old-reference
+order checksums: before781.662/758.482/762.930ms and12Name sorts; after187.992/195.233/
+210.579ms and0Name sorts, with12actual layouts each. Median **762.93→195.23 ms**
+(**74.4% lower CPU-side elapsed**), not a general FPS guarantee. The 8,192-brush /
+49,152-face / 100-used-notification no-tag control changes median222.271→0.000917ms
+and819,200→0brush visits. The after duration is near timer floor; the removed work,
+not a huge timing ratio, is the meaningful result. Positive registered/shared-ID
+embedded-flag transitions still run; resource redraw/notifier delivery is not suppressed.
+
+Product app/checker and relevant test targets build. Known GCC16 result/variant and
+pre-existing style warnings remain; there is no fresh warning-free-build claim.
+Focused production regressions **3/3** and full headless **873/873 in52.58s** pass.
+The subsequent native XCB full run finds one immediate completion-popup assumption
+(151/152passed); same old focused section/seed passes5assertions, not deterministic red.
+A test-only explicit focus + bounded visible-popup wait retains Down/Return, exact
+`${MAP_BASE_NAME}` and zero failed-launch checks. Its headless case passes separately;
+no production completion/input/launch code is changed. Fresh narrow source reviews
+find no blockers, without independent runtime reproduction.
+
+Final native normal UI **152/152 / 18,378 assertions per backend** on Wayland/XCB;
+actual-GL large-filter parity **6,851/backend** and thumbnail quality **42/backend**.
+The latter retains distinct images, aspect2, authored mips/filter/aniso/reset and
+quad1→1 over20repaints. All before/setup/native failure logs are retained privately.
+No original user maps or installed game assets are used in these controls, no admission
+default changes, no new package or
+Windows/GPU-residency/operator-wide acceptance claim.
+
+Representative commands from the workspace (sourcebroom) directory:
+
+```bash
+cmake --build build --target TrenchBroom SourceBroomVmfCheck TbUiLibTest TbMdlLibTest --parallel 2
+QT_QPA_PLATFORM=offscreen ctest --test-dir build -j2 --output-on-failure
+# Full873 gate precedes the final test-only completion-readiness edit:
+QT_QPA_PLATFORM=offscreen ctest --test-dir build -R '^LaunchGameEngineDialog$' --output-on-failure
+QT_QPA_PLATFORM=offscreen build/lib/TbUiLib/test/TbUiLibTest 'Material browser Name order profiling opt-in'
+QT_QPA_PLATFORM=xcb build/lib/TbUiLib/test/TbUiLibTest --rng-seed 3283721873
+QT_QPA_PLATFORM=wayland build/lib/TbUiLib/test/TbUiLibTest --rng-seed 3283721873
+# Reproduce the GPU controls as documented in LINUX_PERFORMANCE.md / DEVELOPMENT.md.
+```
+
+## Earlier 2026-11-19 follow-up: default suite green / resource traversal
+
+Initial offscreen and Wayland selections each reproduce all3MapWindow failures.
+After bounded readiness waits (test-only), all3pass on offscreen/Wayland/XCB. Group
+checks disabled→enabled and enabled→disabled; CSG independently checks real capability
+and modal/preview transitions. Inspector retains exact inner/outer viewport/edge and
+window-size checks. No production UI scheduling, layout or permission was changed.
+Strict convertToString expected strings now include existing Source connection and
+BrushFace precision/displacement fields; an initial entity-only fixture update still
+failed the second assertion, retained and completed rather than weakened.
+
+New real-notifier regression fails3assertions on old Map traversal and passes57
+following the empty-ID/all-unused-material earlyouts. Used/shared IDs still update
+embedded surface flags in both directions; mixed/duplicate/foreign batches and
+unchanged modification counts remain checked. The initial test compile failed because
+variadic Notifier cannot deduce bare braced arguments; explicit ResourceId vectors
+fix it. All failed compile/test logs and preimages are retained privately.
+
+Hidden `Map resource notification profiling opt-in`:8192overlapping brushes/49152faces,
+2tiny loaded materials/no smart tags,100notifications×3samples per case. Median total
+empty42.868→0.000639ms, foreign44.242→0.01187ms, gallery96.821→0.030655ms; each removes
+819200brush visits. Used positive control retains819200visits (200.250→192.602ms,
+ordinary variation, no speed claim). This is connected notification CPU work, not
+GPU throughput, large-catalogue lookup or FPS. See LINUX_PERFORMANCE.md.
+
+Actual app/checker/Model/UI/model-test-helper build succeeds with no compiler warning/
+error lines in this incremental build. Fresh bounded read-only review reports no
+blocking findings in the four owned source/test files, without reproducing runtime.
+Commands (workspace directory) and results:
+
+```bash
+cmake --build build --target TrenchBroom SourceBroomVmfCheck TbUiLibTest \
+  TbMdlLibTest TbMdlTestUtilsLibTest --parallel 2
+QT_QPA_PLATFORM=offscreen ctest --test-dir build -j2 --output-on-failure
+# 856/856,54.46s
+QT_QPA_PLATFORM=wayland ctest --test-dir build/lib/TbUiLib/test -j1 --output-on-failure
+# 150/150,61.86s
+QT_QPA_PLATFORM=xcb ctest --test-dir build/lib/TbUiLib/test -j1 --output-on-failure
+# 150/150,62.52s
+```
+
+Existing generated1,024-brush Wayland painted control91assertions passes: nested
+CPUmedian0.458/frame3.823ms(max4.526), separate edit-step frame8.251/max10.598ms,
+zero browser relayouts, exact undo and unchanged generated input.12updates cannot
+establish whole-editor p95/FPS/input latency. No installed-package, owner-map,
+Windows rerun, engine or full operator acceptance is inferred. Earlier failed runs
+below remain historical evidence, not current unresolved suite status.
+
+## 2026-11-19 native Linux performance audit
+
+[LINUX_PERFORMANCE.md](LINUX_PERFORMANCE.md) records exact workload/timing scope and
+remaining priorities. Built actual application/checker/Fs/Gl/Model/UI targets with
+`cmake --build ../build --target TrenchBroom SourceBroomVmfCheck TbFsLibTest
+TbGlLibTest TbMdlLibTest TbUiLibTest --parallel 2`. One GCC16 maybe-uninitialized
+warning through an existing Resource/Result/string template remains; no warning-free
+whole-build claim. A fresh bounded read-only review found no P1/P2 issues in the
+parent-owned I/O/root-error/tests/profiler changes; it did not reproduce runtime data.
+
+Initial focused Source/VMF/assets/filesystems/resources328/328pass; final expanded
+selection330/330pass in35.34s. Before production fixes, the new root-loop regression fails3assertions and permission regression fails2;
+post-fix normal Disk/Vmf focus6/6pass. The byte-I/O hidden case passes27assertions,
+retaining complete original/backup/stale-refusal checks. ~32MiB warm Btrfs medians
+unchanged103.17→23.19ms, replacement226.89→60.22ms; slow writeback runs are retained,
+not discarded or generalized to UI/parse latency.
+
+`tools/profile_source_linux.py` generates all content.10k-material catalogues remain
+undecoded until demand; all10k small shared-image audit loads succeed. Async1,024-
+brush load388–395ms/max heartbeat9.45–10.56ms, cancellation return10.06–10.77ms.
+Painted12-update controls pass exact undo/input checks and zero browser layouts:
+Wayland median CPU0.454/frame3.039ms(max5.572), XCB0.329/3.280ms(max5.504). These are
+scripted small-scene controls, not OS mouse-to-photon or large-map tail guarantees.
+Native thumbnail GPU1/19assertions and filter parity1/6851assertions pass independently
+on BOTH Wayland and XCB. Full authored mips, sampling/reset and action guards remain.
+
+Full `QT_QPA_PLATFORM=offscreen ctest --test-dir ../build -j2 --output-on-failure`
+passes**851/855** in48.97s. Failures retained, not skipped or retried for green:
+`convertToString` (documented stale diagnostic expectation),
+`Native CSG ordinary MapWindow actions act and respect preview and modal tools`,
+`NativeGroup native action flow and capability safety` (disabled action observations),
+`NativeVisgroup UI actual MapWindow live inspector and history` (nested scroll/clipping).
+The three UI causes/baseline relationship are not established. These untouched tests
+need separate native-QPA/layout/scheduling diagnosis. No all-suite-green, installation,
+engine/compiler, Windows rerun or whole-editor acceptance is inferred.
+
+## 2026-11-18 Linux dragging, starter and native compile
+
+The Windows distribution's source copies include the same nested-transaction
+certification optimization as Linux; it was not lost in the port. The separately
+reproduced slowdown was the Face inspector's embedded MaterialBrowser wrapper,
+which rebuilt its entire catalogue layout on each document-change notification.
+A new actual-wrapper regression failed six assertions before the fix and now
+passes all 32, including usage-sort/hidden-unused and collection-refresh positives.
+The previous standalone-view regression remains unchanged. Only highlight/repaint
+is needed for ordinary geometry edits; final certification/save guards are intact.
+
+Production tool lifecycle plus real painted window, same large-map fixture and
+Momentum content, Face inspector open, XWayland: resize median input-update-to-frame
+**575.6 ms before / 5.84 ms after** (12 samples). A native Wayland after-control
+passed at **6.52 ms**, with 51 real frame swaps. Longer XWayland controls:
+
+| Tool | Updates | CPU median | To-frame median | Max to-frame | Browser rebuilds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Resize | 401 | 1.07 ms | 6.68 ms | 16.39 ms | 0 |
+| Move | 401 | 0.77 ms | 7.53 ms | 17.75 ms | 0 |
+
+Outer commits were 33.6/39.1 ms; both controls retained exact undo and unchanged
+input. These drive the real tools, not physical mouse input; compositor/machine
+latency is not guaranteed. Early native painted controls failed to receive further
+frame swaps while their windows were inactive; those failures were retained, not
+counted as passes. Later native Wayland/XWayland controls passed after explicit
+window activation requests. One short XWayland control also showed long one-shot
+paint settling despite fast drag updates; repeated long controls were stable.
+CPU-only controls are explicitly marked `painted=0` and are not frame evidence.
+
+Built `TbUiLibTest`, `TbMdlLibTest`, `TbAppLibTest` and `TrenchBroom`. Expanded
+focused CTest command passed **320/320**, 26.94 seconds:
+
+```sh
+QT_QPA_PLATFORM=offscreen ctest --test-dir ../build -j3 --output-on-failure \
+  -R 'Source|Vmf|VPK|Vpk|loadVtf|LoadMaterial|LoadEntityModel|^Autosaver$|^ExtrudeTool|^MoveObjectsTool'
+```
+
+The shipped-starter control passed 43 assertions: all three Source profiles point
+to the shared native starter, its concrete platform retains geometry, exactly one
+light_environment has the expected sun/ambient/direction/HDR fallback, and the
+scene round-trips unchanged. The normal build copied the matching starter/FGD to
+its game resources. The expanded Autosaver case passes with a **zero** interval:
+no source rewrite or backup during provisional edits, backup allowed after outer
+commit, no cancelled-edit backup, prior backup/source unchanged.
+
+**Real Linux compile:** the installed Momentum Playtest native ELF64 `vbsp`, `vvis`
+and `vrad` were discovered by production SourceBuild settings. The opt-in installed-
+toolchain control compiled an owned revised starter at **Normal** quality through
+all three stages, each exit 0, final **BSP25**, roughly 1.8 MB, with HDR light data
+and two HDR worldlights. All 17 harness assertions passed; input was unchanged.
+Compiler/Steam GTK warnings were retained; no fatal compiler error or leak was
+reported. No BSP promotion, installed-game map replacement or game launch occurred.
+This does not establish native CSS tooling, arbitrary user-map compatibility or
+whole-roadmap closure. See SOURCE_BUILD.md for reproduction controls.
+
+## 2026-11-18 CachyOS failure follow-up
+
+On the existing GCC/Qt 6.12 Release/Ninja build, all five failures from the focused
+Linux smoke check reproduced before changes. Three were material texture-path
+validation bugs: Windows drive paths were interpreted as relative on POSIX. One
+was a Windows-only SourceBuild test fixture; one was an initial zero-timer refresh
+assumption in the displacement inspector test. The unchanged inspector test passed
+with `QT_NO_GLIB=1`, confirming the dispatcher-dependent test timing; production
+refresh scheduling was not changed.
+
+Built `TbMdlLibTest`, `TbUiLibTest` and `TrenchBroom` before final validation:
+
+```sh
+cmake --build ../build --target TbMdlLibTest TbUiLibTest TrenchBroom --parallel 3
+QT_QPA_PLATFORM=offscreen ctest --test-dir ../build -j3 --output-on-failure \
+  -R 'Source|Vmf|VPK|Vpk|loadVtf|LoadMaterial|LoadEntityModel'
+```
+
+**315/315 passed**, 27.64 seconds. This includes all original 314 focused cases and
+one new cross-platform texture-path case. Before the production fix, that new case
+failed 40 assertions; it now passes with relative-path positive controls retained.
+The six-case rerun (original five plus the new case) also passed. The inspector
+passed ten consecutive default-GLib/offscreen runs, then native Wayland and
+`QT_NO_GLIB=1` runs, **411 assertions** each, retaining stale-intent and undo checks.
+An independent read-only review found no blockers in the four code/test deltas.
+
+Installed HL2 audit after rebuilding: 5,293 catalogue entries, 4,996 images loaded,
+297 unavailable, unchanged from the pre-fix result. The audit classifies unavailable
+images; it does not establish complete material support. A normal executable smoke
+with isolated configuration showed the textured starter in **dark mode**, exited
+normally with code 0 and left the test map unchanged. Its bounded window automation
+used XWayland; the inspector check separately exercised native Wayland. Existing
+unrelated compiler warnings remain. No Windows/macOS run, real SDK compile, full
+application suite, user-map asset-completeness claim or broader human gate closure
+is implied by this focused Linux result.
+
+## A5.83 frozen candidate and installed-normal closure (Windows)
+
+Ten final Release targets build without MSVC diagnostics. Eight complete suites:
+Base23/634,Model445/1479535,FS33/3450,UI148/18242,App54/10318,GL23/2648,
+Image4/32,Render28/256542: **758 cases / 1,771,401 assertions**. All18inspector
+CTest cases pass. Code/config hashes remain frozen throughout validation. Parent
+source inspection only; no new independent-review or operator/engine acceptance.
+
+New texture coverage472assertions checks caps1/2/8/16/64, normal/Source/legacy binary
+textures, one/three mip levels, trilinear/nearest modes and GlDebug forwarding. Native
+GPU quality20assertions confirms actual16× sampling on cap16, nearest reset to1,
+authored max mip2, interpolation/aspect and no GL errors. Unsupported capability1
+backends receive no extension enums. No shallow-angle visual preference, GPU-wide
+performance or full Source shader-parity certification is inferred from sampler state.
+
+Both installed game icons fail under the old normal-only plugin root (expected
+negative controls), then pass with the newly packaged ICO plugin. Native displacement
+navigation507assertions and full-layout material-filter6853assertions pass. Preferences
+13assertions retain a genuine Quake fixture in the backend while showing only the
+three Source profiles. CMake ships only Source-common/CSS/Generic/Momentum resources;
+upstream fixtures are retained. Mac/Linux rule edits are not execution-certified here.
+
+Native preview certification97assertions covers a32-step gesture, final preserving
+save, exact undo/redo, cancellation, immediate non-finite refusal and unrelated illegal
+live content blocking both save and outer commits in LongRunning/Oneshot scopes.
+Nested interactive commits are provisional, not independent certification. Candidate
+authorizers remain immediate; the full outer transaction must serialize successfully
+before commit. The complete existing model suite also passes with this timing change.
+
+Same owned input, painted726×510 viewport,12discrete edits and60interactive samples
+per profile,99frame swaps; input unchanged and exact native undo in every run:
+CSS drag CPU23.7036→1.6375ms median, update-to-frame27.4524→4.5492ms;
+Momentum CPU23.8536→1.6565ms, update-to-frame30.8134→5.5798ms. Idle rendering and
+final certification still cost time; discrete edits still require complete validation.
+This controlled public-map-operation/paint harness is not direct OS mouse timing,
+arbitrary dense maps, sustained-loading/FPS or general operator acceptance. Private
+frames/paths remain local evidence, not distribution assets.
+
+All48owned stock CSS20/Momentum25 SDK workflows rerun successfully with the current
+test binary; source rooms unchanged and compiler scratch removed. Strict math/geometry
+object hashes, three compile policies and UCRT match the previous audited baseline;
+the same-source unaudited branch still passes10refusal checks. This does not reopen
+numeric admission or create a new compiler/lowering/engine acceptance claim.
+
+The one closed normal installation is updated; no alternate binary/staging/rollback
+copy was created. Its exact installed checker and one Popen-owned GUI run with a
+system-only PATH: owned room input/payload unchanged, exit0, no forced stop. UIA
+observes exactly three Source profiles and invokes the actual Displacements toolbar
+button.7.453s document load is a smoke observation, not latency certification. Both
+icon controls also pass with image plugins restricted to the installed normal root.
+71unchanged positively identified shipped legacy files are removed; Source resources,
+user originals, repository fixtures and the normal shortcut are preserved. The updater
+file list is regenerated from the final Source-only tree. A conservative old cumulative
+patch-helper extension refusal interrupted metadata only; its retained public starter
+VMF and browser shader were explicitly admitted, with exact partial-payload provenance
+checked before resuming. No product/test assertion was waived.
+
+Nineteen existing implementation/test paths and five docs change; no new source paths.
+All2,629other baseline paths remain exact; cumulative dirty241. Metadata-only closure
+updates docs/source receipts without changing frozen code, products, resources or tests.
+No independent review, commit/push, user-original edits or engine launch is implied.
+
+## A5.82 frozen candidate, installed-normal checks and metadata closure
+
+Eight existing code/test paths plus five docs, no new source files. Of2,653 A581
+paths,2,640 remain exact; cumulative dirty234. Scope is smooth sampler defaults,
+Source cutout mip retention, stable fitted thumbnails, selective usage repaint and
+OS-temp test sandboxes. No geometry arithmetic, authorizer, native edit permissions,
+strict compile policy, game assets or user-map changes. Parent inspection only.
+
+Ten Release targets/zero MSVC diagnostics. Eight complete suites: Base23/634,
+Model444/1479438,FS33/3450,UI147/18199,App54/10318,GL22/2176,Image4/32,
+Render28/256542: **755 cases / 1,770,789 assertions**. All18inspector, four retained
+model controls,11native Windows (including fullUI), alpha1/3855, local icons,
+17,696CSS audit17,010loaded/686failed and53realSDK pipelines pass. Frozen1975code/config
+plus source/resource/product hashes bind gates. Same old strict math/geometry objects,
+three compile policies/system UCRT and same-source unaudited10refusals remain exact.
+
+Old-code regression48assertions/6failures covers temp/default/layout behavior;
+Texture120/3failures exposes discarded Source cutout mips/forced nearest. These are
+retained, not weakened. The invalid legacy mip-enum MAG expectation was corrected to
+GL_NEAREST, since MAG cannot legally accept mip filters. Non-Source cutouts keep old
+hard-edge behavior and tests. Final layout/control2/180pass, including25%-300%size coverage, meaningful
+usage-sort/Hide unused invalidation, source immutability and exact VMF undo. Zoom
+coverage passes without a further production fix; the test is retained.
+
+Isolated A/B only changes unconditional versus selective usage notification relayout;
+paired test bytes/othercode are identical.20,000material slots/one ordinary native brush:
+30notifications30layouts/1450.84ms versus0/1.6512ms;10public translate+undo20layouts/
+974.248ms versus0/5.1156ms;10duplicate+undo20layouts/970.059ms versus0/5.8732ms.
+The final optimized repeat is frozen. This measures avoidable catalog overhead with
+CPU layout validation, not OS mouse latency, arbitrary dense maps, geometry speed,
+FPS or all-load/startup time. Cold VPK/image decoding remains; CSS full audit~110s.
+
+Native quality1/16 uses actual production browser with world prefs deliberately nearest:
+more than100purple interpolated pixels, approximately aspect2:1 (integer-pixel crop
+range1.9-2.1, not stretched), GLmin9987/mag9729/maxmip2,
+no GL error. A real uploaded Source cutout retains all three authored mip levels.
+Initial fixture's manually-created resource was not registered; fixed test registration,
+not production loading. Frame and logs retained. No anisotropy/all-shader/engine claim.
+One native batch lacked its private frame-output directory; directory setup fixed and
+all11rerun. No failed production assertion was waived.
+
+Eleven random-name dev folders match exact TestEnvironment Unicode/test-name fixtures
+and have no reparse nodes;7,810,439bytes removed with path/hash manifest. Source/install/
+user maps and legitimate directories unchanged. Default sandbox uses OS temp and no
+new dev clutter appears after full tests. Private evidence is not deleted.
+
+Exact installed-normal strict checker and owned GUI pass with system-only PATH,
+exit0, unchanged owned input/payload/shortcut and no forced stop. Load7.359s is smoke,
+not a latency benchmark. Exactly nine metadata paths close after these controls:
+four docs, README_NATIVE, source patch, source manifest and two receipts. Tested1975code,
+eight tests, two products and strict objects stay frozen; no new source paths/worktrees,
+commit/push or backup/version/staging/release binary copies. Cleanup remains clean.
+Evidence lives under C:/HammerDream/SourceBroom-build-checks/render-edit-ux/, including
+final-closure.json, render-results.json and cleanup-manifest.json. No new independent review,
+all-material pixel parity, full Source rendering, geometry/whole-editor/FPS certification,
+engine/Hammer/gameplay/operator acceptance, whole roadmap or CompilePal/packing/mount
+completion is claimed.
+
+## Historical A5.81 material libraries and previews
+
+## A5.81 frozen candidate, installed-normal checks and metadata closure
+
+Twenty-five existing implementation/test/resource paths plus five docs, no new source
+paths. All 2,623 other paths remain exact against the 2,653-file A580 snapshot;
+cumulative dirty patch229. This wave changes editor library selection, names/icons,
+preview decoding/display and an explicit legacy BSP20 override. It does not widen
+native authorizers, numeric policy, strict material assessment or runtime mounting.
+No original user map or installed game configuration is edited.
+
+Ten Release targets pass with zero MSVC compiler/linker diagnostics. Eight full suites:
+Base23/634, Model444/1479438, FS33/3450, UI145/18019, App54/10318, GL22/2171,
+Image4/32, Render28/256542: **753 cases / 1,770,604 assertions**. All18 inspector CTest
+and retained model1/296,2/384,4/5901,1/72 pass. Frozen1975code/config and all-source
+resource hashes bind products/tests. Parent source inspection and execution only;
+no new independent adviser review or reviewer release acceptance is claimed.
+
+Eleven native Windows controls pass, including full UI145/18019 and actual uploaded
+same-name native/foreign texture/model colors. New unavailable-image assertion observes
+magenta pixels in the production browser framebuffer; capture excludes magenta from
+red-texture acceptance. Shader alpha/checker control1/3855 passes, including pending
+and failed rendering with no bound texture. Native asset control1/134 passes with
+frame artifacts. Installed CSS and Momentum icon controls each1/3pass.
+
+Real CS:S catalogue preserves17,696names: before12,236loaded/5,460failed, final
+17,010loaded/686failed (4,774 recovered). Remaining failures include missing VTFs,
+invalid KeyValues, runtime render targets/no static image and unsupported data. CPU
+loading audit is NOT pixel/shader parity for every real material. First final full
+audit about102s; warm repeat about8.4s. Cache state differs, so no 12x/editor/startup
+or fastest-possible claim. Browser loading remains demand-driven, not this full audit.
+Friendly-label and unknown-shader-preview expectations were intentionally updated;
+strict unknown-shader refusal and genuinely missing-image failure remain asserted.
+
+48 stock CSS20/Momentum25 geometry pipelines pass on24ownedinputs, plus two stock
+starter and two provided-Tools++ CSS20 pipelines. An additional owned VMF through real
+provided vbsp++/vvis++/vrad++ with Momentum root and explicit legacy override produces
+verified BSP20: **53 real pipelines /159 compiler children**. Default BSP25 refusal
+remains tested. Tool/input bytes unchanged and scratch removed. This is not BSP25
+from Hammer++, arbitrary branch compatibility, engine/Hammer/gameplay acceptance.
+Old three compile policies, strict/gl-disabled/no-PCH sources, math/geometry objects
+and system UCRT remain exact; same-source unaudited10refusals pass/scratch removed.
+
+Initial link failures were resource exhaustion: a verified child clangd of this coding
+session held nearly28GiB private memory. Only that auxiliary indexer was stopped;
+no user application, OS paging/configuration or compiler flags were changed. A new
+Windows fixture accidentally passed an absolute bin path to a relative-path helper;
+only that fixture call was corrected. Rejected attempts/logs and owned temporary
+fixture cleanup are retained under the private material-libraries evidence directory.
+The guarded single-normal update passes exact installed strict checker and owned GUI
+with system-only PATH, exit0, unchanged owned input/payload and no forced stop. Load
+6.69s is smoke evidence, not a latency benchmark. First private automation attempt
+could not match the profile; its owned app exited0 with unchanged input/payload. The
+harness now waits for the named Momentum row and accepts its experimental suffix;
+rejected logs/config remain private. No production change was needed for this retry.
+Exactly nine metadata paths close after the checks: four docs, README, source patch,
+manifest and two receipts. Tested1975code/eighttests/twoproducts/strictobjects and plain
+shortcut remain frozen. No backup/version/staging/release binary copies, user-original
+mutation, commit or push. Evidence: C:/HammerDream/SourceBroom-build-checks/material-libraries/
+validation, native-results, additional-results, compiler-results, model-results,
+compiler-isolation-audit, installed-checker.private, installed-gui.private and final-closure.
+Full CompilePal/automatic packing/persistent project mounts/universal shader/whole-plan
+acceptance remain open.
+
+## Historical A5.80 mapping usability and crash recovery
+
+## A5.80 frozen implementation and executed parent controls
+
+Seventeen existing implementation/test/resource paths plus five docs, no new paths.
+All 2631 other paths remain exact against the 2653-file A579 snapshot; cumulative dirty
+patch223 (214 prior + nine newly dirty; MapDocument was already dirty). Native Mdl authorizers/FP/Ground/registry/IDs/edit-save policies are unchanged.
+Changes are guarded drag failures, crash reporting, bounded Source UI/content/build
+usability and the bundled starter. No original user map or installed game/config edit.
+
+Test-first native two-brush old-code regression:76assertions/10FAIL; fixed expanded
+12-combination resize/split/stamp/inward/outward/author/preview matrix114PASS. Original
+WER c0000409/subcode7 lacks a usable stack, so no exact incident attribution. Zero-delta
+snapping fix is source-derived; no physical gesture/driver-fastfail certification.
+Existing generic ExtrudeTool coverage is retained. Final GUI-thread SIGABRT subprocess
+actually executes the handler, emits SourceBroom report and native VMF recovery, keeps
+its owned original unchanged and exits expected-abnormally3221226505. Test timer closes
+only its own dialog; no clipboard/browser/upload actions. Worker fatal errors skip GUI
+and mutable-map recovery. Best effort, not arbitrary crash/OOM/deadlock interception.
+
+Initial reviews BLOCKED incorrect inward-stamp test expectations and content/compiler
+issues. Production stamping remains unchanged; inward refusal retains original live
+handles. Source session remount now survives unrelated preference notifications;
+matching profile preference still resets to its configured value. Runtime overrides
+reopen with B's label/stock/external caches even when saved under A. CSS/no-stock adoption
+and explicit Tools++ family2/draft ownership have regressions. Independent correction
+review ACCEPTS source only; no reviewer execution/release acceptance. All sixteen raw
+first-epoch implementation hashes still matched the freeze when a reviewer reported line
+number drift; that report did not establish live-source mutation. Epoch2 was made after
+both reviews. First rejected full-suite logs and owned-dialog timeout/debug retained.
+
+Parent final ten Release targets exit0, zero MSVC diagnostics. Eight complete suites:
+Base23/634, Model443/1479388, FS33/3450, UI143/17924, App54/10318, GL22/2171,
+Image4/32, Render28/256542 = **750 cases / 1,770,459 assertions**. 18 inspector CTest
+controls and four retained model controls1/296,2/384,4/5901,1/72 pass. Eleven production
+Windows Qt/GL controls pass, including full current native UI and public terrain/assets.
+48 stock CSS20/Momentum25 pipelines pass on24ownednativeinputs; scratch removed, exact
+compiled displacement dimensions verified. Two extra starter stock-Fast pipelines and
+two provided-Tools++ CSS20 Normal pipelines (starter/Drawn power2) also pass, all three
+children per pipeline, owned inputs/compiler-folder files unchanged, scratch removed.
+Bundled starter strict scene:7brushes/42faces/zero unprojected; interior exactly
+5120×5120×2560; platform512×512×16 atz1696..1712, spawnfeet1720. Grassfloor002a VMT/VTF
+names verified in installed HL2 VPK directory indices, read-only/no stock extraction.
+This proves mounted files and builds, not visual/gameplay/physics/Hammer acceptance.
+
+Old three compile policies, actual strict/gl-disabled/no-PCH commands, math/geometry
+object hashes and system UCRT remain exact; same-source unaudited branch10refusals pass,
+owned scratch removed. No new numeric lowering or portable formal-FP claim. LSP retains
+existing style/unused-include findings; not a tidy-clean claim. Final tested1975code and
+product/test hashes are frozen. The guarded single normal update and installed strict
+checker/owned GUI pass with system-only PATH, exit0, unchanged owned input/payload and
+no forced stop. GUI load9.08s is smoke evidence, not a latency benchmark. The initial
+private dirty-count guard stopped before payload mutation: the observed exact union
+214prior ∪ implementation ∪ docs is223, because MapDocument was already dirty. Only
+private estimates/docs corrected; no source/policy/test gate widened. Exact nine-file
+metadata closure preserves frozen1975code, eight test binaries, two products, strict
+objects and unchanged shortcut; no backup/version/staging/release copy was created.
+Full CompilePal, automatic BSP packing, persistent project mounts, universal error
+banners and whole-roadmap/operator acceptance remain open. Reviewed custom-content ZIP
+is retained, not automatic BSP embedding or stock redistribution.
+
+## Historical A5.79 frozen source/build/native/compiler and installed-normal verification
+
+Closed A578 source/normal payload and guards reverified before changes. Exactly two
+existing code/test paths change: VmfScene.cpp, only private planeText, and one new case
+plus two includes in tst_VmfScene.cpp. Complete raw-byte inverses recover both old
+files; all 2,651 other paths exact before five docs, 2,646 after. No new paths; cumulative
+214-file dirty patch unchanged. One owned formatting stream versus nine; same classic
+locale, max_digits10, defaultfloat, parentheses/spaces and double inserter. Every
+coordinate finite-checked, identical invalid_argument text. number/axis/cache and all
+native authority/caller/ID/profile/edit-save/FP/Ground/header/CMake/UI/FS code unchanged.
+No numerical arithmetic, new operation, cache, user setting or runtime locale mutation.
+
+TEST-FIRST one case / 296 assertions passes original production and candidate. Five
+translations including unchanged, integral, negative/fractional, 1e-7 and >1024 values;
+inherited-default versus decimal-comma/grouping C++ locale, test-only RAII restoration.
+Independent legacy nine-stream oracle supplies replacement tokens to original native
+document, then compares COMPLETE saved VMF bytes (no epsilon). Entry binding stable,
+unchanged live brush/native bytes, exact reparsed points, exact restoration. Unchanged
+signed-zero/exponent text preserved, not direct edited-negative-zero coverage. Reuses
+production document token replacement deliberately, not independent serialization.
+No injected NaN/inf/DBL_MAX/subnormal/all-FE/OOM/stream-failure proof; grouped checks and
+fewer allocations may change failure priority/FP-trap sequence. No identical exception
+ordering claim. The same formatter is used for fresh-side emission; existing creation/
+SDK tests exercise that path, not an exhaustive numeric/creation combination matrix.
+
+Two fresh independent frozen-source reviews ACCEPT, no reviewer execution or release
+acceptance. Parent final ten Release targets exit 0 in 73.42s, zero MSVC diagnostics.
+Eight suites: Base23/634,Model443/1479388,FS33/3450,UI140/17795,App53/10204,
+GL22/2171,Image4/32,Render28/256542 =746 cases /1,770,216 assertions. 18 inspector
+CTest controls pass; final tested Mdl controls1/296,2/384,4/5901,1/72 pass. Eleven native
+Windows and 48 stock CSS BSP20/Momentum BSP25 geometry pipelines pass;24ownedinputs
+unchanged/scratch removed. Strict math/geometry objects+old three compile policies
+exact A578/A574; fresh same-source unaudited10pass/scratch removed. Not engine/physics/
+portable formal-FP certification. LSP still has existing style findings, not tidy-clean.
+
+Performance: all 15 runs and adverse evidence retained. Each run1000publicvalidateCalls
+at6/26/98faces,3547exactnative/live/original-byte assertions, identical WHOLE testfile.
+Order old3,new3,new-repeat3,predeclared old-reversal3,new-final3. First new batch slower;
+unchanged clone/set cost control also variable. Old raw A578/candidate restoration
+hashes verified; no alternate binary backup. Combined6old/9new medians(ms):117.3775
+->106.51,505.7495->471.687,1982.565->1785.41;9.26/6.74/9.94%lower. Batch variability
+remains substantial. Not paired/randomized/statistically certified, guaranteed whole-
+path benefit or isolated formatter timing/allocation instrumentation. No FPS/editor
+latency/drag/save/startup/all-phase/universal/engine gain claim. No semantic testfailure.
+
+**Installed checks pass.** Guarded single-normal update starts from closed raw-byte
+exact A578 manifest, using proven canonical Windows diff/index/regular-tree/no-config/
+self-excluded receipt/product/shortcut/Qt-PATH/exclusive-log/owned-PDB procedure.
+Existing save_receipts helper and normal-payload binding retained; no packaging failure.
+Exact installed strict checker/system-only PATH passes the unchanged owned Drawn/Create
+UV-locked power-2 sealed room. Owned normal GUI profile/open/viewport action/close
+passes exit 0, load 7.67s (smoke evidence, not latency), no forced stop; owned input and
+payload hashes unchanged during controls. Only then exact nine-file metadata closure:
+four docs plus README/patch/manifests/receipts; fifth Quickstart already final. Allowlist
+computed BEFORE copy; 1,975 code paths, eight tested binaries, two products, strict
+objects and plain shortcut frozen. Sourcepatch reverse-apply, all 214 source SHA and
+self-excluded payload hashes verified; process census 0. No new worktree/backup/version/
+staging/release copy, original/user-config mutation, commit or push; SDK scratch removed,
+no new failed filesystem fixture leaves. Whole roadmap remains open.
+
+Evidence C:/HammerDream/SourceBroom-build-checks/native-plane-format/: baseline-source,
+baseline-profiler-epoch/baseline-binary-epoch/frozen-epoch/implementation-epoch.json,
+implementation-vs-baseline.diff,preservation-audit/raw-preservation-check.json,
+benchmark-summary/reversal-plan.json, ALL baseline-admission/candidate-admission/
+candidate-admission-repeat/baseline-reversal/candidate-final-1..3.log,
+a579-format-policy-review/a579-native-evidence-review.md,review-acceptance.json,
+validation/model-results/native-results/compiler-results/compiler-isolation-audit.json,
+parent-recovery-notes.json, installed-checker.private/installed-gui.private/
+expected-metadata-only-changes/wave-changes/worktree-cleanup/final-result.json.
+Historical frozen pending flag is not final closure status.
+
+## Historical A5.78 shared native attachment scan
+
+## A5.78 frozen source/build/native/compiler and installed-normal verification
+
+Closed A577 reverified before changes. Exactly two existing code/test paths change:
+VmfScene.cpp (one lazy per-invocation optional classification, two call substitutions)
+and tst_VmfScene.cpp (two new cases only). No new source paths; all 2,651 other raw
+hashes exact before five docs, 2,646 after. Cumulative patch remains 214 dirty files.
+A complete RAW inverse recovers old VmfScene and old test-file bytes, resolving the
+second review's normalized read_text caveat. No assertion/refusal removed. Immutable
+native document and finished exemption sets only; no live-permission cache or retained
+state. Different topology/null-displacement call and all geometry-reference checks
+remain. No registry/ID/profile/native operation, FP/Ground/CMake/header/UI change.
+
+Two independent final source reviews ACCEPT; reviewers executed nothing and did not
+approve runtime/release. Parent final ten Release targets exit 0 in 76.66s, zero MSVC
+diagnostics. Latest LSP output contains existing style warnings/hints; no blanket
+clang-tidy-clean claim. Eight suites: Base 23/634; Model 442/1479092; FS 33/3450;
+UI 140/17795; App 53/10204; GL 22/2171; Image 4/32; Render 28/256542. Total
+745 cases / 1,769,920 assertions. All 18 inspector CTest controls pass. Final tested
+Mdl binary: new model 2/384, retained A577 4/5901 and opt-in construction 1/72 pass.
+Eleven native Windows controls and 48 stock CSS BSP20/Momentum BSP25 geometry pipelines
+pass; 24 owned SDK inputs unchanged, scratch removed. Strict math/geometry objects and
+old three compile policies exact A577/A574; fresh same-source unaudited 10 controls
+pass/scratch removed. Not gameplay/physics/portable formal-FP proof.
+
+TEST-FIRST new cases pass 2/384 on old production before modification, then candidate.
+Matrix: unchanged/one-material/all-material/translation, with/without vertices_plus,
+two validate/apply/reparse/restore cycles, exact plane/material/original-byte checks.
+Opaque last-source-side and solid property/block hazards reject even another face
+alone is edited, both hypothetical and serialization paths; unchanged opaque originals
+still round-trip and restoration validates. Other-side distinction is source-derived,
+not separately asserted. Broader existing mesh/cache/topology/reference/provenance/
+Ground tests unchanged and executed. No scan-count, injected allocation/mid-scan
+failure, exact-message or exhaustive high-face/cache/created-mesh permutation proof.
+
+Identical FULL test-file hash in baseline/candidate. Three serial runs of 1,000 public
+native validateContents calls per 6/26/98-face grid fixture, old clone/replace timing
+control and all 3,547 native side/plane/original-byte/live-brush assertions retained.
+Medians ms: 122.946 -> 121.556, 611.664 -> 501.701, 3497.6 -> 1912.3; reductions
+1.13 / 17.98 / 45.33%. The first 6-face baseline 197.63ms outlier is retained.
+Not paired/randomized/statistically certified or isolated classifier timing. No FPS,
+editor drag/save/startup/all-phase/universal/engine latency improvement claim.
+
+No semantic/new-test failure. Retained parent preparation failures: exact edit match
+changed no files; review artifact CP1252 decoding corrected with explicit UTF-8 and
+partial-copy SHA verification; raw CRLF marker mismatch corrected using byte markers,
+without normalizing source. Neither failure touched runtime/normal/config or changed
+production behavior. Existing style findings not swept into this bounded patch.
+
+**Installed controls pass.** Guarded in-place update starts from closed raw-byte exact
+A577 normal; initial wrong core.autocrlf=false preflight flags prior CRLF source and
+stops BEFORE install. Restore original Windows-canonical check, regular-tree/no-config,
+self-excluded receipt/index-clean and Qt-PATH/exclusive-log/owned-PDB procedure; no
+source rewrite or whitespace suppression. Actual product/docs/patch update succeeds,
+then wrong parent source_receipt helper name stops receipt finalization. App remains
+closed and products match tested SHA; stale Source receipt explicitly identified.
+Recovery reruns all frozen guards, verifies shortcut/current products/214 manifest
+paths, uses original save_receipts and changes ONLY Native/Source receipt files.
+No second CMake install or relink; self-excluded hashes verified BEFORE installed tests.
+
+Exact installed strict checker / system-only PATH then passes the unchanged owned
+Drawn/Create UV-locked power-2 sealed room. Owned normal GUI profile/open/viewport
+operation/close passes exit 0, 7.36s load (smoke, not latency), no forced stop. Owned
+input/payload hashes unchanged during controls. Only then four-doc/README/patch/
+manifest/receipt closure; fifth Quickstart already final. Exact nine-file metadata
+allowlist computed before copying; 1,975 code paths, eight test binaries, two products,
+strict objects and plain shortcut frozen. Patch reverse-apply and all 214 source/
+payload hashes verified, process census 0. Other worktrees/originals/user config
+unchanged; no backup/version/staging/release copy, new worktree, commit or push. New
+failed regression cases created no filesystem fixture leaves; SDK scratch removed.
+Whole roadmap remains open.
+
+Evidence: C:/HammerDream/SourceBroom-build-checks/native-opaque-scan/: baseline-source,
+baseline-profiler-epoch/baseline-binary-epoch/frozen-epoch/implementation-epoch.json,
+implementation-vs-baseline.diff, preservation-audit/raw-preservation-check.json,
+baseline-admission-1..3/candidate-admission-1..3.log, benchmark-summary.json,
+a578-classification-review/a578-native-evidence-review.md, review-acceptance.json,
+validation/model-results/native-results/compiler-results/compiler-isolation-audit.json,
+parent-recovery-notes/partial-install-recovery.json, installed-checker.private/
+installed-gui.private/expected-metadata-only-changes/wave-changes/worktree-cleanup/
+final-result.json. Historical frozen epoch's pending flag is not current final status.
+
+## Historical A5.77 native candidate construction
+
+## A5.77 frozen source/build/native/compiler and installed-normal verification
+
+Exactly5existing code/test paths differ from closedA5762653-file baseline: BrushNode.h/
+cpp typedclone helper, VmfScene Brush hypothetical construction,2model testfiles. No new
+paths/all2648others byte-exact before5docs/2643after,10wavepaths. Cumulative214-filedirty
+patch is prior211+3previouslyclean existingBrushNodepaths, not new source files. Old
+BrushNode testsuffix byteexact; oldScene testsuffix byteexact except explicitresolver
+returntype/deleteunreachable0afterfatalFAIL. No old assertions removed. Constructor/
+ordinaryclone exact; nativeguardprefix/whole downstreamnodeEdits+emit/save exact.
+
+Helper copies candidate once, restores candidateface selection/count, cloneLinkId then
+cloneAttributes. Detached/unselectednode/no extra parent/tags/transients, complete owned
+facegeometry/metadata/material refs/sharednative mesh. No registry/native IDs/admission
+capability/profile/edit-save/Ground/FP/CMake/FS/UI change. Hypothetical validation may
+admit old/new detached copies; real registeredBrushFaceEntry denies both/admitsliveowner.
+Test corrections do not conflate those roles. Source+candidate/nativebytes unchanged.
+
+Twofresh finalindependent copy/metadata/lifetime and native-admission source reviews
+ACCEPT exact5SHA; reviewers did not execute. Source-derived cache/issue/idempotentasset
+request/RAII conclusions; no allocation-failure/coldresource/warmedcache injection. Parent
+actual full10Release targets631.84s0/zeroMSVCdiagnostics (initialheader rebuild1079.76s0).
+Eight suites Base23/634,Model440/1478708,FS33/3450,UI140/17795,App53/10204,GL22/2171,
+Image4/32,Render28/256542 =743cases1769536assertions;18inspectorCTest pass. Finaltested
+Mdl controls4/5901 and1/72 pass, distinct opt-in counts not extra default suite cases.
+Eleven nativeWindows controls pass including currentUI/SinglePass32768/layout/materialGL/
+existingnative creation/paint/rigid/ground plusA576folderparity.48stockCSSBSP20/Momentum
+BSP25 geometry pipelines pass;24ownedinputs exact/scratchremoved, not physics/gameplay.
+Bothstrictobjects+old3targetpolicies exactA576/A574; fresh unaudited same-source10refusals
+pass/scratchremoved, no portable formalFP claim.
+
+Baseline actualpublicadmission compiled BEFORE production changes. Final gridprofiler
+file bytes identical before/after,3serialsame-machine runs/1000calls at6/26/98faces.
+Legacyclone+setBrush construction remains fixed costcontrol in both binaries, admission
+covers all native checks/edit preparation/emission. Public median131.905->128.818,
+656.01->647.864,3745.72->3628.56ms;1.2..3.1%small/noisy, not statistically reliable
+whole-path gain. Same-candidate/sideids/exactdyadicplane-point translation/originalbytes/
+livebrush invariants pass. Separate samebinary5alternatingpairedrounds/2000construction
+controls show49.62%/42.65%/52.09%lower componentmedian, NOT totalediting/drag/save/FPS/
+startup/allphase/universal gain. Sharedimmutable displacement was never deep copied.
+
+Newnormal3case matrix/resources/authority tests add2354assertions, focus4/5901 repeated3
+passes includes publichiddenprofiler3547; hiddenpairedprofile1/72 separate. Candidate
+fewer/equal/morefaces andnone/one/multi/all selections/highindex/deselectcountzero,
+link/filepositions/native+sessionvisibility/lock/no node tags/node selection; face
+sideids/tags/UV/surface/precision/material/sharedmesh/independentgeometry/resetmarking.
+Usagecounts1->3->1, sanitizedNodeContents references cleared. Literalnative base64/
+peak80 andlegacy logical+physicalbounds. Old/newdetached hypotheticals both validate,
+realobserver neitherregisters; wrongtype/duplicatebinding/hidden refusal andfreshrestore.
+
+Initialfailures preserved: trig64/126side fixture40indexedplane-point oracles at1e-9
+failed while actualadmission andunchangedlive/nativebytes passed. Choose dyadicScalable
+1/3+4sidefixtures, strengthen toexact==, no productiongeometry/numericalchange. Oldtest
+C4702 exposed onrecompile: fatalFAIL kept, explicit->size_t anddeleteunreachablefallback
+only/no suppression. Firstnewhelper tests expectednode.logicalbounds tobe base(bounds
+actuallyalreadyinclude terrain80), anddetached hypotheticals torefuse; actuallegacy
+contract corrected withliteralbase64/native80 andrealobserverchecks. No helper mismatch
+found/no authorizer weakened. Failedexact-edit matches made no file change; alllogs/
+source scope/diagnosticrecords retained. Header+dependent builds explain long duration,
+not measured runtime regression. Earlier design-only acceptance precedes finalreviews.
+
+**A5.77 installed controls pass0.** Guarded in-place single-normal update starts from
+closed byteexactA576manifest. Exact installedstrictchecker/SystemPATHonly passes owned
+production Drawn/Create UVlockedpower2 sealed workflow room; ownedinstalledGUI load,
+profile/open/viewportaction/close passes0in7.36s(not latency benchmark), no forcedstop.
+Ownedinput/payload exact duringcontrols, no product/helper/config change. Onlythen
+4docs+README/patch/manifests/receipts refresh; fifthQuickstart alreadyfinal. Exactmetadata
+set computed BEFOREcopy then asserted;1975code/eighttests/twoproducts/strictobjects
+frozen. Sourcepatch214-file reverse-applychecked, payload receipts selfexcluded hashes
+exact,2reviews stillaccepted, processcensus0. Plainshortcut unchanged, no backups/version/
+staging/releasecopies/newworktrees/commit/push/originals/userconfig. No newfailed FS
+fixtureleaves: newfailing cases were allinmemory; SDKscratch removed, priorworktreesexact.
+
+Evidence: C:/HammerDream/SourceBroom-build-checks/native-candidate-clone/: frozen-epoch/
+implementation-epoch/preservation-audit.json, production-vs-baseline.diff,baseline-source,
+baseline-profiler-corrected-epoch/baseline-binary-epoch, benchmark-summary.json,
+baseline-grid-admission-1..3/candidate-fixed-admission-1..3.log,candidate-construction-
+profile.log,initial-profiler-failure/initial-helper-test-failure.json,review-acceptance/
+a577-copy-lifetime-review/a577-native-admission-review,validation/model-results/native-
+results/compiler-results/compiler-isolation-audit/expected-source-manifest-count.json,
+installed-checker.private/installed-gui.private/expected-metadata-only-changes/
+wave-changes/worktree-cleanup/final-result.json. Metadata-only closure reruns all frozen
+source/test/product/control/object/registry/shortcut/normal-payload guards, no relink.
+No engine/Hammer/ASan/portableformalFP/OSphysicalinput/FPS/wholeplan completion claim.
+
+## Historical A5.76 frozen source/build/native/compiler and installed-normal verification
+
+Exactly5existing code/test paths differ from closedA5752653-file baseline: UI material
+folder indexing, prop folder preparation, local material-vector move and2additive tests.
+No new source paths/all2648others byte-exact before5docs, all2643others after5docs;
+10wavepaths/cumulative211-fileuncommittedpatch. Old test bodies unchanged, test source
+bytes identical for baseline/candidate controls. Native Scene/authorizers/serializer/
+Ground/math/geometry/CMake/headers/FS/refresh/worker API/SinglePass layout untouched.
+
+Independent algorithm/parity/cancellation and UI/safety reviews ACCEPT exact5SHA frozen
+source epoch, not execution/release approval. Parent actual full10Release targets97.11s0/
+zeroMSVCdiagnostics. Eight suites Base23/634,Model437/1476354,FS33/3450,UI140/17795,
+App53/10204,GL22/2171,Image4/32,Render28/256542 =740cases1767182assertions;
+18inspectorCTest pass. Eleven Windows controls pass: retained10includingcurrentUI140/
+17795, SinglePass32768 first/middle/last reveal/filter/resize and materialGL ordered
+ALL/legacyANY layout1/6853, plus new shared-folder2/295264. Separate controls are not
+additional unique suite cases. Forty-eight stockCSSBSP20/MomentumBSP25 geometry
+pipelines pass;24owned sourceinputs unchanged, scratch removed. Not gameplay/physics.
+Both strict objects+old3compilepolicies exactA575/A574; fresh current same-source
+unauditedmacro-omission10refusals passes/scratchremoved, no portable formalFP claim.
+
+Duplicate-ancestor admission uses no retained cache: prior chain must complete before
+next material/entry, pending chains resume first across GUI yields, cancel/restart drops
+whole staging. Every material still counted after enabled-collection filtering;128work
+budget/limits/stops/complete publication/selection/cancel-before-take/stale intent stay.
+Move transfers only locally owned pointer storage into existing by-value filter, not
+manager-owned storage/material ownership. No UI/settings/context or authoring change.
+
+Benchmark: TESTS FIRST against exactA575 production, then3production edits, same2test
+SHAbytes. Three serial same-machine WindowsQt runs per binary, each2/295264 pass with
+32794entries and24folders/shared depth16. Hidden-widget material index+atomic publication
+baseline112.932,107.769,112.755ms (median112.755); candidate19.4334,70.7554,27.6597ms
+(median27.6597),75.47% lower median in this control. Prop whole owned-query/copy/path
+preparation+folder worker phase pooled9samples/3inputorders per binary:79.515->38.9551ms
+median,51.01% lower. Random test-case order differs, not interleaved A/B; modest samples,
+substantial candidate material spread. No painted latency/FPS/startup/allphase/statistical
+universal gain; vector-copy elimination not separately timed. Default-size baseline
+control2/2656 passes; final suite assertions are their actual dynamic counts, not inferred.
+
+Expected tree independently walks every filesystem parent without shortcut; exact folder
+set/unique items/parents/labels/enabled count/disabled exclusion/root/direct-parent/case/
+prefix neighbors/restored selection/heartbeat/one publication/stale press/nativebytes/
+undo checked. Worker every path/name/QString and index order for3permutations, once-only
+take. Material sibling ordering follows unchanged construction, not new direct assertion.
+
+Failure provenance: initial test fixture omitted MaterialManager.clear, whose setter
+appends, giving32797 vs32794 then aborted; TESTONLY corrected, expected count retained.
+Later all assertions pass then teardown abort3221226505. Initially suspected material
+lifetime; loading collection intent before fake resources did NOT resolve it, hypothesis
+not established/retracted. OwnedLLDB26672 caught abort/terminate after Qt warning unable
+to remove its QSettings lock in long test-name-derived Unicode temp path; only short
+new test name resolves baseline. Debugger-owned process killed, not reported as testpass.
+No production lifetime repair or native/numerical suppression. All failed logs and
+hypothesis/diagnostic records retained. clangd existingTB_SOURCE_PROFILE_DIR macro index
+error does not occur in actual MSVC build. Transient pre-refresh clangd diagnostics
+clear; three production files current LSP clean. No blind production retry.
+
+**A5.76 installed** at `C:/HammerDream/SourceBroom`: guarded single-normal update,
+unchanged plain shortcut/no backups/version/staging/releasecopies. SystemPATH-only
+strictchecker0 on unchanged ownedDraw/Create input1eaf4274...; Popen-ownedGUI25404
+acts on document/load7.468s/exit0/no force, input/payload exact. This is installed
+open/close evidence, not installed painted/OSphysical-input latency. GUI SHA256
+`4990dd56094e034389bef03977d3401840b29682d5dcb3ed62b965508467be22`;
+checker `3746d90557a48e0449e37f2f25f9221959ff0bad3741c45de3356683b358de81`
+is unchangedA575. Aftercontrols only4docbytes/README/patch/receipts refreshed;
+Quickstart already final beforecontrols. Source1975/eighttests/twoproducts/strictobjects
+stay frozen. Tenwavepaths, all2643otherbaselinebytes exact; cumulative211-filedirty
+patch reverse-checks, no stage/commit/push/newworktrees/otherworktree mutation.
+Five exactnewfailed long-case TestEnvironment leaves+emptyparents cleaned afterall
+tests, no other fixture/original/source/normal/binary touched. Initial cleanup console
+Unicode-print error and inline quoting parseerror performed no deletions; fixed private
+cleanup records retain both, then scoped removal passes frozen/payload guards.
+Finalcensus0/configabsent/source-worktree registrations/plainshortcut unchanged.
+
+Evidence: C:/HammerDream/SourceBroom-build-checks/catalogue-folder-work/:
+frozen-epoch/implementation-epoch/preservation-audit.json,implementation-vs-baseline.diff,
+baseline-source,baseline-test-final-epoch/baseline-binary-epoch.json,benchmark-summary.json,
+baseline-shared-folders-good-1..3/candidate-shared-folders-1..3.log,allfailedbaseline/
+diagnosticLLDBlogs+baseline-teardown-debugger.json,review-acceptance/a576-algorithm-review/
+a576-ui-safety-review,validation/native-results/compiler-results/compiler-isolation-audit.
+No originals/userconfig/SDK-runtimewrites/commit/push/newworktrees/releaseZIPs, ASan/
+engine/Hammer/portableformalFP/OSphysicalinput/FPS/wholeplan completion claim.
+
+## Historical A5.75 frozen source/build/native/compiler and installed-normal verification
+
+Exactly3existing code/test paths change from closedA5742653-file baseline: Map_SourceProps
+mesh dispatch and additive VmfMap/SourcePropBrowser tests. All2650other baseline paths
+byte-exact before5docs; all2645others exact afterdocs. No new source paths; old test
+bodies unchanged. Cumulative211-fileuncommittedpatch,1975code/eighttestbinaries/two
+products frozen. Scene/old observers/native authorizers/factory/serializer/browser/
+View/FS/manager/geometry/math/CMake/globalFP/PCH/LTO unchanged.
+
+After old successful solver, new original-only conjunction requires real original
+side entry, known-original native surface, translated-original Ground binding and
+complete Ground metadata. This explicitly admits known original LOADED horizontal
+CONVEX native quads/currentrelativeidentitylinear+exacttypedscale/fullnativeprovenance,
+including already-yawed saves/nonrectangular quads. Not historical rectangle/unscaled
+proof; no native edit/save/private/generated permissions. Actual current double native
+triangles/hit/whole exact footprint B/strict bounded contact/uncertainty refusal,
+defaultOFF/current3D/readybounds/fullcopiedproof/absoluteoneundo remain unchanged.
+Inherited hull correspondence tolerance is not universal exact-real hull identity.
+
+Two independent final frozen-source reviews ACCEPT geometry/oracle and native/browser;
+prior production-only review also accepts same unchanged production pin. Actual new
+model2cases164377assertions; native current3D reopened-convex browser1/2147. Literal
+native plateau64.125=>origin72.125 and interiorpeak80.125=>88.125 independently assert
+all actual dyadic base/position values, far higher peak exclusion, oblique nativehit
+vsdifferentbaseplane, overhang and stale alpha/offray/whole copied proof. Already-yawed
+and genuine trapezoid saved inputs covered; powers2/3/4/bothUVlocks model matrix.
+No GPUfloat/reconstruction/enginephysics identity or physical OS-input claim.
+
+Final10Release targets73.44s0/zeroMSVCdiagnostics. Eight suites Base23/634,
+Model437/1476354,FS33/3450,UI138/15142,App53/10204,GL22/2171,Image4/32,Render28/256542
+=738cases1764529assertions;18inspector CTest pass. Ten actual native WindowsQtGL
+controls pass: Create1/3998,Ground1/15980,yaw1/91,Smooth1/1347,contexts1/125,
+UI138/15137,catalogue1/64,material1/6857,orientedGround1/323412,loadedConvex1/2147.
+Separate native controls are not additional unique suite cases. 48stockCSS20/Momentum25
+Fast original/drawn/create/paint/materialUV/rigid geometry pipelines pass; correct BSP
+versions/dimensions, unchanged inputs/owned scratch removed, not gameplay/physics.
+Both strict object bytes and old3targetcompilepolicies exactA574; fresh same-source
+unauditedmacro-omission10refusals passes/scratchremoved. Reuses closedA574 detailed
+native lowering review by exact object identity, not a new portable FP proof.
+
+Failures retained: parent original scope erroneously requested format101 while native
+editing recognizes100. Initialbuild106.2s0/oneUIlocal-source-shadow warning; initial
+model12Create/paint preconditions+kind0authority failure, abort3221226505/no summary.
+TESTONLY positives100 + explicit101negative/localnativeText rename; guard unchanged.
+Corrected-format run again abort3221226505/no Catch failure. Isolated positive1/164220
+passes; verbose negative identifies malformed alpharow5 load: MapFixture contract
+requires successful loading. Test now explicitly asserts publicMap::loadMap Result
+error/inputexact for kind5 (upstream refusal, not Ground branch), cache6/7 retain live
+Ground refusal assertions. No production/API/loader/metadata/numerical guard change.
+Corrected2/164377 pass. First UI command used modeltag/no tests/exit2; correct opt-in
+native browser tag+flag passes1/2147, then full10native pass. Initial logs/source/
+epoch preserved in initial-unsupported-version-fixtures; all subsequent diagnostics
+and failed exact-edit match (no file change) retained. No hidden retry or suppression.
+
+**A5.75 installed** at `C:/HammerDream/SourceBroom`. Guarded single closed normal
+update, unchanged plain shortcut, no binarybackup/version/releasecopy. System-PATH-only
+installed strictchecker0 on unchanged ownedDraw/Create room1eaf4274...; Popen-owned
+GUI11124 acts on document/load9.047s/exit0/no force. Input/payload exact, portable owned
+config parked outside install, no original/userconfig touched. Exact installed products;
+Ground interaction evidence is separate nativeQtGL control, not installed OS-input/
+physics. After installed controls only4docbytes/README/patch/receipts change; Quickstart
+was already final before them. Source1975/eighttests/products/strictobjects stay frozen. Wave3code+5docs=8existingpaths,
+all2645otherbaselinebytes exact; cumulative211-fileuncommittedpatch. Finalcensus0/
+worktreeregistrations unchanged/no newworktrees/staging/commit/push.
+Installed GUI SHA256 `c88d3903031f1be8a562dabcbff4cbf275ef1f20f508bdd20b4a0a6ee1c63186`;
+checker `3746d90557a48e0449e37f2f25f9221959ff0bad3741c45de3356683b358de81`.
+Parent private installer preflight initially guessed verification JSON schema and
+raisedKeyError before any normal mutation; narrow diagnostic inspections also corrected
+schema assumptions. Read actual closed installer/artifacts, bind testedcode/eighttests/
+products/24SDKinputs/realpolicykeys and parent-observed fullbuild0/logSHA. All required
+guards retained; closedA574payload verified exact before actual update. No source/
+product/test change or failed runtime gate was bypassed. See private-adapter-preflight-
+correction.json. OffscreenUI138/15142 and separatelynativeUI138/15137 are their actual
+counts, not inferred by subtracting an assumed Render total. Finalmetadata exact-set
+guard initially expected5changed docs; actualQuickstart unchanged, precisely9metadata
+files changed/no products. Partialnormalmanifest pinned; corrected4doc expectation
+and guarded metadata-only resume, no install/runtime/code rerun. Initial failure and
+partial-metadata-closure.json retained.
+
+Evidence: C:/HammerDream/SourceBroom-build-checks/known-original-convex-ground/:
+frozen-epoch/preservation-audit/implementation-epoch, implementation-vs-baseline.diff,
+validation/native-results/compiler-results/compiler-isolation-audit.json,initial-
+unsupported-version-fixtures,version100-abort-diagnosis.json, all failure/diagnostic
+logs, a575-frozen-geometry-review/a575-frozen-native-review.md. No originals/userconfig/
+SDK-runtimewrite/backup/releasecopy/ZIP/worktrees/staging/commit/push, ASan/engine/
+Hammer/portableformalFP/FPS/latency/wholeplan completion claim.
+
+## Historical A5.74 frozen source/build/native/compiler and installed-normal verification
+
+Exactly4existing code/test paths change from closedA5732653-file baseline: private
+Mathcpp and Math/Geometry/VmfMap tests. All2649other baseline bytes exact before5docs;
+all2644other bytes exact afterdocs. No new paths. Cumulative211-fileuncommittedpatch,
+1975code/eighttestbinaries/twoproducts frozen. Headers/Geometrycpp/Scene/Map/browser/
+View/FS/manager/factory/serializer/authorizers/CMake/globalFP/PCH/LTO unchanged.
+
+normalDyadic integer sign/odd53bitM/exponent representation plus divisibility proves
+true exact product; quotient checks q*b=a mathematically, not roundedrecompute.
+True exact minnormal/maxfinite singletons admitted, interval endpoint domain remains
+normal-or-zero. Inexact values rounded to those outputs still refuse old badneighbors.
+All4corners/denominator/input/environmentbeforeafter gates unchanged. Parent independent
+Fraction design predicate24016syntheticattempts matches;64signvariants literal scalar
+oracle + compiled every2046normalexponents/3mantissas/2signs. Genuinelyinexactdeterminant
+(1+u)(1-u)-1=-2^-104 remains uncertified. New nativeScalar helper/algorithm notportable
+formal proof; same current WindowsMSVC19.50x64 strict conditions/control assumptions.
+
+Fresh numerical implementation reviewerACCEPT; freshgeometry reviewinitialP1BLOCK
+old nativep3negative, followed explicit4thTESTpath and native-oracle followupACCEPT.
+Threeoriginal reviewedSHAunchanged. Independent exact candidate/nativevertex/edgebox/
+boxcornerbarycentric+polygonarea oracle17rows (notproductionSH) proves originalp3
+[222230]x[190192] M3461/40, origin3781/40, area16; nearby[222229] area14sameM isEXTRA.
+ActualMapnativecaseasserts every native base/sample and realauthorizer beforemain
+originalray/bounds query, actualXY/literaltrue-originceil+budgetfloor after. Original
+native maxwitness222,191 notnativevertex/bodycorner. Puregeometry synthetic dyadic
+contacts max80.125/origin88.125; thinfixtureallnegative/minabsdet2^-42/fullarea16/
+flatmax64.125. Returnedcertificate
+checked, no targetchange/geometryEPS/syntheticmesh/inverse/baseplane/globalpeakfallback.
+Genuine diagonal(0,0)->(10,5), x2 =>t1/5,y1 stillrefuses correlationuncertainty; separate
+margincontrol proves sameM3077/40. Existing native permission/profile/defaultOFF/current
+3D/actualhit/fullcopiedproof/absoluteoneundo unchanged. Not alreadyrotatedloadedbaseline.
+
+Final10Release targets138.47s0/zeroMSVCdiagnostics. Eight suites Base23/634,
+Model435/1311977,FS33/3450,UI137/15137,App53/10204,GL22/2171,Image4/32,Render28/256542
+=735cases/1600147assertions;18inspector CTest pass. Focused Math1/74294+Geometry6/1502.
+NineactualnativeQtGL controls pass: Create1/3998,Ground1/15980,yaw1/91,Smooth1/1347,
+contexts1/125,UI137/15139,catalogue1/64,material1/6857,orientedGround1/323412. Actual
+current3D/browser/pointer/readybounds/Place/UndoRedo, NOT OSphysicalinput/FPS/latency.
+Separate native controls are NOT extra unique cases. 48stockCSS20/Momentum25 Fast
+original/drawn/paint/materialUV/rigid geometrypipelines pass; inputsexact/ownedSDKscratch
+removed. CorrectBSPversions/displacementdimensions verified, NOT enginephysics/gameplay.
+
+Actual new strict Mathobj AMD64COFF inspected integernormaldecode/nonnullhiddenM/
+ISAguardTZCNTorBSF/nonzeroodd/sign/exponents/all3engagement beforeuint64DIV/zeroRDX/
+quotient+remainder; no helperFParithmetic. ScalarMULSD/DIVSD argorder+old widenfallback,
+evaluate andTwoSum CSR+fegetround beforeafter;6independent ADD/SUB/SUB/SUB/SUB/ADD.
+No FMA/reciprocal/x87arithmetic/controlwrites; systemUCRTexact, old3targetcompilepolicies
+and Mathsourceitem exact. Geometryobj SHA rawexactA573; Mathobj intentionallynew.
+Same current MSVC/source with auditedmacroOMITTED10refusalchecks pass/scratchremoved;
+NOT actual othercompiler/platform execution. No global permission/FPpolicy change.
+
+Failuresretained: initialMathbuild25.19s0/Math74287pass; firstGeometry6cases3failed/
+6obsolete negativeassertions1454pass/1460total. Targetedthinsignfailed nothugeorigin.
+ParentTESTONLYindependentoracle repairs + real rationalrefusal, secondbuild16.41s0.
+PreflightfullModel435/434pass1fail,1311967assertions2fail391.89s; freshreviewP1BLOCK
+oldnativep3negative. ExplicitfourthTESTpath fixesoriginaltarget+extranearby. First
+amendbuild55.61s0/oneC4702oldreturnafterFAIL; native1/2538pass precededone-linecleanup.
+FatalFAILexplicitnoreturn verified; removeonlyunreachablefallbackreturn/no suppression.
+Finalgates above are subsequentepoch; earlierfailedlogs/reportsremain valid, notpasses.
+Firstnativeattempt first4passed thencontext1/78(77passed) failedQImage.save because
+parent-ownedasset-final-frames didnotexist. ExistingPNGcaptures+nonnullredGLimage
+provedcodec/renderokay. Archiveinitial5logs/results; createONLYownedfolder and resume
+remaining5controls SAMEfrozenbinary/source. No production/test/expectation change.
+ParentinitialprivateNativefilelookup/onehelperexactedit mismatch corrected by direct
+read; not production failures, noRootpermissions/numerical guards suppressed.
+
+**A5.74 installed** at `C:/HammerDream/SourceBroom`. Guarded single closed normal
+update, unchanged plain shortcut, no binarybackup/version/releasecopy. System-PATH-only
+installed strictchecker0 on unchanged ownedDraw/Create room1eaf4274...; Popen-owned
+GUI1372 acts on document/load7.531s/exit0/no force. Ownedinput/payload exact, portable
+ownedconfig parked outsideinstall, no userconfig/original touched. These are exact
+frozen products; actual Ground interaction evidence is the separate preinstall native
+QtGLcontrol, not installedOSinput/physics. Metadata-only5docs/patch/receipts closure
+preserves1975code/eighttests/twoproducts/strictobjects. Wave4code+5docs=9existingpaths,
+all2644otherbaselinebytes exact; cumulative211-fileuncommittedpatch. Finalcensus0/
+worktreeregistrations unchanged/no newworktrees/staging/commit/push.
+InstalledGUI SHA256 `1ba6918e7bc3f78857da9f9c19006ad08eb17e45edb78b31ea751253859f7099`;
+checker `6c539f48bc7e336bd061874fba1c4d30342c788151fdbd7e63bf5f282849ec85`.
+Source/runtime evidence C:/HammerDream/SourceBroom-build-checks/exact-ground-arithmetic/:
+validation/native-results/compiler-results/compiler-isolation-audit.json,17rowgeometry-
+exact-oracle-audit,64multiplicative-oracles/cpp-literal-audit,candidate-design-audit,
+four-path-preservation/diff/epoch, TEST-SCOPE-AMENDMENT,initial-three-path-review-*,
+four-path-integration-followup, initial-native-missing-output-dir, all failedlogs.
+No original/userconfig/SDK-runtimewrite/backup/releasecopy/ZIP/worktrees/staging/commit/
+push, ASan/engine/Hammer/portableformalFP/wholeplan completion claim.
+
+## Historical A5.73 bounded native world-Z Ground
+
+## A5.73 frozen integration and installed-normal verification
+
+Exactly seven existing code/test paths changed from closedA572 baseline2653/1975:
+3production (Sceneheader/two new const observations+Map mesh dispatcher/bounded adapter)
+and4test files (explicit parent seventh inspector-oracle amendment). All2646other
+original paths untouched before docs; all82 old Scene groups+Map metadata/flat/
+heightfield/clipper/Place bodies exact; production browser/View/FS/manager/all math/
+geometry/CMake/native authorizers/state/origins/IDs/budgets/history/factory/serializer
+unchanged. Fresh recovered production3SHA never changed during test repairs.
+Two independent fresh follow-ups accept exact seven-SHA epoch/no issues. Reviewers
+read only; all execution evidence below is parent actual, not reviewer execution.
+
+Final10Release targets40.39s0/zero final MSVC diagnostics. Eight suites Base23/634,
+Model435/1238075,FS33/3450,UI137/15139,App53/10204,GL22/2171,Image4/32,Render28/256542
+=735cases/1526247assertions;18inspector CTest pass. Actual new[SourcePropWorldZGround]
+5cases/1025426assertions344.44s; repaired old inspector1/3614. Nine actual native
+Qt/GL controls pass: UI137/15138,Create1/3998,Ground1/15980,yaw1/91,Smooth1/1347,
+contexts1/125,catalogue1/64,materialGL1/6857,orientedGround1/323412. The last explicit
+case/flag uses real MapWindow/MapView3D/current local pointer/ready model/browser
+Place across loaded-original/originalCreate/actualDrawCreate, powers2..4/bothUVlocks/
+37.25and-23.5deg/paintUV/FGDabsolute/currentyaw/view/model/context staleness/UndoRedo.
+Standalone719.64s then repeated final9controls; not FPS, OSinput or whole-editor latency.
+Separate native controls are NOT extra unique cases. 48stock CSS20/Momentum25 Fast
+geometry pipelines pass; inputs exact/scratch removed. Not physics/gameplay/engine.
+1975code/eight test binaries/two products and unchanged A572 strict Math+Geometry
+objects frozen. Old3target CL policies exact. No global FP/control/native permission.
+
+Actual geometry/native authority independently checked: all native dyadic vertices
+asserted before publicMap queries; original power3[222230]x[190192] uncertainty stays
+refusal, positive RayX225.5/local+-3.5 givesEXACT[222229], sameM3461/40. Powers2/4
+M3653/40,3077/40; actual edge maximum not vertex/corner. Literal originceil/budgetfloor
+match archived independent exact Fraction SH. Native roundedRz/plateau/interiorpeak/
+oblique actual-hit/full copied proof different despite scalar unchanged pass. Genuine
+AABB-inside/quad-outside negative explicitly checked, and sibling damage preserves
+selected top plane points/vertices while moving lower hull. Obstructor proven nearest
+actualpick withray ABOVEhull. Cardinal square ambiguity retains refusal; independently
+specified8x3 target tests contact/alpha/offfoot/offset staleness, not production retry.
+No invented mesh/inverse/projection/outwardtargetEPS/globalpeak/legacyfallback.
+New native observations require originallyaxis/up immutable reference+exact stored
+in-plane structure/typedscale/fullhull/rows and passed live address/parent. Original
+loaded already-rotated reference out of scope. Native proper-rigid tolerance is not
+exact real rigidity. Nonaffine/nonfinite stored-frame observer branches cannot be
+installed through public APIs; upstream rejection/invariant evidence is explicit,
+not fabricated defensive-branch coverage. No new native authoring/save permission.
+
+Failures preserved: originalworker timedout1800000ms/partial6paths saved/no fallback,
+operatorapprovedsame-session retry60minutes. Initialsource2reviewsBLOCK test fixtures;
+firstMSVCbuild510.49s0/one localshadowwarning, focused5cases3failed183assertions
+(1042524total):144obstructor rayINSIDEhull/36cardinal square ties/2knownp3ties/1missing
+version100. Test-onlyrepairs retain explicit refusals/version101/sibling/AABB/nearest
+pick; second36offfoot failures fixed by consistent8x3 PROBEINPUT, no production change.
+Firstnative36nullwidget failures corrected existing productionwidget names; no UI
+bypass. Fullsuite oldinspector eight obsolete90deg Ground negatives corrected via
+explicit7thTESTscope and independent actualpeak-inside8x3 oracle; initial overbroad
+squarepositive fourrefusals also retained. Final source/core never weakened.
+Parent repeated private edge-audit string/name lookup errors corrected by directread,
+no code/oraclevalues changed. Initial epochs/reports/logs remain, notretroactivepasses.
+
+**A5.73 installed** at `C:/HammerDream/SourceBroom`. GUI SHA256
+`8cbdb91c2da3ce9db0df03fe6c8bc0254f7639f66129a2b5205c407e9c149fdb`; checker
+`1a4581cebf8c6ad1a85bdfea618ac8e2f712e8491cf1341c39d28165ca4192cb`.
+System-PATH-only installed strict checker exits0 on unchanged owned Draw/Create room.
+One Popen-owned normal GUI loads8.359s, acts on document, closes0 without force;
+owned input/payload exact/shortcut unchanged/config parked outside install. No user
+config or originals touched. Installed binaries are the exact tested products; actual
+rotated-browser interaction evidence is the separate preinstall native QtGL control.
+Metadata-only5source docs/patch/receipt closure preserves1975code/eighttests/two
+products/strictobjects; cumulative211-fileuncommittedpatch includesallnewmath/geometry
+files. This wave7code+5docs=12existingpaths/no new paths; allother2641baselinepaths
+exact. No binarybackup/version/release/ZIP/worktrees/staging/commit/push/SDK-runtime
+writes. Whole plan remains open; no physics/whole-editor performance claim.
+Artifacts C:/HammerDream/SourceBroom-build-checks/oriented-ground-integration/:
+validation/native-results/compiler-results/compiler-isolation-audit.json,
+parent-native-edge-oracle-audit.json, integration-inventory/vs-baseline/preservation,
+parent-test-repair.diff, botha573-repaired-*-followup.md, initial-recovered-*+failed
+logs, timeout-*+receipt, final-result.json after installed metadata closure.
+No universal FP/ASan/physics/OSinput/FPS/nonblocking/wholeplan completion claim.
+
+## Historical A5.72 private geometry kernel, NOT installed
+
+## A5.72 frozen source-kernel verification; no editor integration
+
+New separate private actual-native geometry kernel and test, two additive CMake
+changes. Inventory2650->2653,2648original paths byte-exact before metadata docs;
+ALL old C++/headers/math primitives/Scene/MapProps/solvers/clipper/metadata/place/
+factory/serializer/browser/FS/native authorizers unchanged. No production caller,
+new native permission or state. Normal install remains CLOSED A5.71 and its complete
+payload is unchanged. No A5.72 install/open-control/feature claim; rotations REFUSE.
+
+Actual focused repaired Mdl build17.09s0/zeroMSVCdiagnostics;6kernelcases/1460assertions
+and unchanged foundation1/444 pass. Ten top-level Release targets+math object build
+81.64s0/zero final MSVCdiagnostics. Eight suites Base23/634,Model430/212647,FS33/3450,
+UI136/15019,App53/10204,GL22/2171,Image4/32,Render28/256542 =729cases/500699assertions,
+plus18inspector CTest. Native8 controls all pass: Create1/3878,Ground1/15980,yaw1/91,
+Smooth1/1347,contexts1/125,UI136/15016,catalogue1/64,materialGL1/6857. Separate controls
+are not extra unique cases. 48stock CSS20/Momentum25 geometry workflows pass, owned
+scratch removed/inputs exact. No physics, physical-input, FPS or allphase latency claim.
+1975code/eight test binaries/two build products/new Geometry.obj remain frozen.
+
+Actual singleton native grid topology/winding+simple perimeter+all target inward
+halfplanes establish actual coverage, not ideal rectangle/AABB/centre-only. Exact
+translated XY footprint B, two checked48-occurrence interval clip buffers, certified
+membership/true point witnesses/line contacts, genuine global clipped-height upper,
+checkedTwoSumceil-origin and exact-bottom floor, interval-width+roundinggap <=2^-20
+native Source units/worldfit. No EPS/outwardtarget shell/falsecandidate/globalpeak/
+legacy fallback. Recorded strict current WindowsMSVCx64 only; unsupported stubs refuse.
+No async FP-mode mutation during query is an assumption, not proved by pre/post reads.
+
+Initial candidate MSVCbuild34.27s0 but6tests5pass1fail/1417assertions1415pass2fail.
+Power3 at xmax230 gives exact clipped(230,190) whose Y interval straddles later plane:
+[189.99999999999997,190.00000000000003]. Correct conservative refusal, not kernel bug.
+Retained original refusal both translations; new xmax229/localmax3 positive keeps
+same true global3461/40 maximum. Powers2/4 original positives retained3653/40,3077/40.
+Parent independent8Fraction exact SH rows recompute all candidates/ceilheight/origin/
+floorbudget; max222191 is neither a source vertex nor footprint corner. Bit/integer
+checker validates returned excess certificate independently, not rounded subtraction.
+Actual public native37.25/-23.5deg painted plateau grid positives all3powers. Initial
+P2 off-footprint/near-degeneracy/crossing/overflow fixture names were misleading;
+repaired one-file tests plus scoped TESTONLYMXCSR RAII, exact independent predicate
+witnesses show intended gates reached. ALL production kernel bytes unchanged. Two
+fresh independent follow-ups accept exact epoch, original BLOCK/failure retained.
+
+Generated oldMdlLib/test/math3target CLpolicies+oldmath compile item exact; actual
+newGeometry /fp:strict /GL-/auditedmacro/PCHoff. Native AMD64COFF entry+0010 admission,
++0032solve,+0037post admission gates publishing; arithmetic delegates to unchanged
+A571Math.obj. No scalar/vector add/sub/mul/div/FMA/reciprocal/FPcontrolwrites/x87
+arithmetic mnemonics found in new object. Same actual Geom+MathCPPs macro absent on
+currentMSVC8refusal/controlchecks pass, own scratch removed. Not real otherplatform
+execution or universal formal FP certification. Parent diagnostic-copy build initially
+lacked VCINCLUDE then had cmd quoting failure; fixed private developer setup. XML
+math-item whitespace-tail comparison false alarm corrected (policy unchanged).
+Parent fullbuild wrapper mistakenly called a Path then iterated targetspec keys;
+MSB1009 retained, corrected explicit targets/serial runner then ALL final gates rerun.
+No production failure suppressed, source widening, retry workaround or install change.
+
+Artifacts C:/HammerDream/SourceBroom-build-checks/oriented-ground-kernel/: validation/
+native-results/compiler-results.json, repaired-kernel.log, parent-exact-oracle-audit/
+parent-negative-fixture-audit/compiler-isolation-audit/fallback-audit.json, initial-*
+failed epoch+logs, parent-test-repair.diff, a572-test-repair-reviews.task-1/2.md,
+final-result.json. No worktrees/staging/commit/push/ownerconfig/SDK-runtime writes/
+binarybackup/version/releasecopy/ZIP. Source-only metadata closure, native-scene/
+current-view/browser placement integration STILL pending; entire plan remains open.
+
+## Historical A5.71 frozen runtime verification
+
+Ten Release top-level targets plus the new private math object build with zero
+final MSVC warnings/errors. Eight suites:Base23/634,Model424/211187,FS33/3450,
+UI136/15019,App53/10204,GL22/2171,Image4/32,Render28/256542 = **723 cases /
+499239 assertions**, plus18inspector CTest. Native Windows controls all pass:
+Create1/3878,Ground1/15980,yaw1/91,Smooth1/1347,contexts1/125,fullUI136/15019,
+catalogue1/64,materialGL1/6857. Separate controls are not extra unique cases.
+1972code/eight test/two product hashes and strict math object are frozen.
+
+A571 is FOUNDATION ONLY: three new private math/header/test files, two additive
+CMake insertions. Inventory2647->2650;2645 original paths byte-identical before
+metadata docs. All existing C++/headers including Scene/SourceDispl/MapProps/old
+solvers/embedded clipper/metadata/place/native validators/factory/serializer/browser/
+FS/manager remain byte-identical. No production caller, retained state or feature
+permission. Ground rotations STILL REFUSE. Coverage/height kernel/observers/caller
+are not implemented. Exact footprintB/2^-20 Source-unit excess are later design limits.
+
+New one-source OBJECT target has local strict FP/non-LTO, IPO/unity/PCH disabled,
+exact WindowsMSVC19.50.35725.0 x64 admission, unsupported refusal stubs. Runtime entry
+and exit read only current-thread controls: nearest/FTZ-DAZclear/all traps masked;
+sticky flags may change. Explicit no asynchronous FP-mode mutation assumption.
+Normal-or-zero finite ordered interval endpoints, overflow/underflow/subnormal/
+invalid-corner/zero-denominator refusal, checked six-op TwoSum, exact-sum certificates
+and bit-neighbor bounds. No clamp/geometry EPS/unproved rounded equality/cached state.
+
+Two independent source reviews find no issues, accept source CONDITIONALLY, not
+execution or integration. Parent focused actual same-production case1/444 passes,
+including six safe altered MXCSR modes restored before Catch reporting. Independent
+Python Fraction recomputation verifies30 exact floor/ceil/outer-bound fixtures and
+11TwoSum sum/residual decompositions (not a second C++ arithmetic implementation).
+Actual compile tlog contains /fp:strict /GL- and audited definition. Generated old
+model/test ClCompile policy is byte-exact. Native AMD64 COFF disassembly verifies
+separate addsd/subsd/subsd/subsd/subsd/addsd, ordinary mulsd/divsd, pre/post guards;
+no FMA, reciprocal approximation, control-write or x87 arithmetic mnemonics found.
+Recorded API-set fegetround import/system UCRT implementation uses stmxcsr/integer
+masks/branches/returns, no control writes. DLL/object hashes retained. This is bounded
+recorded-toolchain evidence, NOT universal formal FP proof or portable certification.
+
+Parent compiles the SAME CPP with audited macro absent:10unsupported-entry checks
+pass on currentMSVC; owned private build scratch removed. No claim of real Linux/
+clang/other compiler execution. Initial parent audit incorrectly looked for raw
+/fp:strict in generated XML, where MSBuild uses FloatingPointModel=Strict; corrected
+to inspect XML property PLUS actual compiler tlog, no source change. A speculative
+header edit oldText did not exist; atomic tool made no change, direct read confirms
+plain structs already have no inline comparisons. No primitive/source regression
+was hidden. Older scout design blockers are reconciled for foundation ONLY, not
+oriented Ground. Full failures/epochs: oriented-ground-workflow/FAILED-ATTEMPTS.md.
+
+48stock CSS20/Momentum25 original+Drawn/paint/materialUV-rigid powers2..4/both workflow
+UVlocks Fast pipelines retain exact native BSP dimensions25/81/289 vertices and
+32/128/512 triangles; inputs unchanged/owned scratch removed. NOT Ground physics.
+No SDK/runtime writes/engine-Hammer launch/ASan/physical-input/gameplay/custom-assets/
+whole-editor latency/allphase-nonblocking/whole-plan claim. No new worktrees/staging/
+commit/push/binarybackup/version/releasecopy/ZIP. Exact old features remain bounded.
+
+**A5.71 installed** at `C:/HammerDream/SourceBroom`. Exact GUI SHA256
+`620d0a3fd01542c151f4dab14f575165e9ccbc0a18fae86afd2c9f72687a29a4`; checker
+`89116d2a4c16909cd82356d7d155e3b080b78cb77c4b234dc8121f94ff91b6d0`.
+System-PATH-only strict installed checker exits0 on the unchanged owned workflow VMF.
+One Popen-owned normal GUI loads in6.953s, acts on document, closes0 without force;
+inputs/payload exact, portable owned config parked outside install, shortcut unchanged.
+Metadata-only docs/source patch/receipt closure keeps1972 code/eight tests/two products/
+mathobject frozen, includes all3new source paths in the cumulative208-file patch.
+No new worktrees/other registrations touched/staging/commit/push or binarybackup/
+version/releasecopy/ZIP. Foundation only; Ground rotation remains unsupported.
+Artifacts: C:/HammerDream/SourceBroom-build-checks/oriented-ground-workflow/.
+
+## A5.70 frozen runtime verification
+
+Ten Release targets build with zero final MSVC warnings/errors. Eight complete
+suites:Base23/634,Model423/210743,FS33/3450,UI136/15019,App53/10204,GL22/2171,
+Image4/32,Render28/256542 = **722 cases /498795 assertions**, plus18inspector
+CTest. Eight nativeWindows controls: Create1/3878,Ground1/15980,yaw1/91,Smooth1/1347,
+assetcontexts1/125,fullUI136/15019,completecatalogue1/64,actualGLmaterial1/6857.
+Separate controls are not extra unique cases. Source1969/eight tests/two product
+hashes frozen. Three existing source files change versus2647 A5.69 baseline; no
+new/deleted source paths. One production file only: MaterialBrowserView.cpp.
+
+Invocation-local owned query terms eliminate up toN repeated splits per actual
+filterMaterials pass, with exact legacy ANY/space-only vsSource ALL/space-tab-CR-LF,
+escaped separators/case/folder boundaries/empty/noop/selection/intent semantics.
+Private helper body equals old matcher except removed split declaration. Public
+header and all other view/sort/render/layout/interaction bodies exact. No cache,
+worker/state/epoch/permission or mount/FGD/compiler/picker changes. SourcePropBrowser
+is ENTIRELY byte-identical A5.69; all native Ground/create/save paths unchanged.
+
+Native GL515-material layout/filter parity uses independently specified token/name
+expectations and full ordered CellView layout traversal, current selection/stale
+Apply/Use replay/document/history purity. Native32768 metadata paths use the actual
+production prop browser and complete-model reset/no prefix insertion; first/middle/
+last reveal, resize, independent folder/name/zero-result filtering, cancel/hide/
+reopen/old index/four disabled stale action replays/document purity. Metadata paths
+do not gain ready-model permission; existing real ready-model native controls stay.
+
+The proposed prop QListView Batched128 candidate is **REJECTED**. Initial focused
+UI build58s/zeroMSVCdiagnostics/prop8/414+material11/353 pass; preliminary realGL
+material1/6857 pass. Native Batched row reveal FAIL1/22/1 after10s, reproduced with
+failure diagnostics: row16384 selected/path correct butscroll0/32757, recttop491520,
+viewportheight354. Same-view TESTONLY SinglePass override PASS1/66; native source
+policy restored entirely, no retries/timeout/guard weakening. Final native current
+SinglePass1/64 pass, report32768 rows/firstvisible3ms/lastreveal6ms/publicsettled40ms/
+resize44ms/3postreset timer ticks/filter+independentoracle9ms/resetreturn3ms. Host-
+specific public observations, fixed order/prior observer costs excluded; visualRect/
+scrollTo may force work. NOT internal Qt completion, painted FPS or isolated latency.
+
+Initial source-review workflow interrupted by steering; parent reports/stops lane,
+captures exact partialdiff, tool's same-way recovered reviewer completes conditional
+native-blocked report (not acceptance). Fresh post-rejection independent review finds
+no issues and conditionally accepts exact current source; parent executes all final
+gates afterward. No interactive/CLI fallback. Parent diagnostic wrapper erroneously
+expected CompletedProcess rather than int AFTER recording native failure; Catch2
+logical&& needed parentheses in test-only baseline flag; both failures retained and
+corrected. Temporary flag/override/variantloop removed before final gates. Worker
+inline edit SyntaxError and intermediate reconstruction were reported, not passes.
+Artifacts: C:/HammerDream/SourceBroom-build-checks/catalogue-publication-workflow/.
+
+48stock CSS20/Momentum25 original+Drawn/paint/materialUV-rigid power2..4/both UVlock
+Fast geometry pipelines pass, exact BSP displacement dimensions25/81/289 vertices,
+32/128/512 triangles; inputs unchanged/owned scratch removed. NOT Ground physics.
+No SDK/runtime writes/engine-Hammer launch/ASan/physical-input/custom-assets/gameplay/
+whole-editor latency/whole-plan claim. Root reload/resources/full scans/sorts/font
+measurement/GLlayout/reset cleanup/joins/OS latency remain blocking or unmeasured.
+
+**A5.70 installed** at `C:/HammerDream/SourceBroom`. Exact GUI SHA256
+`6a986a30bdcb3ed28c6100f3dd4d5618417ef1e8a4b2b789cb1142f6da48756d`; unchanged checker
+`41a6943242cd0f02011728ff27c29f8695cd13a71c883898e9cb147148600f1d`.
+System-PATH-only installed strict checker exits0 on unchanged owned workflow VMF.
+One Popen-owned normal GUI loads in7.187s, acts on document and exits0 without force;
+inputs/payload exact, owned portable config parked outside install, shortcut unchanged.
+Metadata-only docs/source patch/receipts closure preserves all1969 code/eight tests/
+two product hashes. No new worktrees/other registrations touched/staging/commit/push
+or binarybackup/version/releasecopy/ZIP. A5.69 Ground features/bounds unchanged.
+
+## A5.69 frozen runtime verification
+
+Ten Release targets build without final MSVC warnings/errors. Eight complete suites:
+Base23/634, Model423/210743, FS33/3450, UI134/14938, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **720 cases /498714 assertions**. All18 inspector
+CTest pass. NativeWindowsUI134/14938; Create1/3878, Ground1/15980, yaw1/91,
+Smooth1/1347 and isolatedcontexts1/125 pass. Separate controls are not extra unique
+cases. Exact1969 code/eight test/two product hashes frozen. Eight approved existing
+source files change versus2647-file A5.68 baseline; no new/deleted source paths.
+
+Fresh actual Draw supports flat Ground before Create/reopen, only on the unchanged
+captured full mesh-free native hull. Loaded original native single displacement
+supports native paint/materialUV/pure translation before Ground with explicit real
+original entry/full side/owner/row-cache-opaque-reference proof, exact typed scale
+and identity-linear relative frame plus whole original/current hull correspondence.
+Original metadata remains mandatory and native bindings never index document rows.
+No preservation-only authority, frame inference, new registry/IDs/budget/history or
+retained material refs. ALL old Scene bytes remain exact except one77-line insertion;
+SourceDisplacement, pure solvers/clipper/metadata, original-flat fallback and placement
+are byte-identical. No new authoring/native serializer/global guard permission.
+
+Public powers2..4/both UV locks/plain+native cache layouts cover native peaks,
+materialUV/paint/alpha/repeated integer+binary-fractional translations, exact bytes/
+ordinary history and full copied mesh freshness. Loaded fixed ray over plateau64
+keeps distance192/position32,32,72 afterXY1,-1 while copied mesh/support changes;
+off-footprint paint/alpha also invalidates full proof without changing placement.
+Native fresh Draw flat64.0005 ->absolute72.0005; truly loaded fixture has mesh
+BEFORE any Create, native painted80.1255 +7.125 ->87.2505 ->absolute95.2505 for
+modelbottom-8. Actual current3Dlocalray/ready model/browser/nonzero FGD default/
+defaultOFF/atomic Place UndoRedo pass. Closer known Draw flat is valid support at
+absolute168; old terrain proof stays stale. GenericAdd and actual Draw beyond its
+4096-material-name retention cap remain nearest obstructions, never looked through.
+Strict private-created observers remain negative on loaded/mesh-free states.
+
+Both initial independent source reviews block THREE test-contract defects: outside-
+row comment was not foreign provenance; zero-mesh Draw and exact native Create Undo
+still expected refusal. Parent reproduces model13/16251:2cases/3assertfailures and
+Create1/3458:6assertfailures. Repair changes ONLY tests, not production: quoted-row
+whitespace/equal geometry/explicit editsFrom refusal, independent Flat positions40
+and72/binding/noMesh, plus successful-but-unretained actual Draw cap regression.
+Both follow-up reviews accept at source level. Initial cap-test build failed on a
+nonexistent material accessor and Undo pointer/string comparison; corrected direct
+accessor/checked dereference, subsequent focused build zeroMSVCdiagnostics and
+model13/16378 +Create1/3494 pass before ALL final gates. A no-match diagnostic filter
+ran zero tests and is not counted. Latest LSP also exposes existing tidy warnings;
+compiler/runtime gates, not truncated LSP lists, establish final build acceptance.
+All initial blocked reports/logs retained under known-surface-ground-workflow/.
+
+48 actual stock CSS20/Momentum25 Fast pipelines retain original+Drawn Create/paint/
+materialUV-rigid powers2..4/both workflowUVlocks geometry evidence. Exact native
+BSP displacement vertices25/81/289 and triangles32/128/512; inputs unchanged and
+owned scratch removed. This is NOT Ground physics. No owner/proprietary input,
+SDK/runtime writes, engine/Hammer launch, ASan/OS-input/custom-asset/gameplay or
+whole-editor latency/whole-plan acceptance. Single MSBuild/CL_MPCount/sequential
+tests. No new worktrees/staging/commit/push or binary rollback package.
+
+**A5.69 installed** in `C:/HammerDream/SourceBroom`. Exact SourceBroom.exe SHA256
+`105aaa155ddf2304103628896d2ba18a14211281398eb80cd52bbc3365565c1e`; checker
+`41a6943242cd0f02011728ff27c29f8695cd13a71c883898e9cb147148600f1d`.
+System-PATH-only installed strict checker exits0 on the unchanged owned Drawn/Create
+workflow room. One Popen-owned normal process loads it in7.656s, acts on the document
+and closes exit0 without force. Synthetic inputs/payload exact, owned portable
+config parked outside install, plain shortcut unchanged. No new worktrees; all
+pre-existing registrations untouched. Metadata-only source/docs/receipt closure
+keeps1969 code/eight tests/two product hashes frozen. No staging/commit/push,
+owner map/config or SDK/runtime write, binarybackup/version/releasecopy/ZIP.
+Runtime/source/final-result.json records:
+C:/HammerDream/SourceBroom-build-checks/known-surface-ground-workflow/.
+
+Loaded support remains single original native mesh/canonical metadata/translation
+only; fresh Draw flat requires exact captured hull and existing retained provenance.
+Generic Add/copy/CSG/clip/vertex/foreign/alias/opaque/ref/hiddenlock/typed scale/
+rotation/reflection/shear, holes/masks/power5/6/general slopes/oriented domains/
+physics/normal alignment remain outside these new admissions. Some decimal moves
+refuse the unchanged exact XY solver. Legacy/default/external preview-only unchanged.
+Historical A5.68 loaded-move/Draw-flat refusals below are superseded only by A5.69.
+
+## A5.68 frozen runtime verification
+
+Ten Release targets build without final MSVC warnings/errors. Eight complete suites:
+Base23/634, Model417/206896, FS33/3450, UI134/14900, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **714 cases /494829 assertions**. All18 inspector
+CTest pass. NativeWindowsUI134/14901; Create1/3842, Ground1/7322, yaw1/91,
+Smooth1/1347 and isolatedcontexts1/125 pass. Separate runs are not extra unique
+cases. Exact1969 code/eight test/two product hashes frozen; initial2647-file parent
+hash inventory shows eight allowed candidate changes/no new paths, then parent
+repairs ONLY two test files. Immutable baseline, exact diffs and manifests retained.
+
+Current original/Create and actual Draw/Create now support Ground after admitted
+integer/binary-fractional/repeated translations before save/reopen, powers2/3/4 and
+bothUVlocks. Explicit current live member/full native side/owner/reference proof,
+registered private-created canonical frame/typed-scale/hull proof, SAME side/node/
+origin record and exact identity-linear relativeframe remain required. Original
+metadata/opaque/cache checks composed; native binding never indexes original rows.
+No-op preservation is not authority. All old Scene bytes preserved except one43-line
+observer insertion; whole metadata/flat/heightfield solver/clipper region byte-exact.
+No epsilon/axis/XY/conditioning/snap/serializer/globalnative permission relaxation.
+
+Independent native geometry checks precede Ground: public translation16,-8,7.125
+moves plateau80.1255->87.2505; model bottom-8 independently gives absolute95.2505.
+Actual Draw/inspector/Create/controller paint/currentviewport/ray/browser ready model,
+nonzero FGD default origin, defaultOFF and one atomic Place Undo/redo pass. Original
+Create+8Z expects32,32,96.125. Material/ValveUV and native paint queries preserve
+budgets/IDs/history; off-footprint distance/alpha invalidate full copied support.
+Fixed-ray plateau test BOTH origins/all3powers/bothUVlocks checks every nativeZ64
+before/after XY-only1,-1, SAME ray/hit/distance192/position32,32,72, changed copied
+mesh/support and exact Undo/Redo source/proof. Stale geometry cannot pass simply
+because placement maximum or pointer stayed unchanged.
+
+Original-loaded/nonCreated movement, generic flat/copy/CSG/clip/vertex/foreign/
+missing/second mesh/nativeID/alias/detached/hiddenlock/unknown ownership and all
+rotation (including exact quarter-turn), reflection/shear/typedscale/nearunit remain
+negative. Existing proper-rigid Create/save, nativeSDK exports, all248 retained
+sample-budget records and prior metadata/malformed/hole-mask controls remain.
+Current exact axisaligned solver can conservatively refuse some decimal moves;
+yaw/oriented domains/slopes/lateral/fold/hole masks/power5/6/physics/normal alignment
+are not inferred. Original flat/loaded strict path, legacy/externalpreview remain.
+
+48 actual stock CSS20/Momentum25 Fast SourceBuild pipelines cover original+drawn
+flat, painted and materialUV/translated/yaw90 workflow rooms, powers2/3/4/both UV
+locks. Exact BSP displacement vertices25/81/289 and triangles32/128/512 checked;
+inputs exact/owned scratch removed. This is unchanged geometry evidence, not Ground
+physics. No user/proprietary input, SDK/runtime write, engine/Hammer launch or
+physical-input/custom-assets/gameplay/ASan/whole-editor-latency/whole-plan claim.
+
+Authority independent review accepts. Initial geometry/test review blocked an old
+translated-private-original refusal oracle(P1) and unchanged-ray coverage gap(P2).
+Parent corrects test to positive96.125, retaining exact Undo/hiddenlock; adds full
+fixed-ray plateau regression. Repaired independent review accepts. Diagnostic UI
+6/4488 has exactly one old-oracle failure; repaired focused model28/28164 andUI6/4489
+pass before all broader gates rerun. Parent LSP caught a test-only nonexistent ray
+method before build; explicit vector arithmetic replaces it. Parent also cleans a
+foreign-face shadow and six exactly representable int-to-float UV test literals;
+a final focused independent review confirms no behavior/assertion/production change.
+Earlier passing gate epoch/warnings are preserved, then fresh Mdl test compilation
+and every full/native/compiler gate rerun on the final snapshot, zero diagnostics.
+Worker helper regex/report failures and old review/logs retained, not hidden by
+permissions. Earlier passing epoch has two more UI assertions; the unchanged UI
+binary also reports14901 in nativeWindows versus14900 offscreen. Case counts and
+all exits stay exact; final receipt records final-run counts, not earlier totals.
+A pre-install count assertion caught the stale earlier total before any normal
+write. MSBuild1/CL_MPCount1/sequential tests bound host. Machine evidence:
+C:/HammerDream/SourceBroom-build-checks/rigid-ground-workflow/.
+
+**A5.68 installed** in `C:/HammerDream/SourceBroom`. Exact SourceBroom.exe SHA256
+`166f36c9b4f39ea9800f136ca61b054b5728eaa9723b6be1fbe6ad4a678b6a68`; checker
+`af8343b082b7ed18a93ea0d02d9fda526fd08416388491198da30fe7ee16b184`.
+System-PATH-only installed strict checker exits0 on unchanged owned Drawn/Create
+workflow room. One Popen-owned normal process loads it in7.531s, acts on the room
+and closes exit0 without force. Synthetic inputs/payload exact, owned portable
+config parked outside install, plain shortcut unchanged. No new worktrees and all
+pre-existing registrations unchanged. Metadata-only source/docs/receipt closure
+leaves1969 code/eight tests/two product binaries frozen. No staging/commit/push,
+owner map/config or SDK/runtime write, binarybackup/version/releasecopy/ZIP.
+Final record: C:/HammerDream/SourceBroom-build-checks/rigid-ground-workflow/final-result.json.
+
+## A5.67 frozen runtime verification
+
+Ten Release targets build without final MSVC warnings/errors. Eight complete suites:
+Base23/634, Model413/200695, FS33/3450, UI134/14803, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **710 cases /488531 assertions**. All18 inspector
+CTest pass. Native Windows UI134/14803; Create1/3746, Ground1/2514, yaw1/91,
+Smooth1/1347 and isolated-context1/125 pass. Separate runs are not extra unique
+cases. Exact1969-code/eight-test/two-product hashes are frozen. Candidate8-file
+source audit against immutable A5.66 baseline; parent changes one test setup only.
+
+Actual Draw -> inspector Create powers2/3/4 -> interactive controller paint ->
+Ground works before save/reload on the captured Draw base, both UV locks. Public
+model tests independently check peaks56.125/56.5, all6 native target normals,
+known binding vs absent original entry, material/UV positives, full mesh-value edits
+outside the footprint with unchanged maxima, repeated-query budget/id/byte/history
+idempotence, and exact paint/Create/selection/Draw undo/redo. Native viewport uses
+actual Draw/inspector Create/native paint/last3Dlocal pointer/browser, ready mounted
+synthetic model, default OFF, yaw/model and nonzero FGD origin defaults. Independent
+native plateau80.1255/placed absoluteZ88.1255, unchanged terrain bytes and one atomic
+Place undo/redo pass. Nearer unsupported flat Draw refuses, never looks behind it;
+projection/resize and stale full-mesh paint/alpha invalidate captured support.
+
+The new const observer freshly proves live member/full native sides/owner/reference
+admission, exact immutable Draw hull and explicit registered-created canonical
+frame/typed-scale proof. No-op preservation is not metadata authority. Original
+entry/base/known-native/complete-table gates remain unchanged, and both paths retain
+fresh content validation and unchanged full-footprint/every-triangle numeric solver.
+NativeSideBinding never becomes a fabricated entry or private-row ID. Generic flat/
+copy/CSG/clip/vertex/foreign/alias/nativeID/second/missing mesh/hidden/locked/nonlive,
+post-Create base movement/rotation, typed scale including near-unit, or changed
+nonpicked sibling hull retain refusal. Exact native undo can restore geometry;
+old browser press-generation authority remains separately stale.
+
+48 actual stock SourceBuild Fast pipelines still cover original+drawn flat, painted
+and material/ValveUV+translated/yaw90 rooms, powers2/3/4/both workflow UV locks with
+CSS20/Momentum25. Exact displacement vertices25/81/289 and triangles32/128/512
+checked; inputs unchanged, owned scratch removed. Compiler rooms are unchanged
+geometry evidence, not Ground physics. No user/proprietary input, SDK/runtime write,
+engine/Hammer launch or arbitrary shader/collision/gameplay acceptance.
+
+Independent source review and a focused scale-adversary follow-up accept. Initial
+build succeeded; one new negative-test setup incorrectly required mesh-aware tiny
+scale to succeed before its Ground rejection. The real transform already refused.
+Parent follows existing unmanaged Scene adversary: remove only temporary mesh,
+transform bare candidate, reattach uniformlyScaled typed mesh BEFORE both refusal
+checks. No permission/production change, no pass-on-earlier-failure shortcut. Corrected
+focused model24/21963 and UI6/4392 pass; all broader gates rerun on frozen bytes.
+Logs/reviews/source manifests: C:/HammerDream/SourceBroom-build-checks/drawn-ground-workflow.
+No private Map test APIs, source rebasing, new baseline/material ownership, ID/budget/
+history mutation, parser/global unchanged-comparator or native-validator relaxation.
+
+Exact captured unchanged rectangular XY Draw bases only; general current-rigid
+Ground, nonrect/sloped/lateral/fold/hole/mask/power5/6, collision/physics/normal alignment,
+ASan/whole-editor latency/physical-input/custom-asset/Hammer/gameplay and whole-plan
+acceptance remain open. Native version/visibility/editability/refusal guards remain.
+
+**A5.67 is installed in the normal folder**, `C:/HammerDream/SourceBroom`.
+Exact SourceBroom.exe SHA256
+`ec37389daa7f499b10183640e8c23fd2f2003bec597264f5b49ed0d6c2845d47`; checker
+`9babad670026433898a099566244f61cad7dbecff98addcce8ce94632a315a6b`.
+System-PATH-only installed strict checker exits0 on the unchanged owned Drawn/Create
+workflow room. One Popen-owned normal process loads that room in7.547s, acts on it
+and closes exit0 without force. Synthetic inputs/payload unchanged; owned portable
+config parked outside install, plain shortcut unchanged. No new worktrees created;
+all pre-existing registrations remain exact. Metadata-only closure updates source/
+docs/receipts, leaving1969 tested code/eight tests/two product binaries frozen.
+No owner map/config/SDK/runtime write, binary backup/version/ZIP, staging/commit/push.
+Final record: C:/HammerDream/SourceBroom-build-checks/drawn-ground-workflow/final-result.json.
+
+## A5.66 frozen runtime verification
+
+Ten Release targets build without final MSVC warnings/errors. Eight complete suites:
+Base23/634, Model410/194229, FS33/3450, UI134/13059, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **707 cases /480321 assertions**. All18 inspector
+CTest pass. Native Windows UI134/13059; Create1/2016 (original AND drawn branches),
+Ground1/115 (flat AND heightfields), yaw1/91, Smooth1/1347, isolated-context1/125
+pass. Separate executions are not extra unique cases. Exact1969 code-file/eight
+test/two-product hashes and final13 implementation/test deltas are frozen privately.
+
+Terrain tests use real Draw registration, Create powers2/3/4/both UV locks, actual
+interactive distance/alpha/offset/cancel, material/ValveUV/move/rotation, complete
+canonical private data, exact native append, save/reopen and explicit command-boundary
+undo/redo. Generic/copy/CSG/vertex/clip/owner/alias/reference/opaque/nonlive origins
+retain refusal. The248 loaded power6 retained-budget scenario and failed-first-
+pre-swap refunds remain. Bound synthetic materials verify6 references, not12, then
+public live-cache unbind/catalogue clear/replacement/history restoration/teardown.
+This is not ASan or full async material-refresh memory instrumentation.
+
+Ground verifies axis-aligned rectangular native powers2/3/4, either row axis/start
+corner, actual alternating triangles, distance/elevation/offset Z, interior and
+edge-crossing maxima over the complete enclosing FGD/model footprint, yaw/offcenter
+bounds, exact domain/world fit and unsafe geometry/metadata refusals. Complete mesh
+value proof rejects edits outside footprint or with unchanged maximum. Native browser/
+viewport routing, view/map/ray freshness and default-OFF/legacy/external behavior
+remain. Preservation-only no-op validation deliberately accepts some unknown content;
+explicit independent ownership/opaque admission refuses that content as support.
+Subnormal rounded-endpoint clipping either stays conservative or refuses.
+Generated/newly drawn Ground still saves/reopens; no arbitrary slope, lateral fold,
+unknown holes/masks, power5/6, collision/physics or normal-alignment inference.
+
+48 actual stock SourceBuild Fast pipelines use CSS20/Momentum25 trios: original AND
+Drawn flat, interactive-painted and material/ValveUV+translated/yaw90 workflow rooms,
+powers2/3/4 and both workflow UV locks. Exact BSP20/25 displacement vertices25/81/289
+and triangles32/128/512 are checked. Ground is tested by native controls, not these
+compiler rooms. Inputs unchanged, scratch removed, tools/tests/hashes retained.
+No user/proprietary input, SDK write, runtime copy, engine/Hammer launch or arbitrary
+shader/physics/gameplay acceptance. Final MSBuild1/CL_MPCount1 and sequential suites
+bound the16GB host; LSP style notices are separate from the clean MSVC build.
+
+Repaired independent source reviews accept the final bounded source; initial
+blocking reviews remain preserved. All pre-acceptance attempts remain in
+`C:/HammerDream/SourceBroom-build-checks/native-terrain-workflow/FAILED-ATTEMPTS.md`:
+missing/complete/private test APIs; selection undo/parked CSG fixture errors; true
+overlay versus unrelated entity-property schema; retained Material AssetReference
+lifetime; no-op native ownership admission; and subnormal clipping endpoint repair.
+Final source/code manifests, complete-suite/native/compiler logs and receipts stay
+in that private directory. No production native/parser/compiler guard was relaxed.
+Physical input, custom assets/Hammer/gameplay, whole-editor latency and whole-plan
+acceptance remain open. No commit/push is implied.
+
+**A5.66 installed in the normal folder.** Exact SourceBroom.exe SHA256
+`7067b028cfd3097adbbf4bdcfd3e83c2d81081a8d164f0aeabc75db852e50c4c`; checker
+`fa8137bde68ad39efd09fa364b21a4ef040fe18720e1bbf04b88806273a8953a`.
+The system-PATH-only installed strict scene/edit checker exits0 on the unchanged
+owned Drawn/Create UV-locked power2 workflow room. One Popen-owned normal process
+loads that room in8.344s, acts on it and closes exit0 without force. Synthetic
+inputs/payload stay exact; owned portable config is parked outside the install,
+plain shortcut unchanged. Both exact2647-file source-only lanes and registrations
+are removed; unrelated worktrees untouched. Finalization updates source/docs/receipt
+metadata only, leaving1969 tested code/eight tests/two product binaries frozen.
+No binary backup/release ZIP/original map or config write/commit/push. Final record:
+`C:/HammerDream/SourceBroom-build-checks/native-terrain-workflow/final-result.json`.
+
+## A5.65 frozen runtime verification
+
+Ten Release targets build without final MSVC warnings/errors. Eight complete suites:
+Base23/634, Model403/193006, FS33/3450, UI132/10755, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **698 cases /476794 assertions**. All18 inspector
+CTest pass. Full native Windows UI132/10755 and Create1/894, Ground1/48, yaw1/70,
+Smooth1/1347, isolated-context1/125 pass. Separate executions are not extra unique
+cases. Final code/eight test/two product SHA256 hashes are frozen in private receipts.
+
+Terrain proofs cover material/Valve UV before/after native Create, sibling face
+attributes, shared translations/noncardinal/proper rotations on flat/sloped quads,
+all powers2/3/4 and both UV locks, complete private rows and exact interleaved history.
+Exact stored-plane/frame parity refuses tiny mesh-only/base-only movement while
+real tiny shared movement remains valid. Typed near-unit scale, mirror/shear/
+unmanaged deformation/topology, aliases/foreign owners/generated/group/entity/
+opaque/reference cases retain guards. Real controlled Qt/GL Create->paint->material/
+UV->move->yaw90->paint plus refusal/undo/redo/cancel render native frames.
+
+Mounted material tests cover pure disk overlay/stored-case/excludes and synthetic
+VPK parity, one token-aware discovery/no commit rescan, actual lazy-root loose VMT
+add/remove/replaced VTF refresh, off-GUI blocked-query heartbeat/cancel, join-before-
+owned-mount retirement, exception/retry, current-only complete manager replacement,
+exact retained resource identities/bindings/history/native/current material on
+failure, Map-owned queued-intent validity through immediate cancel/hide/destruction,
+A-B-A/reopen/reconstruction, nested barriers and rejected hidden predecessor drain.
+A different nonthrowing nodes-will root refresh refuses before old-manager swap;
+subsequent fresh retry succeeds. No general OOM/throwing-observer guarantee.
+
+24 actual production SourceBuild Fast pipelines use complete stock CSS20/Momentum25
+trios: flat, interactive-painted and material/ValveUV+translated/yaw90-created rooms,
+powers2/3/4 and both workflow UV locks. BSP20/25 displacement vertices25/81/289 and
+triangles32/128/512 are checked, not only magic/version. Inputs immutable, scratch
+removed, tools/test binary hashes retained. No user/proprietary inputs, SDK write,
+runtime copy, engine/Hammer launch or arbitrary shader/gameplay acceptance.
+
+Repaired independent read-only source reviews accept; parent owns execution. Every
+known source review/build/fixture/dependency iteration is retained under
+`C:/HammerDream/SourceBroom-build-checks/terrain-material-workflow` and its
+FAILED-ATTEMPTS.md. Key repairs: side-index vs native-ID proof, exact tiny-frame
+parity, unchanged global equality, test pointer/complete-type/transaction oracles,
+explicit test directories, canonical VPK case, live borrowed GameInfo ownership,
+Windows test path/write checks and deterministic old-mount retirement instead of
+assuming resource-pool filesystem destruction. Integration timestamps invalidate
+changed headers, not identical copies; actual compiler CL_MPCount1 and sequential
+full-suite/CTest processes bound16GB-host memory. No parser/native/compiler guard
+was relaxed for a pass. Root reload/resources/Qt/OS/lock/cleanup waits and independent
+physical-input/custom-asset/Hammer/gameplay/whole-editor-latency gates remain open.
+
+**A5.65 installed in the normal folder.** Exact SourceBroom.exe SHA256
+`8cedd70d75836c294504da5f43a1a1cf13a6b4ab6ad829c6d3ad73dcf389b59d` and
+checker `dd935ad127a1c79df85c955b21dc89101301f2d86ac15e7438e4225361bf637a`.
+The system-PATH-only strict scene/edit probe exits0. One Popen-owned normal process
+loads the owned translated/UV-locked power2 workflow room in7.140s, acts on that
+document and closes exit0 without force. Synthetic inputs and payload stay exact;
+owned portable config is parked outside the install, plain shortcut unchanged.
+Both admitted source-only lanes (2643/2647 files) and registrations are removed;
+unrelated worktrees untouched. Finalization refreshes only source/docs/receipt
+metadata with tested code/eight test/two product binaries frozen. No binary backup,
+release copy/ZIP, original-map/config write or commit/push. Final exact record:
+`C:/HammerDream/SourceBroom-build-checks/terrain-material-workflow/final-result.json`.
+
+## A5.64 bounded verification
+
+Ten Release targets build with no final MSVC warnings/errors. Eight full suites:
+Base23/634, FS33/3450, Model395/189724, UI122/7859, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **680 cases /470616 assertions**. All18 inspector
+CTest cases pass. Full native Windows UI122/7859 also passes. Targeted native
+controls: Create1/222, Ground1/48, yaw1/70, Smooth1/1347, isolated-context1/125.
+Separate executions are not extra unique cases. Frozen code/build/test/product
+hashes are retained. LSP has no errors; nonfatal brace/include/style notices remain
+separate from the clean final MSVC build.
+
+Terrain controls cover powers2/3/4, all six box faces and transformed/sloped quads,
+private canonical origin/table dimensions, exact append preserving original CRLF/
+editor metadata, same-session scalar and real interactive brush edits, cancellation,
+separate Create/paint undo/redo, save/reopen, original-side observation, refused
+foreign/generated/alias/hidden/locked/busy/invalid state and retained sample budget.
+Parked creation A→undo A→failed pre-swap B→redo A preserves A's origin. Failed
+first reservation refunds only with fresh proof of no swap; this is not universal
+OOM/observer strong safety. Real Qt down-state/captured intent rejects direct and
+queued disabled signal pairs, stale selection/power and empty transaction cycles.
+Unsafe unknown roots keep their refusal; positive fixtures use recognized editor
+metadata rather than weakening that native guard.
+
+Native created-then-controller-painted powers2/3/4 change399/302/232 stride4
+framebuffer samples respectively, with3060 nonbackground samples, plus exact undo/
+redo and a cancelled following drag. Ground production MapWindow/View3D control
+uses a real viewport-local Qt event (not OS/physical input), detects pointer/camera/
+support-lock changes, places yaw90 with bottom on height64.0005 despite enabled
+FGD origin16/24/32, changes347 stride4 samples with3162 nonbackground/7 swaps and
+exact native history. Ground alone writes round-trip absolute origin; default
+legacy translation/correction remains. Original local XY must be positive before
+oblique yaw; true XY-planar bounds remain supported.2D/no/slope/wall/ceiling/
+displacement/overhang support refuses with no fallback or physics/clearance claim.
+
+Twelve production SourceBuild pipelines compile actual-created flat AND
+interactively painted sealed rooms, powers2/3/4, through each complete stock CSS20/
+Momentum25 trio. Every output has exact displacement vertex counts25/81/289 and
+triangle counts32/128/512, not just valid BSP magic/version. All owned source hashes
+stay unchanged, SDK scratch/BSPs removed, tool hashes retained. No user/proprietary
+input, SDK write, runtime copy, engine or Hammer launch. This does not certify all
+materials, branch/neighbor/physics behavior or gameplay.
+
+Both repaired independent read-only source reviews accept; execution is parent-
+owned. Failures retained: unsupported review output field (no child launched, one
+same-tool corrected retry after source capture); late steering to an already
+completed worker not assumed delivered; CRLF-only integration checker configuration;
+missing forward declaration and const string_view lowercase mutation build errors;
+vector component fixture assignment; helper expecting two brushes not one; unknown-
+root positive fixture correctly refused; incorrect one-command modification-counter
+assumption; shadowed test local. Initial SDK crash occurred because the owned shell
+helper used the final document brace and put walls under trailing editor metadata.
+It now uses the immutable world entry end, validates six appended WORLD solids,
+preserves metadata, has a dedicated regression, and every final gate was rerun.
+No production parser/native/compiler admission was relaxed to obtain passes.
+Private precise evidence: `C:/HammerDream/SourceBroom-build-checks/terrain-surface-placement`,
+including initial/final source reviews, hashes/patches, failed iterations, first-
+proof results, all full/native/SDK logs and retained source handoffs.
+
+**A5.64 normal installation:** updated in place at `C:/HammerDream/SourceBroom`
+through the closed established CMake/receipt pipeline, unchanged plain shortcut.
+Exact tested editor SHA256:
+`3d324f835178141fe5bedc17a61c3d4198344cb8f687f30f677e22ed38bfb0e7`;
+checker SHA256:
+`bf7233e327e50d785742b67ee356db7ad16016ca9a24879747615d91a3c3599c`.
+Installed strict scene/edit probe passes the owned actual-created power2 room on
+system-only PATH. A Popen-owned normal window selects the named Momentum profile,
+opens that room in7.843s and closes exit0 without forced stop. Input/payload hashes
+stay unchanged during controls; only owned portable config is parked outside the
+install. No owner window/config/user map is acted on. Later source/docs/receipt
+refresh is metadata-only; exact tested binaries stay fixed. Both source-only
+feature worktrees pass full2643-file expected-hash admission and are removed with
+Git registrations, unrelated worktrees untouched. Final normal process census0.
+
+This first creation scope needs save/reopen for newly generated/modified brushes
+and created base/material/UV/copy/CSG work; no re-powering/repair/general topology.
+Ground only supports flat original native brushes, not displacement terrain or
+arbitrary slope rotation. Whole roadmap and physical-input/custom-asset/Hammer/
+gameplay gates remain open. No commit/push, rollback/version/binary backup or
+alternate release package.
+
+## A5.63 bounded verification
+
+Ten Release targets build with **no final MSVC warnings/errors**. Eight full suites:
+Base23/634, FS33/3450, Model387/178666, UI117/7490, App53/10204, GL22/2171,
+Image4/32, Render28/256542 = **667 cases /459189 assertions**. All18 inspector
+CTest cases pass. Native Windows full UI117/7490 also passes. Separate native
+controls pass Smooth GL1/1347, yaw/appearance GL1/70 and game-context GL1/117;
+these are separate executions, not additional unique cases. Frozen code and test/
+product binary hashes are retained. LSP reports no errors; nonfatal style/include
+notices remain distinct from the clean final MSVC build.
+
+Smooth core controls cover simultaneous native-direction projection, transformed
+flat no-ops, genuine1e-9 edits near the world limit, nonuniform pinned boundaries
+with original numeric spellings, opaque repeated payloads, save/reopen and exact
+restoration. Sparse/partial tables and invalid settings refuse without mutation.
+Positive flat click and normally committed drag retain the prior selection undo
+entry, then Undo really removes that selection. Captured mode/strength, initial
+Shift nonreversal, rapid stroke separation, target/map/scope freshness and cancel
+remain tested. Other native tables/base/power/topology/neighbors never change.
+
+Native Smooth trajectories paint60 processed updates plus the initial dab at
+powers2/4/6, with66 frame swaps per trajectory and complete/partial-alpha fixtures.
+Actual changed stride8 framebuffer samples are157/37/2 respectively;835 samples
+are nonbackground, NOT changed pixels. An initial log mislabeled that835 counter;
+parent corrected it, added separate changed-sample assertions and reran every
+final gate. Median per-update-to-frame6.25–9.80ms on these small public fixtures is
+not large-map/operator/60FPS acceptance. Exact native undo/redo/cancel passes.
+Yaw turns an asymmetric real decoded model90 degrees with200 changed sampled
+pixels; appearance changes107 samples, with6 frame swaps and exact native history.
+Camera orbit is independent. Shared exact-cardinal bounds cover8192 world edges;
+normalized plus/minus360 preserves legacy FGD behavior and original degenerate
+model guards remain. Apply/Replace preserve existing native angles.
+
+Four normal production SourceBuild controls compile owned Smooth-painted power2/4
+sealed rooms to CSS BSP20 and Momentum BSP25. Each validates the actual complete
+stock VBSP/VVIS/VRAD trio/output, unchanged source and scratch removal. Two power6
+controls refuse before any child. No SDK write, proprietary/user map input, runtime
+copy, engine or Hammer launch occurs. Compiler admission remains quoted scalars/
+power2..4; editor powers5/6 remain experimental, not SDK certification.
+
+Both independent final read-only reviewers accept the repaired scoped source;
+parent owns all execution. Initial failures remain: missing test include, malformed
+GL diagnostic string, invalid suffix bytes, cardinal-angle envelope rounding and
+plus/minus360 FGD regression, sparse/partial-normal fixture setup and the flat
+no-op test's incorrect assumption that selection creates no history. Production
+native admission was never relaxed. Worker handoffs, original/final reviews,
+first/final controls and precise history are retained privately at
+`C:/HammerDream/SourceBroom-build-checks/smooth-prop-yaw`.
+
+**A5.63 normal installation:** updated in place at `C:/HammerDream/SourceBroom`
+through the closed established CMake/receipt pipeline; plain shortcut unchanged.
+Exact tested editor SHA256:
+`9ab8369eb94883859e7d1fc26a50425fd159108484a9e3910ac03658219aeb1e`;
+checker SHA256:
+`5381162bc73c33d91e829aa86936045762b5b799e8905d7dda92c43f035f4417`.
+Installed strict scene/edit probing passes the owned Smooth-painted sealed room
+on system-only PATH. A Popen-owned normal window selects the named Momentum
+profile, opens that room in7.156s and closes exit0 without forced stop. Input/
+payload hashes stay unchanged during both controls; only the owned portable
+config is parked outside the install. No existing owner window/config/user map is
+acted on. Subsequent refresh changes only source/docs/receipt metadata, not the
+exact tested binaries. Both source-only feature worktrees pass full2643-file
+expected-hash checks and are removed with Git registrations; unrelated worktrees
+are untouched. Final normal process census0. No binary backup or release copy.
+
+Whole roadmap and independent physical-input/custom-asset/Hammer/gameplay gates
+remain open. No universal performance, physics or branch-compatibility claim.
+Forced final-yaw-setter failure injection is not an executed control; ordinary
+transaction rollback remains intact and preflight refusals are tested. No commits/
+pushes, binary rollback/backup or alternate release package.
+
+## A5.62 bounded verification
+
+Ten Release targets build with **no final MSVC warnings/errors**. Eight full suites:
+Base23/634, FS33/3450, Model382/174011, UI117/7463, App52/8913, GL22/2171,
+Image4/32, Render28/256542 = **661 cases /453216 assertions**. All18 inspector
+CTest cases pass. The full UI suite also passes native Windows:117 cases/7463
+assertions. A separate native GL context-isolation control passes1 case/110
+assertions. Counts describe separate executions, not additional unique test cases.
+Code hashes match before final build, throughout testing and before installation.
+
+Public synthetic CSS/TF2 contexts have colliding Patch VMT/VTF paths, different
+texture pixels, gameinfo dependencies and differing source-model companion bounds.
+The document defaults to its actual CSS/Momentum identity; invalid/malformed roots
+and canonical aliases are controlled. External context loaders retain owned
+FS/logger storage after picker destruction without a context/resource cycle.
+Native selected props have all Place/Replace/Appearance actions initially enabled;
+queued old presses and directly emitted external signals cannot mutate bytes,
+history or invoke placement. External Read selection also refuses. Material
+no-op filters preserve staged selection/intent, real changes revoke it. Existing
+257-part same-document remount controls retain values/part, not action authority.
+
+The native Windows GL control uses public64x64 RGBA textures and source models,
+not metadata-only or placeholder success. Each capture requires >1024 red-dominant
+pixels. The same virtual material/model paths render document red43 versus
+external255; images/logs are private evidence. Test bootstrap mirrors production
+GL2.1 compatibility/depth24/alpha0/MSAA4/shared contexts. A temporary diagnostic
+identified missing test context sharing; it was removed exactly, production
+shader code/assertions match their prior bytes, and no safety semantics changed.
+
+Six normal production SourceBuild controls pass an owned illuminated sealed room:
+Normal/Fast/Final for CSS BSP20 and Momentum BSP25. VVIS receives -fast only for
+Fast; VRAD receives -fast for Fast or -final for Final. Exact bracketed argv tokens,
+complete output headers, input hashes and cleanup are checked. No runtime copy,
+engine/game/Hammer launch, proprietary/user map input or SDK modification occurs.
+This does not certify TF2, arbitrary Tools++ versions, custom shaders/assets or
+whole-map/branch acceptance. Native quoted-scalar/power2..4 admission is unchanged.
+
+Independent final asset/compiler reviewers accept the scope/filter/family/remount
+fixes. Both reviews are read-only source analysis; parent-owned execution above
+supplies runtime evidence. Other games remain explicitly PREVIEW ONLY, one active
+pack at a time, with separate gameinfo closures; browsing never changes document
+mounts/current material/VMF/history/FGD/compiler target. Only the map's own context
+can author. Global last-game fallback cannot steal profiles after an Advanced
+compiler-directory override; a saved external CSS Tools++ trio remains selectable.
+Classic Tools++ is not automatically offered as Momentum25/TF2-compatible.
+
+Retained failed attempts include the asset worker's30-minute timeout and one
+bounded retained-child recovery, its exact partial hashes/diff, an undeclared
+shader-branch matcher build error, incorrect CMake target spelling, a synthetic
+byte-cast warning, Windows long-path fixture naming, an SDK log-parser assertion,
+the remount draft regression, GL sharing and a false-positive red selection-outline
+pixel check. The first install script used GameInfo rather than games; its guarded
+failure changed zero payload hashes or binaries, then the established CMake install
+pipeline succeeded. The first owned GUI driver expected an exact profile label;
+UIA exposed `Momentum Mod (experimental)`. Matching the named selectable item while
+retaining owned-PID checks fixed the driver. Source-only worktree cleanup first
+encountered38 checkout-EOL differences, then a Windows open-directory handle; source
+files and Git registration are removed, an empty locked directory remains, and no
+unidentified process was killed. Fixes retain or strengthen admission/assertions; none is a hidden
+release mode, safety bypass or clean-pass replacement. Private evidence:
+`C:/HammerDream/SourceBroom-build-checks/game-driven-assets` (source/final-build/
+full-suite/SDK/native-GL/normal-install receipts, first failures and review outputs).
+No commits/pushes, binary rollback/backup or new release package were created.
+
+**A5.62 normal installation:** updated at `C:/HammerDream/SourceBroom` using the
+established closed CMake install/receipt pipeline. The unchanged plain shortcut
+still targets it. Exact tested editor SHA256 is
+`275924af0273f55ef78fad44396903ac906575cc658b6288ac4172cfc38024d7`;
+checker SHA256 is
+`7d80ae6b4e37c75feb4ee8dd703d035f1ce760d48981999b8eb0341f11bc541b`.
+Installed strict scene/edit probing passes the owned synthetic room under a
+system-only PATH. A Popen-owned normal GUI selects the named Momentum profile,
+opens that room in7.453s and closes with exit0, without forced stop. Input/payload
+hashes remain unchanged during both controls; only the test-owned portable config
+is parked outside the install. No existing owner window/config or user map is
+acted on. Afterward only source/docs/receipt metadata is refreshed, not binaries.
+The whole roadmap and independent physical-input/custom-asset/Hammer/gameplay
+acceptance remain open in PLAN_STATUS.md. No universal latency/FPS claim follows.
+
+## A5.61 bounded verification
+
+Ten Release targets pass with no final MSVC diagnostics after the initial parallel
+build exhausted compiler heap (C1060). Lowering build/CL concurrency, not changing
+production code or admission, completed the build. Eight full suites:
+Base23/634, FS33/3450, Model381/174007, UI113/6939, App52/8913, GL22/2171,
+Image4/32, Render28/256542 = **656 cases /452688 assertions**.18 inspector CTest
+cases pass. Native Windows case executions20/3078 include all prop controls,
+ordinary brush settings and programmatic offset-render/undo/cancel trajectories.
+These are not physical OS-input, independent operator or full native-suite proof.
+
+Offset XYZ adds only weighted world-axis offsets over pre-dab positions, stages
+all changes before one rebuild and retains backend applyAndSwap/native/save guards.
+Complete original rows only: missing/partial/session-initialized refuse. Tests
+cover powers2/4/6, finite/world bounds, partial/no-op failure, preserved other
+native tables/spelling, capture of vector/radius/mode/initial Shift, stale identity,
+read-only/busy/reload, exact stroke undo/redo/cancel and cross-mode history separation.
+Default Distance/Alpha semantics remain. No topology/power/base/neighbor/normal
+repair or automatic smoothing/sewing is inferred. Numeric initialization is separate.
+
+The native offset control runs six61-dab trajectories (both alpha-row fixture
+variants at powers2/4/6),390 frame swaps total, exact native undo/redo/cancel and
+nonblank pixels479-480. Measured60-dab frame medians: power2 3.982-3.995ms,
+power4 4.402-4.455ms, power6 12.327-12.399ms; maxima51.527-69.005ms miss60FPS.
+These owned tiny synthetic controls are not large-map or real-shader performance.
+
+Four offset-painted owned quoted/stock-material sealed rooms pass the unchanged
+bounded production SourceBuild pipeline at powers2/4: CSS BSP20 (115796/179872B),
+Momentum BSP25 (90616/97024B). Both power6 controls refuse before any compiler child.
+SDKs execute only parent-owned tests; no engine/game/Hammer launch, game-map writes,
+original VMF edits or compiler-policy relaxation. Inputs unchanged; scratch removed.
+Static distance-provenance text belongs to the unchanged SDK control template;
+this mode paints only offsets, not distances or alpha.
+
+Folder labels are worker-prepared values, moved into a reused demand-backed model
+with one reset. No per-folder addItem/string-conversion publication loop remains.
+100k-folder model/reset/role/demand tests preserve all-folders/currentData/prefix
+semantics, cancellation and existing lifetime/draft guards. This does NOT bound
+reset observers, combo layout, filtering or old-vector cleanup. Owned8195-name
+native control: constructor1ms/background ready56ms/24 filters33ms; no huge-tree
+or cold arbitrary content claim. Material discovery/thumbnail costs remain separate.
+
+Successful entity-root polygon ownership is shared only within one synchronous
+visgroup observation; owner-versus-row opaque policy and all identity/geometry/
+layout/save checks remain independent. Warmed observation tests invalidate one
+child, preserve valid sibling authority, refuse save, restore, then validate/edit/
+save/reopen; read-only preview stays refused. Source review finds no guard bypass.
+One512-observation two-child microcontrol11.6294ms before/9.6107ms after is not a
+statistical whole-editor result. Existing extended large-map66-69ms edits/~29ms
+drags remain prior evidence, not a new speedup or60FPS claim.
+
+Public VPK and source-generated16-entry WAD tests now request cancellation after
+three cached-tree visits before the matcher runs. Cancelled-token retries error;
+fresh/legacy/explicit-empty results, stored case, payload and reload agree. A
+synchronous protected hook must not reenter/mutate the FS under its tree lock.
+stop_possible omits optional instrumentation only; it does not select search/error
+semantics. OS calls/locks/sorts remain cooperative boundaries; direct lazy blocking
+schedules still lack exact runtime controls. No blanket bounded cancellation claim.
+
+### A5.61 retained failures and delivery scope
+
+Initial manifest-schema setup guard stopped before worktree creation. The folder
+handoff script escaped incorrectly and removed baseline scratch prematurely;
+recovery used parent-authorized exact originals verified against A5.60 SHA values.
+Worker text patches then failed context application (including UTF-8 en-dash
+corruption); byte-preserving diffs were regenerated from SHA-verified original and
+changed files. New-file CRLF normalization was corrected only after CRLF-only
+comparison. All20 worker source hashes matched before integration testing. Original
+invalid diffs and repair evidence remain, not silent semantic reconstruction.
+An early archive wildcard selected only the ordinary VPK fixture; final full FS
+suite includes grouped-VPK cached-traversal controls. Compiler heap failure and
+successful reduced-concurrency build logs remain. No assertions/guards were weakened.
+
+Independent offset/folder/archive/ownership reviews find no scoped source blockers;
+parent owns runtime/SDK/package validation. The exact installed checker passes
+both originals and both retained CSG copies with system-only PATH. One Popen-owned
+normal document opens7.453s/closes exit0, no forced stop. Inputs/payload/plain
+shortcut unchanged, final normal process census0. These package/startup receipts
+are not independent authoring/engine acceptance. Both A5.61 source-only temporary
+worktrees and handoff scratch are removed after durable integration; unrelated
+worktrees untouched. Evidence: SourceBroom-build-checks/offsets-prop-folders.
+Single in-place normal installation, unchanged plain shortcut, no original writes,
+commits/pushes, rollback/version trees, binary backups or release archives. Whole
+roadmap and physical-input/custom-asset/Hammer/engine gates remain: PLAN_STATUS.md.
+
+## Retained A5.60 catalogue / placement wave
+
+## A5.60 verified joined queries, lifetime barriers and placement box
+
+Ten Release targets build without MSVC diagnostics. Eight complete suites pass:
+Base23/634, FS32/3418, Model378/164794, UI110/6678, App52/7557, GL22/2171,
+Image4/32, Render28/256542: **649 cases /441826 assertions**.18 parallel inspector
+CTest cases pass. Selected native Windows executions9/581 cover appearance/render,
+all placement sections and catalogue/task lifecycle controls. These are bounded
+controls, not a full native-suite or independent operator/custom-asset acceptance.
+
+One catalogue jthread captures only the borrowed filesystem. Owned path/folder
+preparation returns via release/acquire completion and join. Refresh bursts
+coalesce; cancellation-before-consumption defeats completed success. Epoch/map
+and nested content-change scopes gate complete publication. Synchronous Map and
+MapDocument pre-change signals join before filesystem/root/cache/WAD replacement,
+old-map destruction or logger release. Tests cover Cancel,20 refreshes, hide/show,
+material rescan, game-path/map reload, document/browser destruction, worker throws,
+GUI heartbeat while blocked and no native writes. A real Source lazy self-symlink
+failure logs on the worker through the live document LoggingHub, leaves zero rows
+and visibly fails. LoggingHub concurrent log/detach uses a thread-safe fake target;
+source review confirms real Console only caches on workers and paints on its timer.
+
+Filesystem controls cover cold lazy precheck/index cancellation and clean retry,
+cache traversal, disk/archive filtering, VFS enumeration/duplicate/output merging,
+stored casing/shadow results, legacy tolerant fallback versus explicit-empty-token
+strict errors, and cancellation while waiting on a VFS lock emptied by unmount.
+Post-blocking direct-lazy snapshot/absolute-path checks were reviewed, but their
+exact blocking schedules lack runtime seams. Public archive cancellation covers
+IdPak/DkPak/Zip filtering after collection; internal cached traversal is tested
+separately. Public VPK/WAD mid-walk interruption is not claimed. OS calls/lock waits
+must finish before cancellation is observed; sorts remain non-interruptible units.
+
+Optional placement passes fresh selected-body frame-zero rendered surface bounds
+to the viewport callback. Default FGD bounds remain unchanged. Missing/pending/
+unsupported, nonfinite, point/line and out-of-envelope bounds refuse without
+fallback; planar mesh bounds are admitted. Tests cover staged skin/body, explicit
+class, exact one-step native undo/redo, option/hide/reload/busy/read-only stale
+presses and callback reentry. No collision, physics, animation or automatic surface
+alignment is inferred. Two remounts before CPU metadata loads preserve part256,
+body3 and skin1. Browsing/preparation never writes native data.
+
+Local8195-name owned control: constructor2ms, background-ready67ms,24 filters39ms.
+This is not a cold huge-tree/viewport-FPS claim. Final GUI insertion/filtering and
+cleanup remain synchronous. Last extended real-map results remain66–69ms visible
+edits/~29ms drags from A5.59, not rerun as a new speedup claim. No new SDK/game/Hammer
+acceptance is inferred from this placement/list wave. The exact installed strict
+checker passes both originals and both retained CSG copies with system-only PATH.
+One Popen-owned normal document opens7.984s/closes exit0, no forced stop. Inputs,
+payload and plain shortcut stay unchanged; final normal process census0. These are
+separate exact-normal package/startup receipts, not authoring/engine acceptance.
+Both A5.60 source-only temporary worktrees are removed after durable integration.
+
+### A5.60 retained failures / resolved findings
+
+Independent review caught legacy VFS find losing healthy-mount fallback after lazy
+index errors, missing post-lock cancellation (VFS and direct lazy lookup), and loss
+of a pending selected part after repeated remounts. Concrete fixes and re-review
+are retained. No filesystem/lifetime/logging or placement blocker remains in the
+scoped source review. Cancellation and coverage limitations above remain explicit.
+
+MSVC rejected an inherited protected enum re-export; a public type alias fixed the
+test, not a wider production API. The synthetic gate initially blocked unrelated
+legacy material-root scans and timed out; it now gates only explicit models
+queries. A document replacement fixture incorrectly used Quake-profile create(VMF);
+it now uses supported load(). The verification driver first assumed TrenchBroom.exe
+rather than SourceBroom.exe; all suite logs passed but receipt writing failed, and
+the entire verification run was repeated after correcting the path. Finally, early
+returns inside the first placement SECTION suppressed later default discovery:
+explicit controls exposed24 versus194 assertions. Returns were removed, preserving
+all admission/history assertions, and complete suites/native controls rerun. Logs
+from these iterations remain; no test was silently skipped or assertion weakened.
+
+Evidence: SourceBroom-build-checks/catalogue-placement, including parent-owned build/
+test logs, worker-only patches and independent review receipts. Source-only workers
+never used shared builds/SDKs/installations. One in-place normal install, unchanged
+plain shortcut, no original test writes, commits/pushes or rollback/binary backups.
+The whole roadmap remains incomplete: PLAN_STATUS.md.
+
+## Retained A5.59 parallel native authoring wave
+
+## A5.59 verified source/build and controls
+
+Nine Release targets build without compiler diagnostics. Seven complete suites:
+FS24/3312, Model378/164794, UI103/6148, App52/7557, GL22/2171, Image4/32,
+Render28/256542: **611 cases /440556 assertions**.18 parallel inspector CTest cases
+pass. Independent source reviews cover names/parser/digit preservation, alpha
+rollback/native guards, gesture collation and folder lifetime/remount freshness;
+source review is not independent runtime/operator acceptance.
+
+Native Windows authoring/freshness executions10/2625 pass: prop appearance/named
+parts and material pending/cancel/reload/destruction4/527; distance control1/1131;
+alpha control1/708; inspector freshness4/259. Repeated parameterized viewport cases
+are case executions, not ten distinct new tests. Distance controls cover both
+complete/incomplete-alpha inputs at powers2/4/6; alpha controls require complete
+rows and cover those three powers. Each changed stroke has61 dabs/65 swaps,
+exact one-undo/redo/cancel and non-background pixels. Alpha data survives normal
+native serialization; fallback pixels do not certify WorldVertexTransition textures.
+Distance median ranges5.04–15.30ms, maxima up to118.01ms; alpha5.48/6.00/13.89ms,
+maxima83.65/78.83/80.21ms. Tiny synthetic geometry, not original-map latency or
+actual hardware mouse/operator acceptance.
+
+Eight actual normal SourceBuild pipelines succeed on owned SDK-style sealed
+rooms with distance OR alpha-painted powers2/4, each CSS(BSP20) and Momentum(BSP25).
+Four power6 controls refuse before any child, unchanged input, no generated BSP.
+Standard quoting/room walls/spawns/light/stock debug material are explicit control
+setup, not brush mutations or real blend material/real-map proof. Scope is compiler-
+only: no engine launch or game-map install. Both original hashes hold and all SDK
+scratch/BSPs are removed. Prior power6 crashes are not rerun or hidden.
+
+Both current extended real-map controls pass60 edits/undos+901 drag steps,2068
+assertions and1084 swaps each. H++ edit median68.5077/max81.666ms, drag29.4246/
+40.3284ms; Strata66.4373/72.2704ms, drag29.0271/35.8756ms. Exact native undo and
+original input hashes hold, bounded45.45/43.73-second runs. Earlier slower results
+remain; no attributable optimization,60FPS or arbitrary-session claim.
+
+### Retained failed iterations and resolved findings
+
+Initial includes missing SelectionChange/TransactionScope, and an aggregate header
+misclassified unused by clangd, caused compile failures; explicit includes/types
+fixed them. Standalone child clangd lacked project dependencies; parent LSP also
+reported stale preambles/missing build macro, not clean build evidence. Final actual
+Release compilation is authoritative. A source-baseline helper initially assumed
+all touched files were already dirty; guard failed before integration and was fixed.
+
+Review caught ready-to-ready same-path bodypart label staleness, cross-stroke
+collation, unnotified catalogue shrink/replace, fixture append-vs-replace, Qt Test
+failure macros under Catch, and expansion before tree attachment. All have concrete
+fixes/controls. An all-native-scope collation fix then broke existing offset/alpha
+one-shot keyboard history: full model controls caught it. Restricting capture to
+outer long-running identity preserves old contracts; legacy behavior and both
+nesting directions pass. Fixtures explicitly enable production collation rather
+than assuming the fixture default. No original admission/undo assertions weakened.
+
+An overbroad focused VmfMap wildcard also ran hidden installed-corpus controls
+without their required environment; those missing-input failures remain. Correct
+complete default suites pass them only in their intended opt-in/default scope.
+One full UI iteration failed a new reload comparison against LF literal after a
+Windows text-mode fixture write; comparison now uses the actual original serialized
+bytes. The failed suites/logs are retained, not silently overwritten or skipped.
+
+Evidence: SourceBroom-build-checks/parallel-authoring; workflow/review receipts and
+relative patches retained; both temporary source worktrees removed after handoff.
+The closed normal install is verified with system-only PATH: exact installed
+--probe-edit --scene checker passes both originals and both retained CSG copies.
+One Popen-owned normal Source document opens7.093s/closes exit0 without forced
+stop; inputs/payload and plain shortcut unchanged, final normal process census0.
+This is package/startup, not authoring/operator/Hammer/engine acceptance.
+PLAN_STATUS.md keeps further terrain/placement/scan/latency
+and operator/Hammer/engine/custom-asset gates open. No whole-plan completion,
+rollback/version/binary-backup trees, release archives, commits or pushes.
+
+## Retained A5.58 Source authoring / SDK admission
+
+## A5.58 verified build and bounded controls
+
+Nine Release targets build without compiler diagnostics. Seven complete offscreen
+suites pass FS24/3312, Model375/164516, UI100/5464, App51/2876, GL22/2161,
+Image4/32, Render28/256542: **604 cases /434903 assertions**. Eighteen inspector
+CTest cases pass in parallel. Selected native Windows authoring2 cases/553
+assertions plus freshness4/259 pass:6 cases/812 assertions, not a full native suite.
+
+New public checks cover immutable decoded-key ownership/copy/move/raw preservation,
+per-observation live side authority, distance-dab falloff/strong rollback, outer
+scope identity including empty lifetimes, packed prop appearance/placement atomic
+history, native signal/reload freshness, bounded17-part metadata display, viewport
+inspector settings and compiler syntax/power admission. Controller cases cover
+powers2/6, lower/click/drag, repick dedup, void, cancellation/destruction, selection
+changes, bad side authority, read-only/busy input and old tracker/scope/map reuse.
+
+Native painted controls exercise the same controller with live picking/rendering
+for powers2/4/6:60 updates plus the initial dab,65 swaps each, exact single outer
+undo/redo and cancellation, with non-background pixels. Latest medians4.98/5.55/
+13.47ms, maxima73.58/64.97/73.34ms. These are tiny synthetic meshes, not original-map
+latency or actual OS mouse input. A staged skin1/body1 preview passes3 swaps/188
+sampled changed pixels and an explicit native apply/undo; missing materials use
+fallbacks, not custom skin-family/physics/engine parity.
+
+Both extended original-map controls pass60 edits/undos +901 drag steps,2068
+assertions and1084 swaps each. H++ edit/drag medians70.697/30.416ms, maxima84.253/
+50.793ms; Strata69.354/30.365ms, maxima79.820/45.106ms. Exact native undo and original
+hashes hold. These are bounded~53/46-second controls, not arbitrary sessions.
+Matched initial H++ short baseline104.199ms -> first decoded-key68.184ms; final
+short runs96.037/74.141ms, Strata101.569ms. Variance and slower runs are retained;
+no uniform speedup or60FPS claim. Final8192-member profile12 full refreshes264ms,
+12 same-turn notifications exactly one21ms refresh,12 observed/admission snapshots
+221/203ms,24 filters2ms. Earlier437/32ms profile and all other controls remain.
+
+### Actual compiler admission, not inferred branch support
+
+Owned SDK-style sealed controls use the editor-painted mesh, stock material,
+quoted scalars and generated room walls/spawns/light. These setup changes are not
+brush features or a real-map compilation certificate. Four production SourceBuild
+pipelines succeed with actual installed VBSP/VVIS/VRAD: CSS powers2/4 produce
+validated BSP20; Momentum powers2/4 validated BSP25. Saved inputs and originals
+remain unchanged. Both power6 controls now refuse in normal preflight, before any
+compiler child, including Generic/target-independent unit controls. No native row
+or power is silently repaired. Generated BSPs/scratch are removed; no runtime game
+is launched or map installed by these new controls.
+
+Initial unquoted parser fixtures produced ignored/empty SDK inputs and crashes;
+adding defaults alone did not validate them. Canonical quoted controls exposed
+actual power6 VBSP crashes on both installed profiles. SourceBuild now explicitly
+requires quoted scalars and a unique power2..4, independent of BSP header version.
+Powers5/6 remain editor-preservable/experimental, not admitted by this build path.
+The retired direct-failure driver is disabled to prevent accidental repeats.
+Failed SDK/control logs remain. One crashed-trial cleanup hit Python3.10 recursive
+cleanup failure on an empty locked directory; all files were removed then and the
+empty directory was removed after its lock released, without killing any process.
+
+Other retained failed attempts: decoder view migration compile conversions, one
+new test calling saveAs on the wrong owner, old synchronous SDK-prefix fixture,
+normalization of an opt-in staging-path assertion, a dangling test Map reference
+after reload, Windows text-mode VMF/binary fixture writes, many-part fixture base
+arity/blank flags, tiny/wrong-winding/first-upload preview controls and a verification
+aggregator's old build-log filename. Tests/setup were corrected without relaxing
+native admission, rendering pixel/culling checks or failure atomicity. A first full
+run before the17-part fixture fix failed; final full suites above pass.
+
+Evidence: SourceBroom-build-checks/source-plan-completion. The closed in-place normal
+update is verified with a system-only PATH: exact installed --probe-edit --scene
+checker passes both originals and both retained CSG copies. One Popen-owned normal
+Source document opens7.203s and closes normally(exit0), no forced stop. Source/input/
+payload hashes and unchanged plain shortcut hold; final normal process census is
+zero. This is package/startup proof, not operator/tool/Hammer/game acceptance.
+See PLAN_STATUS.md: huge
+scans, further responsiveness, remaining terrain/prop workflow, actual operator,
+custom-asset, Hammer and in-game acceptance are still open. No rollback/version/
+binary-backup trees or release archives; no whole-plan completion is asserted.
+
+## Retained A5.57 verification
+
+## A5.57 verified build
+
+Nine Release targets build without compiler diagnostics. Seven full offscreen suites
+pass: FS24/3312, Model370/163906, UI96/4950, App50/2622, GL22/2161, Image4/32,
+Render28/256542: **594 cases /433525 assertions**. Eighteen inspector CTest cases
+pass in parallel. Four explicit native Windows freshness/scroll cases pass259
+assertions; this is not a full native-window-suite pass.
+
+Three new cases exercise immediate action/draft invalidation, one reset per burst,
+filter/row/highlight attempts to thaw stale state, directly emitted signals and old
+releases, latest membership/history/session observations, nested commit/cancel,
+empty cancellation, hidden/same-numeric-ID reload, read-only reload and destruction.
+The desired preimplementation run fails48 assertions across all three new cases.
+The first combined run also exposes33 old synchronous UI timing assumptions; tests
+now wait for actual inspection completion, retaining native/history assertions.
+No geometry/opaque/reference/save guard changes. Earlier failed logs are retained.
+
+The owned8192-member control now pumps each full refresh and asserts reset counts:
+12 separated refreshes280ms;12 same-turn notifications produce exactly one22ms
+refresh. Snapshot/admission12-call controls225/200ms,24 list-only filters2ms.
+No notification-only zero-time result is called a completed refresh.
+
+Matched short H++ baseline: command-return79.008ms / edit-to-frame88.976ms.
+First coalesced build23.629/88.818ms; final quiet control24.640/90.777ms,51 swaps,
+90 assertions. Thus command return is shorter but painted latency is not improved:
+the work is deferred, not eliminated. Two additional short controls run concurrently
+with full suites retain Strata115.895/H++109.921ms edit-to-frame,90 assertions/51
+swaps each; contention is recorded, not silently excluded. No60FPS claim.
+
+Final extended Strata/H++ each pass60 edit/undo cycles and901 painted drag steps,
+2068 assertions,1084 swaps, exact native undo and unchanged input. Visible edit
+medians98.363/90.798ms, maxima108.247/150.094ms; drag34.914/34.555ms, maxima45.353/
+46.666ms; commit93.824/89.606ms. Bounded~53/52-second owned windows, not arbitrary
+sessions, actual mouse/operator or custom-asset/Hammer/engine acceptance.
+
+Evidence is local under SourceBroom-build-checks/idle-visgroup-refresh. The single
+normal installation is updated in place to A5.57. Exact installed system-only-PATH
+--probe-edit --scene checks pass both originals and both retained CSG copies. One
+owned installed Source document opens in7.625s and closes normally(exit0, no forced
+stop). Original hashes, tested payload and unchanged plain shortcut are verified;
+final process census is zero. Package/startup proof, not actual-tool/operator,
+compiler/Hammer/engine, cold-loading or whole-editor performance acceptance.
+Receipts contain exact source/binary/payload identities. No rollback/version/binary
+copies or release ZIPs. Next reduce snapshot/transform CPU itself; huge-tree scanning
+and remaining displacement/prop authoring and operator/engine gates stay open.
+
+## Retained A5.56 verification
+
+## A5.56 verified build
+
+Nine Release targets build without compiler diagnostics. Seven complete offscreen
+suites pass: FS24/3312, Model370/163906, UI93/4671, App50/2622, GL22/2161,
+Image4/32, Render28/256542: **591 cases / 433,246 assertions**. Thirty-five scene
+CTest cases pass in parallel. Explicit model controls378 assertions/3 cases and
+native member controls65/2 pass. New coverage exercises original-index move/assignment,
+late visibility/malformed sides and independent legacy observation equivalence for
+normal/preview, session/native/wrapper visibility, foreign worlds, registered
+parking/reactivation and world ownership. Unmanaged detaches still refuse.
+
+Local16,384-unrelated-point admission control, unchanged native bytes:24 brush
+admissions80.1739ms before,11.6773ms final;24 point admissions73.6892ms before,
+6.7302ms final. Intermediate optimized10.17–16.04/6.70–10.23ms retained. Seven
+paths reuse the existing immutable original index; no admission result/live tree
+is cached. Combined member observations reuse only the current call's validated
+live tree and keep reciprocal identity checks. CPU controls, not FPS/whole-editor,
+cold-loading, worst-case input or arbitrary-session guarantees.
+
+Three matched short real-map controls pass90/90/91 assertions,51 swaps each:
+visible edit-to-frame Strata95.806 ->98.190ms, H++90.240 ->87.718ms; hidden H++
+34.015 ->28.388ms. Visible inspection remains a major cost, not a demonstrated
+whole-editor improvement. Short drag medians37.441/34.100/32.659 ->34.730/32.027/
+28.365ms. Final extended Strata/H++ controls each pass60 edits/undos and901 painted
+steps,2068 assertions and1087/1086 swaps, exact native undo and unchanged inputs.
+Sustained edit medians94.275/90.465ms (max132.265/133.758ms); drag33.729/32.107ms
+(max51.019/52.503ms), commit94.323/89.106ms. About51 seconds/owned window, not60FPS
+or arbitrary long-session acceptance. Index-only intermediate runs/images remain
+separately retained, including a180.832ms drag maximum. No cherry-picked FPS claim.
+
+Initial harness attempts are retained: an overbroad wildcard invoked an installed
+opt-in without its required input; a bad exclusion selected none. New lifecycle
+reference setup tried an unmanaged detach and reversed an activation pair, both
+properly refused; corrected ticket/order controls pass without relaxing guards.
+
+Evidence is local under SourceBroom-build-checks/native-content-performance.
+The single normal installation is updated in place to A5.56. Exact installed
+system-only-PATH --probe-edit --scene checker passes both originals and both
+retained CSG maps. One owned installed Source document opens in7.860s and closes
+normally(exit0, no forced stop); original hashes, tested payload, unchanged plain
+shortcut and final process census are verified. Package/startup proof only, not
+actual-tool/operator/compiler/Hammer/engine, cold-load or whole-editor acceptance.
+Installed receipts contain exact source/binary/payload identities. No rollback/
+version/binary backups or release ZIPs. Coalesced inspection, huge-tree scanning,
+displacement/prop authoring and operator/custom-asset/Hammer/engine gates remain.
+
+## Retained A5.55 verification
+
+## A5.55 verified build
+
+Nine Release targets build without compiler diagnostics. Seven full offscreen
+suites pass: FS24/3312, Model369/163598, UI93/4671, App50/2622, GL22/2161,
+Image4/32, Render28/256542: **590 cases / 432,938 assertions**. Fifteen inspector
+CTest cases pass in parallel. Focused model33/1768 and UI16/973 include new
+ownership/filter controls; hidden controls are explicit, not part of suite totals.
+
+New model controls validate exact128/129-edge boundaries, completed shared suffixes,
+cycles/self/foreign/duplicate/budget/partial/empty contexts and200 mixed ownership
+graphs against an independent walk, with unchanged state/serialization. Scene
+projection/geometry/side-state checks and lifecycle/native/history guards still run.
+No persistent admission cache or weaker edit authority is introduced. A broader
+rebuild exposed a prior shadow warning, fixed; an initial wildcard selected no
+cases, corrected. Initial logs are retained rather than counted as passing tests.
+
+Member-filter controls verify owner/native/direct-reference all-term matching,
+counts, no-op/reset/query persistence, visible identity/scroll and hidden selection
+clearing, stale presses, empty actions, Return/nonmutation, undo/reload and full
+native Show/Hide closures despite filtering. Two native member cases pass65 asserts.
+
+Same owned8,192-member CPU harness,12 calls: before construction31/full311/observed-
+snapshot363/admission276ms; optimized24/268/248/200ms; final35/301/261/248ms.
+New24 list-only filters3–5ms, exact counts and unchanged native bytes. No per-key
+live snapshot or visibility-cell formatting. These are local offscreen CPU controls,
+not cold-load, whole-editor latency, worst-case input or viewport FPS guarantees.
+
+Three short native real-map controls pass90/90/91 assertions and51–53 frame swaps.
+Map-inspector edit-to-frame medians101.884/88.826ms (max119.129/93.188ms), hidden
+Entity-inspector33.141ms. Two extended owned native controls, sandbox copies of
+retained Strata/H++ maps, each pass60 edit/undo cycles and901 painted drag steps:
+2068 assertions and1086/1087 frame swaps, exact native undo and unchanged input.
+Sustained edit medians96.719/95.737ms (max132.018/118.143ms); drag33.835/35.516ms
+(max50.207/57.480ms), commit87.814/101.820ms. About53 seconds per owned window.
+Owned H++ framebuffer was inspected and contains scene geometry. Prior420-frame
+failure remains retained; no inferred root-cause fix, arbitrary long-session,
+shader/custom-asset/Hammer/engine, operator or60FPS acceptance claim.
+
+Evidence is local under SourceBroom-build-checks/native-snapshot-performance.
+The single normal installation is updated in place to A5.55. Its exact system-only-
+PATH strict --probe-edit --scene checker passes both originals and both retained CSG
+maps. One owned installed Source document opens in7.000s and closes normally(exit0,
+no forced stop), original hashes/payload/unchanged plain shortcut verified, final
+process census. Package/startup proof only: not actual-tool/operator, compiler,
+Hammer/engine, cold-loading or whole-editor acceptance. Exact source/binary/payload
+identities are in installed receipts. No rollback/version/binary backups or release
+ZIPs. Transform/snapshot work, huge-tree scans and authoring tools remain.
+
+## Retained A5.54 verification
+
+## A5.54 verified build
+
+Nine Release targets build without compiler diagnostics. Seven full suites pass
+offscreen: FS24/3312, Model367/162946, UI92/4606, App50/2622, GL22/2161,
+Image4/32, Render28/256542: **587 cases / 432,221 assertions**. Fourteen focused
+inspector CTest cases pass in parallel. New Qt-model controls cover read-only flat
+roles, owners/native/session/protection text, incomplete/misaligned observations,
+foreign/inactive/removed indexes, snapshot lifetime, same-numeric-ID reload and
+nonmutation. Inspector controls cover identity/selection restoration, stale member
+highlight presses, native/backend refusal, exact history and scroll preservation.
+The first focused run failed two incorrect test expectations about normalized
+reference text and projected group state; the log is retained, expectations fixed.
+
+The same owned offscreen harness uses 8,192 point members and checks every row
+count plus native-byte nonmutation across 12 refresh notifications. Baseline:
+construction201ms / full refresh1176ms / snapshot-only432ms. Optimized warm:
+28/307/287ms; earlier native rerun:43/502/484ms; final:31/318/303ms. Text is now demand-formatted,
+not rebuilt/updated for every Qt row; immutable snapshot storage is shared with
+bindings. These are local synchronous CPU controls, not a cold/painted-FPS/whole-
+loading/worst-case-typing guarantee. Snapshot work remains synchronous and dominates.
+
+Native multi-selection/scrolled-member control passes24 assertions. Three owned
+native painted controls use sandbox copies of the retained Strata and H++ maps, no
+original edits: Map-inspector Strata90 assertions, H++90, Entity-inspector H++91,
+51–52 frame swaps each, framebuffer geometry, exact native undo and unchanged input.
+Final Map-inspector edit-to-frame medians101.952/99.879ms, maxima112.137/141.651ms;
+hidden-inspector H++33.430ms. Drag medians36.896/36.316/32.675ms, commit93.545/
+107.158/31.650ms. Earlier controls observed visible86–96ms and hidden42ms; all
+runs are retained. Only12 samples/control, not60FPS or sustained-session acceptance.
+One owned H++ framebuffer was inspected and shows actual scene geometry.
+
+Evidence is local under SourceBroom-build-checks/native-member-performance.
+The single normal installation is updated in place to A5.54. Its exact system-only-
+PATH strict --probe-edit --scene checker passes both originals and both retained CSG
+maps. One owned installed Source document opens in7.969s and closes normally(exit0,
+no forced stop), with original hashes/payload/unchanged plain shortcut verified and
+a final process census. Package/startup proof only, not actual tool/operator,
+Hammer/engine, cold-loading or whole-editor performance acceptance. Exact source,
+binary and payload identities are in installed receipts. No rollback, version/binary
+backups or release ZIPs.
+
+## Retained A5.53 verification
+
+## A5.53 verified build
+
+Nine Release targets build without compiler diagnostics. Seven complete suites pass
+offscreen: FS24/3312, Model367/162946, UI89/4333, App50/2622, GL22/2161,
+Image4/32, Render28/256542: **584 cases /431,948 assertions**. Complete UI89/4333
+also passes separately. Four focused prop CTest cases pass in parallel. One owned
+native synthetic preview rerun passes48 assertions, actual frame swaps and visible
+non-background geometry; no full native-window suite or operator claim is made.
+
+The same owned offscreen browser profiling harness uses8,195 mounted metadata
+paths, no selected model/pixel decoding, and checks exact result counts after24
+search changes and unchanged native serialization. Before: construction117ms,
+filter changes6394ms; after:70ms/33ms (first optimized34ms). This measures synchronous
+list/filter CPU work only, not initial filesystem mounting, preview readiness,
+painted frame latency, worst-case typing, engine fidelity or sustained sessions.
+The old implementation recreated matching Qt items and converted/split paths/query
+per row; the new flat model retains strings and filters only row indices.
+
+Public controls cover32,768 synthetic paths, shared string storage across filtering,
+read-only flat rows/full accessible path roles, exact existing folder/all-term
+filter semantics, foreign indexes and reload/removal/index invalidation. Browser
+controls verify keyboard/Return nonmutation, synchronized selection, stale intent
+even when a filter retains the candidate, hidden-candidate staging refusal and
+refresh clearing. Native edit/save/history admission is unchanged. Catalogue scans
+on huge/deferred loose trees remain synchronous and need separate profiling.
+
+Evidence is retained locally under SourceBroom-build-checks/prop-list-performance.
+The single normal installation is updated in place to A5.53. Its exact system-only-
+PATH strict --probe-edit --scene checker passes both originals and both retained CSG
+maps. One owned plain installed Source document opens in7.969s and closes normally
+(exit0, no forced stop). Input hashes, tested payload and the unchanged plain shortcut
+are verified; a final process census finds no editor running from the installation.
+This is package/startup verification, not whole-editor speed, custom-asset fidelity,
+actual prop-tool operator acceptance or a new compiler/gameplay/Hammer check.
+Exact source/binary/payload identities are in the installed receipts. No rollback,
+version folders, binary backups or release ZIPs are created.
+
+## Retained A5.52 verified build
+
+Nine Release targets build without compiler diagnostics. Final seven full suites
+pass offscreen: FS24/3312, Model367/162946, UI88/4195, App50/2622, GL22/2161,
+Image4/32, Render28/256542: **583 cases /431,810 assertions**. Offscreen UI is also
+repeated separately. Routine validation does not open a fleet of desktop windows.
+
+Three new cases (88 assertions) cover Source mounted model paths, FGD point-class
+choice, model-only replacement preserving custom/native fields and outputs, no-op,
+byte-exact undo, atomic placement/redo, traversal/non-MDL/legacy/missing assets,
+invalid class/position, read-only/busy refusal and stale action/filter invalidation.
+One native-only rerun of the UI case with SOURCEBROOM_PROP_RENDER_CONTROL=1 passes
+26 assertions, real QOpenGLWidget frame swaps and >20 non-background framebuffer
+pixels on the synthetic Source model, then closes. This is geometry/render plumbing
+proof, not full shader/custom-asset/operator/engine parity. Failed initial include
+and fixture-mount assumptions are retained, corrected before these complete runs.
+
+New Source Prop Browser is modeless/document-owned, uses mounted MDL metadata and
+lazy previews, and explicit replace/place. Skin controls are preview-only, body is
+inherited for existing-prop preview, placement uses default skin/body, class comes
+from current FGD and viewport/grid position uses existing editor rules. No implicit
+physics/static suitability is claimed. Large loose-tree catalogue latency,
+interactive skin/body authoring, animation and engine compatibility remain open.
+The exact normal installed checker passes system-only-PATH strict --probe-edit
+--scene on both originals and both retained CSG maps, input hashes/payload unchanged.
+One owned plain installed Source document opens in6.937s and closes exit0, without
+forced termination or writing the original. This is startup/package verification,
+not actual prop-tool operator acceptance. Provenance and payload identities are in
+the current installed receipt. No rollback, binary backups or release ZIPs.
+
+## Retained A5.51 Source material workflow
+
+## A5.51 tested build
+
+Nine Release targets build with no compiler diagnostics. Seven complete suites pass:
+FS24/3312, Model367/162946, UI85/4107, App50/2622, GL22/2161, Image4/32,
+Render28/256542: **580 cases /431,722 assertions**. The final complete UI suite
+passes offscreen; the prior native Windows full UI84/4098 run also passed. Native tests deliberately open transient tool
+windows; a post-suite census found no remaining SourceBroom/TrenchBroom/UI-test
+processes. This is not an editor window-spawning loop.
+
+New controls cover actual folder boundaries/all-term Source search (legacy OR
+preserved), nonmutating browsing, explicit native material Apply, no-op/undo,
+Use for new brushes, stale selection/material presses, active transactions,
+missing/cleared assets, one-window owner reuse, reload/read-only refusal, and
+idempotent Source versus legacy toggle behavior. The synthetic cube initially had
+incorrect VMF winding and an initial compile used an obsolete BrushFace API; both
+were corrected before the full passing runs, with failed logs retained.
+
+Source CSS/Momentum/generic configs explicitly use default UV scale0.25; native
+loaded faces are unchanged. An installed startup check caught missing required
+surfaceflags/contentflags arrays in the initial new-defaults section. Those were
+fixed, and the added regression parses all three actual shipped profiles and
+checks their UV defaults. That failed startup log is retained. New UI uses the existing supported lazy thumbnail
+renderer, not a new VMT interpreter. Prop selection, sculpt strokes, complete
+shader fidelity and operator acceptance remain planned/open. See SOURCE_UX_PLAN.md.
+Installed verification and identities belong in the current installed receipt;
+A5.50 performance measurements below remain historical, not remeasured claims.
+
+## Retained A5.50 native loading and painted controls
 
 This is a native Source 1 VMF editor fork with configurable game/content/tool
 paths. CSS and Momentum/Strata are the first tested profiles; FTESurf is an
 optional runtime. Implemented, automated, packaged and manually accepted are
 separate states. Full A4/A5 exit and a general release are **not** claimed.
 
-## A5.39 — imprecise caches and entity hidden solids
+## A5.50 candidate — native stages and actual presented frames
+
+The normal Source load path now includes native VMF reading/parsing and eligible
+private editor-scene work in the joined context. Native scanning/loops poll the
+stop token; each stage checks cancellation before and after. Inline/headless
+behavior, strict/native read-only refusal and failure classification remain
+separate. Cancel/error publishes no partial document or texture/model registration.
+Smart-tag configuration validation remains on the caller thread, preserving the
+legacy exception contract. No worker Qt widgets, pixel decode or GL upload is added.
+
+Final nine-target Release build is diagnostic-free. All seven complete suites pass:
+FS24/3312, Model367/162946, UI80/3985, App50/2622, GL22/2161, Image4/32,
+Render28/256542: **575 cases /431,600 assertions**. The complete UI suite also
+passes offscreen. New controls cover native phase cancellation, typed failure
+classification, hidden-pane stale actions, member-row fresh rebinding/storage
+reuse, and full accessibility names/descriptions through QAccessible. Existing
+source/save/identity/history guards are not relaxed.
+
+The final opt-in UI binary is SHA256
+`2178d2e46a49b46d8258efa8ab39a166dd6ff0c4b7ea4d48fe9bef3a7b1102a5`.
+Explicit installed-content runs on the two supplied native forms retain55,861
+material names and FNV64 `15376663169428975478`; original SHA256s are unchanged.
+Loads take5526/5618ms, with1091/1112 UI heartbeats and63/55ms maximum gaps.
+Requested cancellation returns10ms later, without publishing a document/resources.
+These are local samples, not cold-start or worst-case latency guarantees.
+The independent fourteen-assertion catalogue control retains7676 collections/
+55,861 registrations, decodes none for catalogue construction and one demanded
+probe. All content stays present; no shader/texture availability or fidelity pass
+is inferred from names alone.
+
+Painted opt-in controls use an owned work copy, production selection/translation
+and transaction commands, real QOpenGLWidget frameSwapped signals, and a726x510
+3D viewport in an1100x760 native window. Each twelve-step run records51 swaps.
+It verifies exact original native serialization after undo and never saves to the
+supplied input. These are programmatic rendered controls, not mouse-driven drags:
+
+| Inspector/layout | Strata median ms | H++ median ms |
+| --- | ---: | ---: |
+| Discrete edit to presented frame, native member pane visible | 114 | 99 |
+| Transactional step to frame, member pane visible | 38 | 35 |
+| Discrete edit to frame, Entity tab/member pane hidden | 36 | 35 |
+| Transactional step to frame, Entity tab | 36 | 34 |
+
+The hidden member pane immediately invalidates actions/disables controls and
+refreshes synchronously when shown. Reused flat Qt rows rebind all data and scopes;
+this is not a cached/weakened model admission. Visible-pane snapshot/rebuild and
+structural transform costs remain substantial. Different layouts are not a strict
+before/after performance experiment. Earlier repeats vary; none justify60FPS.
+
+The final binary also passes401 alternating rendered transaction steps on each
+form,440 swaps per run,869 assertions each, exact commit/undo restoration and
+unchanged originals. Median step-to-frame is34/33ms, maxima55/48ms. This is a
+bounded stroke, not an hours-long session or leak/fidelity certification. An earlier
+Strata extended attempt timed out after420 swaps; the failed log and its binary
+identity are retained. An isolated recheck and both final controls pass. Owned
+window visibility/minimized/activity/modal/GL diagnostics were added; do not assume
+the timeout was fixed, external occlusion, or harmless without further evidence.
+Longer controlled sessions and any repeat investigation remain open.
+
+The exact normal installed candidate passes system-only-PATH strict
+`--probe-edit --scene` on both originals and both retained native CSG maps. Owned
+plain installed GUI launches open/close cleanly on both originals (document-window
+times7.656/7.671s, exit0, no forced stop). Actual loading-dialog WM_CLOSE returns
+to the welcome window in16ms, without an error/partial document, then exits0.
+The welcome window now says SourceBroom. A real installed Windows UIA picker probe
+checks seven currently visible, nonblank full row labels (including the actual
+experimental CSS name); cancelling creates no document and exits0. It does not
+assert names of virtual/offscreen rows or screen-reader/operator acceptance.
+
+The first UIA actor incorrectly presumed three unsuffixed profile names and all
+offscreen rows, then mishandled modal-first cleanup; only that owned no-map process
+was force-stopped. Its failed evidence is retained. The corrected visible-row and
+modal-lifecycle probe exits normally. Inputs and installed payload stay unchanged
+through the successful installed checks, and the plain shortcut is unchanged.
+Exact executable/source/payload identities are in LOCAL-NATIVE-EDIT-RECEIPT.json
+and SOURCE-RECEIPT.json. No rollback/version tree, binary backup or ZIP is made.
+
+## Retained A5.49 — joined background loading and cancellation
+
+- The normal Source open path stages game/VPK/loose indexing, entity-definition
+  parsing and material catalogue construction in joined workers. The modal progress
+  dialog pumps the UI; Cancel, Escape, reject and window-close request a stop rather
+  than abandoning a worker. Filesystem/index/catalogue loops poll cancellation;
+  blocking OS operations finish before the join. There are no detached threads or
+  worker-side Qt widgets, texture pixel decoding or GL uploads.
+- A load-scoped context retains an inline default for headless/legacy callers. Its
+  executor must invoke once and return only after completion. Worker failures return
+  a content-loading error, not a native-geometry refusal/repair invitation. Explicit
+  cancellation is quiet in the application. Reentrant opens/new documents are guarded
+  while the modal stage pumps events. An existing MapWindow rejects even OS-close
+  during a modal open, preserving its document/logger lifetime; fresh close works
+  after the cancelled open unwinds. A real selector/close-event regression passes.
+- Both model and texture resource registrations stay private until the complete map
+  succeeds on the caller thread. The global resource counter is atomic. Cancelled
+  candidates do not mutate the current document or register partial assets; a successful
+  map retires its constructor's cancellation before publication, so later content
+  refreshes do not inherit a dead progress token. Native preserving-save, path/byte,
+  compile failure and unsupported ownership guards are unchanged.
+- New public controls cover inline/background execution, exactly-once invocation,
+  standard/unknown exceptions, before/during/after-work cancellation, staged model
+  and64 texture resources, unloaded texture state, explicit refresh after retired
+  cancellation, stop-aware disk/lazy/VPK indexing and mid-catalogue polling. Qt controls
+  require real event-loop heartbeats, non-UI worker identity, joined completion and all
+  four cancellation routes. Non-UI progress callers fail before touching widgets.
+  A cancelled fully built catalogue leaves an existing document/resources unchanged;
+  a subsequent successful load and refresh still work.
+- Native Windows testing reproduced the retained visgroup cross-press finding:
+  some Qt styles/focus transitions suppress the first button's clicked signal. The
+  second press now invalidates both action identities immediately. A deterministic
+  signal-order regression and fresh valid-click control pass. UI tests now deploy
+  their own shaders/fonts; a hidden MapWindow can still initialize/render a GL context
+  and must not depend on an owner's installed resource directory. LF/CRLF fixture
+  mismatches were corrected with binary-authored VMFs, not weaker preservation checks.
+- Final nine-target Release build has no compiler warning/error diagnostics. All
+  seven complete suites pass: FS24/3312, Model365/162801, UI77/3940, App50/2622,
+  GL22/2161, Img4/32 and Render28/256542. Full UI77/3940 also passes offscreen;
+  native Windows full UI passes repeatedly. Earlier setup, fixture and cross-press
+  failures remain in local evidence; they are not erased by a passing rerun.
+- Read-only normal-document/progress controls on both supplied originals retain all
+  55,861 materials and exact sorted-name FNV64 15376663169428975478, and serialize
+  the unchanged native scene exactly. Final exact-build load5,683ms/5,577ms;
+  658/666 UI timer beats; maximum gaps475/401ms. A cancellation control returns38ms
+  after its UI request,
+  publishes zero resources and leaves the input unchanged. These are visible progress
+  over an unshown document with complete content metadata, not painted3D FPS,
+  cold-cache guarantees, all-assets-ready or human acceptance. Native parsing/private
+  editor setup remains synchronous and is the next measured loading gate.
+- Final complete-content/demand control passes14 assertions:7,676 collections,
+  55,861 registrations/names, exact FNV64, zero catalogue pixel decodes, then one
+  explicitly requested probe. Mount2,716ms/reload2,687ms/catalogue2,157ms; these are
+  sequential local controls, not cold-cache or painted-response guarantees.
+- The single normal installation is updated IN PLACE. Exact installed strict
+  `--probe-edit --scene` passes both originals and both retained ordinary-CSG maps.
+  System-only-PATH owned GUI launches open/act/close0 on both supplied forms, with
+  unchanged inputs/payload and no forced stop. Document-window times7.625s/8.531s
+  are launch smokes, not a loading-speed or all-assets-ready improvement guarantee.
+  Actual loading-dialog WM_CLOSE cancels back to the welcome window in47ms, without
+  an error or partial document; that owned application then exits0. The plain
+  shortcut is unchanged. Source patch/reverse-apply/full manifest and exact binaries
+  identify the dirty source/build; no commit/push, rollback or release archive.
+- Exact build/source hashes, failed attempts and private local profiling receipts are
+  under `SourceBroom-build-checks/async-content` (not committed). Installed status and
+  strict/probe/owned normal-window results are recorded separately in the normal
+  `LOCAL-NATIVE-EDIT-RECEIPT.json`. Update only that normal installation in place;
+  no rollback/version/archive copies. Original maps and active source/build are retained.
+
+## Retained A5.48 candidate — fixture gates and no-rollback policy
+
+- At the owner's request, deleted only `SourceBroom-alpha-a5.40` and its ZIP:
+  153,562,381 file bytes reclaimed. Active installed executable is unchanged at that
+  cleanup boundary; active source/build/maps are retained. No replacement rollback,
+  release folder or archive is created. Small local receipt: `rollback-removal.json`.
+- Reproduced the preference reload fixture's intermittent Windows rename AccessDenied:
+  five successful repeated old runs, then one failed case with two rename assertions.
+  The fixture now uses the application's atomic QSaveFile replacement primitive,
+  direct-write fallback explicitly disabled, with flush/distinct-mtime/content controls.
+  Twelve repeated controls pass92 assertions each. Existing reload/unsaved-key/
+  notification checks remain; production preference behavior is not changed.
+- New synthetic startup-timeout compiler mode sleeps before its calls file is written.
+  The old timeout assertion produces two desired failures with654 controls passing.
+  The corrected fixture requires timeout text, actual child exit, exactly one stage
+  launch, no BSP promotion, and zero-or-one complete logged calls; the new startup
+  case requires zero. Other failure modes still require exact stage counts. The100ms
+  deadline and production compiler logic are unchanged; failures capture their mode.
+- Both complete corrected UI runs pass70 cases/3870 assertions, including the prior
+  failing seed. Final nine-target Release build (product, checker, seven suites) has
+  zero compiler warning/error diagnostics. All seven final complete suites pass:
+  FS22/3292, Model363/162665, UI70/3870, App50/2622, GL21/2159, Img4/32 and
+  Render28/256542. No production preference/compiler policy or native-data guard change
+  is inferred from these fixture corrections.
+- Normal installation updated IN PLACE; no rollback/version/archive package created.
+  Exact installed strict `--probe-edit --scene` checker passes both native originals.
+  System-only-PATH owned normal GUI opens/acts/closes0 for both, unchanged inputs and
+  tested payload, no forced stop. Local document-window times8.125s/6.844s include a
+  selector where required, not cold/all-assets-ready/painted-response measurements.
+  Existing plain shortcut is unchanged. Source-code/product/checker hashes, full
+  dirty-source patch, reverse-apply check and installed receipts identify the exact
+  source/build; no commit/push is inferred. Initial packaging guard rejected CRLF as
+  whitespace under the wrong Git normalization; the native-line-ending check passes.
+  That guard failed before installed files were changed.
+- Final installed-content control passes14 assertions:7,676 collections,55,861
+  materials/registrations, exact FNV64 15376663169428975478, zero catalogue pixel
+  decodes and one explicitly demanded probe. Local mount2,738ms/reload2,602ms/
+  catalogue2,041ms; prior4.68s to2.75s result remains a narrow sequential control.
+- Additional worktree cleanup verifies all351 old A4 folder files against its exact
+  original archive SHA/content before deleting that folder, archive/checksum and the
+  obsolete A5.39 symbol copy. Total423,299,706 file bytes (about404MiB) reclaimed.
+  Active installed executable/current build symbols are hash-unchanged across cleanup.
+  Source/build/maps and the small prototype-source archive/history are retained.
+- Earlier failed attempts, baseline runs and exact small receipts remain under
+  `SourceBroom-build-checks/fix-forward` and `rollback-removal.json`. No runtime,
+  independent Hammer, advanced authoring or painted long-session acceptance claim.
+
+## Retained source-only continuation — lazy content mounts and grouped VPK indexing
+
+- Source gameinfo loose directories now use a shallow root snapshot and on-demand
+  top-level DiskFileSystem subtrees. Ordinary non-Source/writable mounts are unchanged.
+  No assets are dropped, material directories pruned, or native-map guards changed.
+  There are no detached/background tasks or persistent cache files.
+- Public LazyDiskFileSystem controls cover complete eager path/depth/true-case parity,
+  root/queried-subtree explicit refresh, unqueried first-demand semantics, missing roots,
+  symlinks, root-case collision fallback, virtual precedence, reentrant deferred error
+  reporting, cached failures without partial publication and concurrent demand/reload.
+  The case-sensitive-host collision fallback is present but that specific branch is not
+  exercised on this ordinary case-insensitive Windows volume.
+- VPK indexing reuses grouped parents and shares immutable numbered archive paths
+  across loaders. Synthetic 128-parent/mixed-nested-name/duplicate controls check every
+  demanded payload. Separate chunks are deliberately created only after indexing, proving
+  no early chunk demand and that parser-local path-map lifetimes are not borrowed.
+- New VPK path controls initially pass 1,290 assertions with one desired Windows failure:
+  `/outside` was root-relative, neither fully absolute nor root-named. Rejecting any root
+  path closes that existing gap; parent traversal and all existing byte budgets remain.
+  A preceding test-fixture compile failure used a zero-argument path-info callback;
+  corrected to the required path argument. Both attempts remain in local evidence.
+- Initial complete offscreen FS22/3292, Model363/162665, UI70/3800, App50/2622,
+  GL21/2159, Img4/32 and Render28/256542 pass. A compiler warning then identifies the
+  Reader's unsigned return type narrowing to a 16-bit archive-path map key; the key now
+  matches the return type. Final eight-target Release build has no compiler warning/error
+  diagnostics. All changed C++ files have no clangd diagnostics.
+- Six final exact-build suites pass with the same totals. Final UI70/3793 retains one
+  QPreferenceStore rename AccessDenied failure. Same-seed full retry UI70/3803 retains
+  that error plus a transient SourceBuild missing calls-file fixture failure (3 assertions
+  across2 cases). Isolated same-seed SourceBuild and MaterialCollectionEditor pass;
+  QPreferenceStore still fails. All runs remain recorded; the earlier green UI run is not
+  treated as fixing these findings. Focused Source Patch/precedence, VPK/lazy indexing
+  and explicit material freshness controls pass. Do not promote as a fully green build.
+- Read-only installed Momentum content profiling retains 7,676 collections, 55,861
+  registrations/materials and exact sorted-name FNV64 15376663169428975478 throughout.
+  Catalogue metadata causes zero pixel decodes; one explicitly demanded probe decodes.
+  Local before/lazy-only/lazy-plus-VPK mount times are 4,676/3,585/2,746ms; explicit
+  reload 3,540/3,328/2,637ms. Catalogue time changes from 1,626 to 2,057ms because loose
+  material indexing is deferred, not eliminated. These sequential local controls are
+  not cold-cache guarantees or full application responsiveness measurements.
+- Owned normal build-tree GUI smokes open both untouched native forms with system-only
+  PATH and plain game selection as needed. Final Strata document window 8.594s; Hammer++
+  6.906s. Both act, exit cleanly without forced stop, and retain the input SHA.
+  These are launch smokes, not painted editing, all-assets-ready, independent Hammer
+  comparison, gameplay or human acceptance.
+- Evidence is local under `SourceBroom-build-checks/lazy-content`; no private inputs,
+  generated asset copies or logs are committed. This is **source/build-tree only**:
+  installed A5.47, its receipts, plain shortcut and single rollback stay unchanged.
+  Large first-demand subtrees and VPK indexing remain synchronous; background/progress/
+  cancellation, painted interaction and longer sessions are the next performance gates.
+
+## Earlier source-only continuation — material collection selection startup cost
+
+- Continued the roadmap's performance work in `Map_Assets.cpp`: one narrow-string
+  conversion per path before natural sorting; no identical catalogue subtraction
+  when the enabled-folder property is absent. No VMF/geometry guards, content
+  membership, native bytes or persistent asset-cache policy change.
+- Added public controls for exact case/whitespace/zero-padding names, nesting,
+  duplicate/unknown selections, explicit empty versus absent/all properties, and
+  current catalogue replacement/emptying. These functional controls already pass
+  before the optimization; the motivation is measured work, not a functional RED.
+- A synthetic opt-in control with8,192 folders and eight enabled/disabled-list
+  query pairs measures1,293.49ms before versus222.334ms after on this host.
+  Timing is output only, never a flaky pass/fail threshold. Focused Map_Assets,
+  timing and explicit loose-file reload freshness:133 assertions/3 cases pass.
+- Complete offscreen Model362/162650 and UI70/3800 pass. Product, model-test and
+  UI-test Release targets build without compiler warning/error diagnostics;
+  clangd reports no diagnostics in the two changed C++ files. Earlier intermittent
+  preference rename failures are not thereby declared fixed. GL/Render/App/FS
+  suites were not rerun for this model-only collection-selection change.
+- The existing installed-content profiling test passes14 assertions both before
+  and after:7,676 collections,55,861 registrations/materials, identical sorted-name
+  FNV64 signature15376663169428975478, zero metadata/catalogue pixel decodes and
+  one successful explicitly demanded texture decode. Initial mounting remains
+  about4.4–4.6s; this patch does not solve mounting or implement background loading.
+- One sequential unsampled GUI pair opens the same native original through the
+  owned normal game selector/document window: installed A5.47 baseline11.422s,
+  build-tree candidate9.125s. Both exit cleanly and retain the input SHA. Unequal
+  selector/startup overhead and warm caches prevent attributing that difference
+  solely to this patch; it is a launch smoke, not a cold-loading benchmark, painted
+  latency measurement, Hammer comparison or human acceptance.
+- Evidence stays local under `SourceBroom-build-checks/continuation-catalog`.
+  No original map is written and no private asset/log is committed. **Only source
+  and the adjacent build tree are updated**; the normal installed A5.47 executable,
+  installed documentation/receipts, shortcut and single rollback are unchanged.
+  Background/lazy mounting, painted interaction and longer sessions remain next.
+
+## A5.47 — reported UI stalls and loading costs
+
+- Owner A5.46 feedback: native editing works, but map loading and editing are
+  extremely laggy. The earlier full-map model correctness streams did not test
+  full-window interactive responsiveness. No human performance acceptance is
+  inferred from them or from this implementation.
+- Owned-process primary-thread samples, resolved against matching full PDBs,
+  identify repeated whole-map native-visgroup polygon validation, VPK/index
+  allocation, material catalogue lookup and inspector construction. No existing
+  user window, system-wide trace, original-map write or screenshot is required.
+- Visgroup inspection shares the existing exact unchanged-original geometry
+  proofs and original-node index. Live identity, side-state, layouts and opaque
+  checks remain fresh. Changed/generated geometry never borrows original proofs.
+  Active drag transactions invalidate/freeze stale inspector actions but defer
+  the expensive rebuild to the final boundary. A timer covers empty cancellation;
+  non-modifying session visibility also refreshes synchronously at transaction end.
+- Real native inputs, full unshown MapWindow and event delivery: eight single
+  moves on Strata previously937–998ms each (median943ms); current Strata93–95ms
+  (median94.43ms), Hammer++90–97ms (median93.98ms). Sixteen long-running drag
+  steps per form take24–26ms (median24.16/24.17ms), with a93–95ms final commit.
+  Native parse without game assets is about0.37–0.38s. Both14-assertion workflows
+  return exact original native bytes after undo and retain unchanged input hashes.
+  These use a test asset configuration and do **not** paint: not real-game
+  rendered FPS, all-brush edit coverage, a cold-start test or unlimited-history proof.
+- Archive component lookup/creation avoids repeated temporary suffix/prefix
+  paths; archive opens avoid true-path reconstruction when only an entry is used.
+  Normal unsampled, system-only-path GUI checks reach the same Strata document
+  window in14.72s before vs8.86s after; Hammer++ after8.00s. Timings include the
+  owned game selector when present. They are local sequential runs, not a cold
+  storage benchmark or proof that every material/prop is ready. **Loading remains
+  several seconds**; background/lazy game/catalogue work and painted latency
+  remain performance gates.
+- Current full Model362/162637, UI69/3775, FS20/1820, App50/2622,
+  native-Windows GL21/2159 and Render28/256542 all pass. Public new UI controls
+  prove no member-tree reset during intermediate drag steps, stale actions are
+  disabled, and commit/cancel refresh correctly. Existing session visibility
+  assertions stay intact. Filesystem controls preserve casing, trailing paths,
+  file/directory collisions, payloads and indexes after512 sibling insertions.
+  Earlier UI preference-rename intermittency is not declared repaired merely
+  because this final run passes.
+- Both retained A5.46 CSG VMFs pass the **current** ordinary Build-button path
+  through installed Momentum VBSP/VVIS/VRAD to validated BSP25,21 assertions per
+  form; no game launch or new gameplay/Hammer acceptance. A5.46 six complete
+  vertex/edge/face history streams remain historical evidence, not re-dated here.
+- The new deferred refresh initially broke two existing session-hidden display
+  assertions. Both are fixed by the non-modifying final-boundary callback; the
+  failed full run is retained. Profiler/tool setup failures are retained too.
+  Local evidence: `a547-interactive-performance`; no private map/content/log is
+  committed or bundled. The normal install is updated in place with one unchanged
+  rollback and no new release folder/archive. Operator recheck is still required.
+
+## Retained A5.45/A5.46 — native history and ordinary CSG
+
+- The normal Convex Merge/Subtract/Intersect/Hollow commands now act on admitted
+  ordinary brushes, not a converted MAP or replacement scene. Fresh identities,
+  known cache reconstruction, Source lighting/object metadata, native groups and
+  brush-entity ownership, empty-owner cleanup, save/reopen and exact undo/redo
+  have public acting controls. Fresh primitives and later generations stay
+  editable; clearing history disposes parked owners without invalidating live
+  geometry. Every operation is one modifying history step.
+- Genuine initial CSG RED:12 desired failures with72 controls still passing.
+  Real-map qualification then exposed loss of input-side provenance on a hollow
+  fragment. Source kernel reconstruction now retains literal matched-side
+  bindings; no numeric tolerance/cache/ref guard is relaxed. Synthetic distant
+  rotated geometry checks producer bindings and distinct native lighting counts.
+- Partial/unknown caches, opaque fields, terrain, references, foreign input sides,
+  ambiguous conflicting lighting and malformed/over-budget output stay guarded.
+  A late-batch refusal leaves detached bindings and identity counters unchanged;
+  the next successful operation matches a fresh control byte-for-byte.
+- Replay checks exact native data before acting, including parked outputs.
+  A separate fail-atomic Undo opt-in preserves retry history. Transaction replay
+  restores any completed prefix/undone suffix; failure observers see restored
+  history and cannot destroy an executing command or recursively replay it.
+  Clearing/throwing observers and legacy default behavior have acting controls.
+- Both supplied map forms retain **eight actual hollow edits** each, exercise
+  merge/undo/redo and native save/reopen, with2,439 to2,481 brushes (**70 assertions
+  each**). These are samples of CSG geometry, not an all-brush CSG certification.
+  Both original input hashes remain unchanged.
+- Both resulting native VMFs pass the normal **Build** button path using actual
+  installed **Momentum VBSP → VVIS → VRAD**, with independently validated new
+  **BSP25** outputs (**21 assertions each**). No game launch or new Hammer/runtime
+  acceptance is claimed; unavailable original custom-material warnings remain.
+- A5.45 removes measured repeated indexing/immutable-proof work while retaining
+  current live ownership/admission checks. Complete **unsegmented** vertex/edge/
+  face streams pass all **2,434 ordinary brushes in BOTH forms**, with five
+  displacement guards and zero ordinary refusals. This is stronger than the
+  earlier128-brush segments, not a claim about all possible long sessions.
+  The final model binary repeats all six streams successfully:9,763 assertions
+  each,132–274seconds per whole-map stream with at most two model processes.
+  Inputs are SHA-unchanged. These are model-workflow timings, not measured GUI
+  frame/drag latency or whole-startup timings.
+- Current full **Model362/162637**, **App50/2622**, **GL21/2159** and
+  **Render28/256542** pass; GL/Render use the native Windows platform. The new
+  ordinary CSG UI test passes all eight normal/preview variants (**88 assertions**),
+  including modal-tool gating, real QAction activation, byte-exact history and
+  disabled preview actions. Full offscreen UI is **67/68,3734/3735 assertions**:
+  the retained Windows QPreferenceStore AccessDenied rename remains unrelated
+  and is not repaired/suppressed. An earlier full run also retained an intermittent
+  dummy-tool fixture-input failure; isolated SourceBuild passes629 assertions.
+- Development failures remain in local evidence: the initial unconditional CSG
+  refusals, the genuine private hollow refusal, obsolete pre-feature refusal
+  expectations (replaced by actual opaque-input guards, not skipped), an incorrect
+  new-hull-material test assumption, and diagnostic-fixture/compiler setup
+  attempts. These are not credited as passing runs.
+- Local ignored evidence is under `a545-native-performance` and `a546-native-csg`.
+  No private VMFs, derived maps or compiler logs are committed or bundled. The
+  existing installation is updated in place and retains one rollback, not another
+  release archive or per-map launcher.
+- **Still open:** terrain CSG/topology/creation/power/group/entity cases and
+  unsupported transforms; arbitrary/reference/opaque rewrites; missing custom
+  assets, independent matching-Hammer comparison and full-map playthrough.
+  Ordinary merge/intersection require a common immediate parent; interactive
+  ceilings are256 inputs,65,536 input faces and4,096 fragments/outputs. They are
+  explicit editor resource bounds, not Source compiler-format limits.
+
+## Retained A5.44 — whole-world displacement duplicate/delete
+
+- Whole displacement world brushes now use ordinary Duplicate/Delete, including
+  native-template and generated owners, authored alpha/distance/offset data,
+  known point_data/vertices_plus caches, unique IDs and exact command history.
+  The closed proof validates raw nested metadata as well as projected geometry
+  and original/generated side provenance; it is not an opaque-data bypass.
+- Public desired ownership tests genuinely fail on the old implementation
+  (25 desired failures;124 controls pass), then pass. Further independent sample
+  edits on a moved copy, preserving save/reopen, original isolation, loaded and
+  generated deletion and stable history are covered. Unknown/nested/duplicate/
+  malformed metadata refusals act through the model commands and preserve
+  geometry, selection, IDs and original input bytes.
+- Real-map qualification exposed Strata's five64-bit allowed-vertex words. Classic
+  Source's ten32-bit and Strata's five64-bit masks are validated losslessly and
+  copied verbatim, including UINT64_MAX. Public unchanged13-format mask cases
+  produce69 controls and2 desired failures before the fix, then all85assert pass.
+  Overflow, underflow, fractions/exponents, counts, unknown row keys stay closed.
+- The existing1,048,576 sample ceiling also covers session-retained generated
+  terrain owners. Two individually admissible124-owner power6 lanes exceed the
+  combined budget; batch failure leaves all node bindings and source bytes
+  unchanged, and a later valid copy receives the first expected fresh ID.
+- Both supplied Strata and Hammer++ versions: **all five terrain brushes**, not
+  a sample, pass clone/move/delete/retained history/save/reopen and exact undo/redo
+  (**542 assertions each**). Both original SHA-256 hashes are unchanged. Each
+  export retains the five originals plus five independently moved terrain copies.
+- Both such exports pass actual installed **Momentum VBSP → VVIS → VRAD** and
+  validation of the new **BSP25** (**15 assertions each**). Owned staging only;
+  no user/runtime map overwrite, no game launch, no new Hammer acceptance.
+- Seven actual Release targets build with **zero compiler warning/error lines**.
+  Final complete **Model348/159975**, **App50/2622**, **GL21/2159**,
+  **Render28/256542** and **offscreen UI67/3654** pass. Desktop GL/Render tests use
+  the Windows platform, not an offscreen software-render substitution.
+- An additional full **native-Windows UI run remains65/67** (3621/3626assert):
+  cross-pressed synthetic visgroup buttons and camera-inspector fixture-input
+  open. These non-terrain failures are retained, not repaired, suppressed or
+  relabelled a pass; their cause is not conclusively diagnosed. The separate
+  complete offscreen UI run passes. Earlier known preference-rename failures are
+  likewise not claimed fixed because they do not reproduce in this pass.
+- Failed development/setup attempts remain: first wrong-shaped negative fixture;
+  UI discovery without Qt DLL PATH; a broad tag run that accidentally included
+  opt-in tests without their environment; and the first private-map harness's
+  incorrect fixed undo-command count. The corrected harness records the exact
+  actual selection/edit history span and still requires exact original bytes.
+  Strata's original real mask refusal is retained as genuine product RED.
+- Local proof: C:/HammerDream/SourceBroom-build-checks/a544-displacement-ownership.
+  Private VMFs/logs are not committed or bundled. The normal installation is
+  updated in place with current source/binary manifests and all receipts;
+  existing A5.40 rollback remains unchanged. No new release archive or launcher.
+- **Not completed:** terrain clipping/CSG/topology, mirror/nonuniform scale,
+  creation/power/general sculpting, group/brush-entity ownership, unknown/ref
+  rewriting, custom-asset completeness, long-history performance, independent
+  matching-Hammer/visual or full-map runtime acceptance. See the prioritized
+  [continuation plan](ROADMAP.md#immediate-continuation-plan).
+
+## Retained A5.43 — complete ordinary-brush audit and actual normal-button runtime loop
+
+- Genuine RED: the daily operation audit still refuses one ordinary brush after
+  A5.42 movement passes. Public complete redundant-cache fixtures fail normal
+  shape/ownership operations before the recipe fix. A complete known uniform
+  cache can be rebuilt from validated target geometry for an intentional edit;
+  exact carries and no-geometry-change preservation remain separate. Malformed
+  formats, bad counts/indices, unknown fields, partial/mixed layouts, references,
+  side-state registration and geometry bounds are not relaxed.
+- Cached native group creation and ownership previously refuse. Closed layout
+  admission now covers these caches in projection, group creation/clone/removal,
+  grouped members and a grouped entity destination. Both schemas have public
+  save/reopen/further-transform/history controls and acting malformed/foreign
+  component refusals. Native groups are not flattened and unsupported components
+  remain protected.
+- Both supplied map forms: move/rotate/uniform scale pass2,439 brushes each;
+  nonuniform scale/mirror/duplicate/delete pass2,434 ordinary brushes with five
+  explicit displacement guards. Complete128-brush segments cover every original
+  index for vertex/edge/face/clip:2,434 successful edits, five displacement guards,
+  zero other refusals per operation/form. The all-history vertex/edge/face runs
+  reached their600s supervisor bound; those attempts remain logged. Segmentation
+  proves coverage, not long-session performance. Supplemental exhaustive group
+  history stress also hits its bounds and is cancelled, not counted as passing
+  all-brush group coverage; public group lifecycle and retained real-map group
+  scenarios pass. Each completed command is undone and the original brush/
+  modification state is checked; original inputs are unchanged.
+- Both forms pass retained move/rotate/nonuniform-scale/UV/group/clone changes,
+  preserving save, native reopen, continued grouped editing, repeated undo/redo
+  back to original bytes and fresh brush/material/UV/entity authoring. Private
+  input data is not a public fixture. Output is create-new and never an original.
+- The actual production Build & Play button compiles the native-saved edited
+  real-map copy through installed Momentum VBSP/VVIS/VRAD. Each stage is version
+  checked; the runtime receives an identical new BSP25 without replacing a map.
+  A genuine safe-name RED precedes preservation of sanitized map-mode prefixes.
+  The runtime HUD confirms Surf mode for the unique `surf_` build.
+- Native-window spot-check: the newly authored textured platform is visible;
+  two stationary captures show an eye position64.03 units above its known top,
+  rather than the previous lower floor. The tested window is tied to the unique
+  executable/command line; only that window is closed normally. No global keys,
+  process-name/PID kills or unowned window inputs. Earlier unsupported wait/RCON
+  automation, native-separator test assertion and an outside-seal probe placement
+  are retained, not counted as runtime passes. Compiler warnings for unavailable
+  custom materials remain; dark original surfaces and full-map visual/gameplay
+  acceptance are open. This is not an independent human/Hammer signoff.
+- Installed normal EXE, system-only PATH: the raw VMF first opens the expected
+  Source game selector. An initial wait-only45s smoke and90s investigation did
+  not act that modal dialog and were stopped via original Popen handles. The
+  corrected acting test selects Momentum through owned UI Automation, then the
+  document acts in13.3s and exits0; the Hammer++ form acts in11.5s and exits0.
+  Inputs and the complete installed payload remain unchanged. This is no claim
+  that waiting/retrying fixed loading; first-open profile choice is still needed.
+- Seven final Release targets build with no compiler diagnostics. Full Model
+  344/344 (159095 assertions), App50/50 (2622), GL21/21 (2159), Render28/28
+  (256542) pass. UI66/67 (3651/3652) retains the known QPreferenceStore native
+  rename AccessDenied failure; no retry, skip or unrelated preference fix.
+
+## Retained A5.42 — exact motion, incidence proof, stable startup and Windows save fix
+
+- Genuine RED: full private-map movement audit refuses10 of2,439 brushes on
+  A5.41; coherent synthetic cached-corner offsets beyond the local bound refuse
+  vertex/clip edits. Exact movement is now separate from association; a complete
+  shared-face incidence bijection can prove shape correspondence. Quarter-gap,
+  cyclic/order, format/count/index, unknown/reference and geometry controls remain.
+- Both supplied forms: all2,439 brush moves and material admissions pass; a full
+  move saves/reparses/undoes/redoes. The exact reported brush passes vertex/clip,
+  save/reopen, continued edit and ownership/history checks in both forms.
+  Originals are byte-identical. This is not all possible topology operations.
+- Hidden-parent UI construction has an acting unparented-show observer control
+  and no unexpected top-level show. Owned native startup traces before the fix
+  show multiple transient controls; after caller/stack parenting only MapWindow
+  shows. No artificial wait/filter ships. Large-map opening still takes seconds.
+- Complete same-folder external Tools++ discovery, Unicode/spaced paths, no
+  partial mixing, unchanged game/runtime/target, per-game persistence, CPU-only
+  family defaults and version mismatch refusal pass. An actual installed Tools++
+  CPU compile of the authored sealed ramp passes all3 stages and each BSP20
+  header check (17 assertions), source unchanged, no game launch/runtime promotion.
+  The private map was not certified for classic Tools++; Strata25 stays enforced.
+- The full-model save failure is not a visgroup defect: new diagnostics show
+  Windows error3, temp length261. A dedicated long-parent save fails before the
+  native extended-path fix. Atomic-save controls then pass including create,
+  replace, recoverable backup, unchanged save, external-change/missing-parent
+  refusals and no abandoned temp. The test's legacy cleanup initially could not
+  delete its long backup; an explicit extended-path cleanup fixes the test itself.
+  Full Model341/341,157182 assertions passes; no skip/retry/save-policy weakening.
+- Final UI67/67,3612 assertions and App50/50,2622 assertions pass. Earlier known
+  preference rename AccessDenied failures and all failed development attempts
+  are retained, not fixed/suppressed. Independent Hammer/visual/runtime acceptance,
+  unsupported native features and initial content latency remain separate.
+
+## Retained A5.41 — normal native handle editing and real-map compilation
+
+- Genuine pre-wiring RED: native vertex, edge, add/remove vertex operations refuse
+  topology changes in both known cache schemas. Application VertexTool now runs
+  both Standard and native VMF through real drag/remove/undo/redo operations.
+- Typed registration preserves source ownership, allocates unique split side IDs,
+  inherits lighting properties and stages complete-batch validation before any
+  binding/ID publication. Late invalid entity contents leave the earlier brush
+  and command-owned facets untouched; the next valid edit receives control IDs.
+  Collated drags, repeated undo/redo, duplication and fresh brushes are tested.
+- Cache correspondence uses disjoint quarter-gap neighborhoods, not an absolute
+  unit cap. Multi-unit stale caches carry their shape on translation; intentional
+  shape edits regenerate known caches. Bounds, unknown/mixed payloads, malformed
+  counts/indices, noncyclic/ambiguous matches and geometry-reference guards remain.
+  Negative fixtures exceed this actual local boundary rather than an old one-unit
+  threshold; an earlier unanchored negative fixture changed a plane, not a cache,
+  and is now anchored to the quoted cache value.
+- Installed actual VMF inputs remain read-only. Both forms of the operator map
+  pass25 sampled world-brush vertex/save/reopen/undo/redo checks (234 assertions
+  each); the Strata clipping sample passes25/25 (5539 assertions), including its
+  old refusal. These are samples, not unrestricted all-map/Hammer acceptance.
+- An edited native copy first fails production preflight from repeated extension
+  warnings exhausting maxDiagnostics. The regression test reproduces with2048
+  blocks. Coalescing keeps exact counts/first source location, scans all entries,
+  catches a later world error and still refuses distinct diagnostic overflow.
+  The edited real map then compiles through actual installed Momentum VBSP, VVIS,
+  VRAD to a validated BSP25 (15 assertions), original inputs unchanged; no game
+  launched. Warnings remain visible and no source assets enter the public repo.
+- Five real Release targets build without compiler warnings/errors. App2622/50
+  passes. Earlier UI3469/66 passes; final UI65/66 retains three known preference
+  rename AccessDenied failures. Full Model337/338 retains a save failure in the
+  untouched native-visgroup test (isolated pass). No skip, suppression, retries
+  for green or unrelated save-system fix is claimed. All failures remain logged.
+- Full CSG, displacement creation/sculpting, human visual/Hammer and runtime
+  collision acceptance remain separate. This delivery improves the default
+  program; per-map launch scripts and source conversion are not prerequisites.
+
+## Historical A5.39 — imprecise caches and entity hidden solids
 
 - Red on A5.38 code: an imprecise cube refused move, rotate and clip in both
   schemas; in-tolerance offsets (0.9, 0.4) refused; an entity hidden solid

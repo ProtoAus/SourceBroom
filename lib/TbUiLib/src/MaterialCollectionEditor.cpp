@@ -19,7 +19,17 @@
 
 #include "ui/MaterialCollectionEditor.h"
 
+#include <QCryptographicHash>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QListWidget>
+#include <QPushButton>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -28,30 +38,253 @@
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
 #include "mdl/Map_Assets.h"
+#include "mdl/SourceContent.h"
 #include "mdl/WorldNode.h" // IWYU pragma: keep
 #include "ui/BitmapButton.h"
 #include "ui/BorderLine.h"
 #include "ui/MapDocument.h"
 #include "ui/MiniToolBarLayout.h"
 #include "ui/QPathUtils.h"
+#include "ui/SourceAssetPicker.h"
 #include "ui/TitledPanel.h"
 #include "ui/ViewConstants.h"
 
+#include "kd/result.h"
 #include "kd/vector_utils.h"
 
+#include <algorithm>
 #include <cassert>
+#include <exception>
+#include <mutex>
+#include <thread>
 
 namespace tb::ui
 {
 
+struct MaterialCollectionEditor::SourceLibraryState
+{
+  std::mutex mutex;
+  std::optional<Result<std::vector<std::filesystem::path>>> result;
+  bool started = false;
+  // Last member: cancellation/join completes before result/mutex are destroyed.
+  std::jthread discovery;
+};
+
 MaterialCollectionEditor::MaterialCollectionEditor(MapDocument& document, QWidget* parent)
   : QWidget{parent}
   , m_document{document}
+  , m_sourceLibraryState{std::make_unique<SourceLibraryState>()}
 {
   createGui();
   connectObservers();
-  updateAllMaterialCollections();
-  updateButtons();
+  updateUi();
+}
+
+MaterialCollectionEditor::~MaterialCollectionEditor()
+{
+  m_sourceLibraryTimer->stop();
+}
+
+bool MaterialCollectionEditor::addSourceLibrary(
+  const std::filesystem::path& directory, const bool checked)
+{
+  const auto path = sourceAssetDirectoryIdentity(directory);
+  if (!QFileInfo{pathAsQString(path / "gameinfo.txt")}.isFile())
+    return false;
+  const auto value = pathAsQString(path);
+  for (auto i = 0; i < m_sourceGames->count(); ++i)
+  {
+    if (m_sourceGames->item(i)->data(Qt::UserRole).toString() == value)
+      return true;
+  }
+  auto* item = new QListWidgetItem{
+    sourceAssetGameIcon(path), sourceAssetGameName(path), m_sourceGames};
+  item->setData(Qt::UserRole, value);
+  item->setToolTip(value);
+  item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+  item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+  return true;
+}
+
+void MaterialCollectionEditor::updateSourceLibraries()
+{
+  const auto source =
+    m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+  m_sourceLibrariesPanel->setVisible(source);
+  if (!source)
+    return;
+  if (
+    m_sourceLibrarySettingsKey.isEmpty()
+    || m_sourceLibraryGamePath != m_document.map().gamePath()
+    || m_sourceLibraryGeneration != m_document.mapGeneration())
+  {
+    m_sourceLibraryGamePath = m_document.map().gamePath();
+    m_sourceLibraryGeneration = m_document.mapGeneration();
+    const auto identity =
+      pathAsQString(sourceAssetDirectoryIdentity(m_sourceLibraryGamePath));
+    m_sourceLibrarySettingsKey =
+      "SourceMaterialLibraries/"
+      + QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha256).toHex();
+    auto selected = QStringList{};
+    for (const auto& path : m_document.map().sourceMaterialLibraries())
+      selected.push_back(pathAsQString(sourceAssetDirectoryIdentity(path)));
+    auto settings = QSettings{};
+    const auto remembered =
+      settings.value(m_sourceLibrarySettingsKey, selected).toStringList();
+    auto known = QStringList{};
+    for (auto i = 0; i < m_sourceGames->count(); ++i)
+      known.push_back(m_sourceGames->item(i)->data(Qt::UserRole).toString());
+    m_sourceGames->clear();
+    for (const auto& path : remembered)
+      addSourceLibrary(pathFromQString(path), true);
+    addSourceLibrary(m_sourceLibraryGamePath, remembered.contains(identity));
+    for (const auto& path : known)
+      addSourceLibrary(pathFromQString(path));
+    updateSourceMounts();
+    m_sourceLibraryStatus->setText(
+      (remembered == selected
+         ? QString{}
+         : tr("Remembered checklist is not yet applied to this map. "))
+      + tr(
+        "Check games, then Apply. Drag to reorder; the first checked game wins duplicate "
+        "names. "
+        "This changes editor content, not entities, the VMF or the runtime's mounts."));
+  }
+  if (!m_sourceLibraryState->started)
+  {
+    m_sourceLibraryState->started = true;
+    auto* state = m_sourceLibraryState.get();
+    state->discovery = std::jthread{[state](const std::stop_token stop) {
+      auto result =
+        Result<std::vector<std::filesystem::path>>{Error{"Game discovery failed"}};
+      try
+      {
+        result = mdl::sourceInstalledGames({}, stop);
+      }
+      catch (const std::exception& error)
+      {
+        result = Error{error.what()};
+      }
+      const auto lock = std::lock_guard{state->mutex};
+      state->result = std::move(result);
+    }};
+    m_sourceLibraryTimer->start();
+  }
+}
+
+void MaterialCollectionEditor::updateSourceMounts()
+{
+  const auto& map = m_document.map();
+  const auto& disabled = map.sourceDisabledMounts();
+  // One row per app, whichever of the applied libraries mounts it.
+  auto mounts = std::vector<mdl::SourceMount>{};
+  for (const auto& library : map.sourceMaterialLibraries())
+  {
+    auto file = QFile{pathAsQString(library / "gameinfo.txt")};
+    if (!file.open(QIODevice::ReadOnly))
+    {
+      continue;
+    }
+    mdl::sourceMounts(file.readAll().toStdString())
+      | kdl::transform([&](const auto& found) {
+          for (const auto& mount : found)
+          {
+            if (std::ranges::none_of(mounts, [&](const auto& known) {
+                  return known.appId == mount.appId;
+                }))
+            {
+              mounts.push_back(mount);
+            }
+          }
+        })
+      | kdl::transform_error([](const auto&) {});
+  }
+  const auto blocker = QSignalBlocker{m_sourceMounts};
+  m_sourceMounts->clear();
+  for (const auto& mount : mounts)
+  {
+    auto* item = new QListWidgetItem{
+      mount.installed ? QString::fromStdString(mount.name)
+                      : tr("%1 (not installed)").arg(QString::fromStdString(mount.name)),
+      m_sourceMounts};
+    item->setData(Qt::UserRole, QString::fromStdString(mount.appId));
+    item->setToolTip(tr("Steam app %1").arg(QString::fromStdString(mount.appId)));
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    item->setCheckState(
+      std::ranges::find(disabled, mount.appId) == disabled.end() ? Qt::Checked
+                                                                 : Qt::Unchecked);
+  }
+  m_sourceMountsPanel->setVisible(!mounts.empty());
+}
+
+void MaterialCollectionEditor::pollSourceLibraries()
+{
+  auto pending = std::optional<Result<std::vector<std::filesystem::path>>>{};
+  {
+    const auto lock = std::lock_guard{m_sourceLibraryState->mutex};
+    if (!m_sourceLibraryState->result)
+      return;
+    pending = std::move(m_sourceLibraryState->result);
+    m_sourceLibraryState->result.reset();
+  }
+  m_sourceLibraryTimer->stop();
+  if (pending->is_error())
+  {
+    m_sourceLibraryStatus->setText(
+      tr("Game discovery: %1. You can add a directory manually.")
+        .arg(QString::fromStdString(std::get<Error>(pending->error()).msg)));
+    return;
+  }
+  for (const auto& path : *pending | kdl::value())
+    addSourceLibrary(path);
+}
+
+void MaterialCollectionEditor::applySourceLibraries()
+{
+  auto directories = std::vector<std::filesystem::path>{};
+  auto remembered = QStringList{};
+  for (auto i = 0; i < m_sourceGames->count(); ++i)
+  {
+    const auto* item = m_sourceGames->item(i);
+    if (item->checkState() == Qt::Checked)
+    {
+      remembered.push_back(item->data(Qt::UserRole).toString());
+      directories.push_back(pathFromQString(remembered.back()));
+    }
+  }
+  // Mounts of a library that is only now being added are not listed yet; they start
+  // out mounted and appear below once it is applied.
+  auto disabledMounts = std::vector<std::string>{};
+  for (auto i = 0; i < m_sourceMounts->count(); ++i)
+  {
+    const auto* item = m_sourceMounts->item(i);
+    if (item->checkState() != Qt::Checked)
+    {
+      disabledMounts.push_back(item->data(Qt::UserRole).toString().toStdString());
+    }
+  }
+  auto& map = m_document.map();
+  const auto applied = map.setSourceContent(std::move(directories), disabledMounts);
+  if (applied.is_error())
+  {
+    m_sourceLibraryStatus->setText(
+      tr("Libraries not changed: %1")
+        .arg(QString::fromStdString(std::get<Error>(applied.error()).msg)));
+    return;
+  }
+  QSettings{}.setValue(m_sourceLibrarySettingsKey, remembered);
+  MapDocument::storeSourceDisabledMounts(map.gameInfo(), map.sourceDisabledMounts());
+  updateSourceMounts();
+  const auto leftOut = map.sourceDisabledMounts().size();
+  m_sourceLibraryStatus->setText(
+    tr(
+      "Applied %1 game libraries%2. Existing folder filters below still apply. "
+      "The runtime must mount the same assets; stock content is not copied. "
+      "Your checklist is remembered; click Apply after reopening a map. Games left "
+      "out are remembered and stay out without it.")
+      .arg(remembered.size())
+      .arg(
+        leftOut == 0 ? QString{} : tr(", leaving out %1 mounted game(s)").arg(leftOut)));
 }
 
 void MaterialCollectionEditor::addSelectedMaterialCollections()
@@ -200,9 +433,69 @@ void MaterialCollectionEditor::createGui()
   layout->addWidget(new BorderLine{}, 1, 0, 1, 3);
   layout->addLayout(toolBar, 2, 2);
 
-  setLayout(layout);
-
-  updateAllMaterialCollections();
+  auto* folders = new QWidget{this};
+  folders->setLayout(layout);
+  m_sourceLibrariesPanel = new QWidget{this};
+  auto* gamesLayout = new QVBoxLayout{m_sourceLibrariesPanel};
+  gamesLayout->setContentsMargins(0, 0, 0, 0);
+  gamesLayout->addWidget(
+    new QLabel{tr("Show materials from games"), m_sourceLibrariesPanel});
+  m_sourceGames = new QListWidget{m_sourceLibrariesPanel};
+  m_sourceGames->setObjectName("sourceMaterialGameLibraries");
+  m_sourceGames->setMinimumHeight(85);
+  m_sourceGames->setMaximumHeight(180);
+  m_sourceGames->setDragDropMode(QAbstractItemView::InternalMove);
+  gamesLayout->addWidget(m_sourceGames);
+  m_sourceMountsPanel = new QWidget{m_sourceLibrariesPanel};
+  auto* mountsLayout = new QVBoxLayout{m_sourceMountsPanel};
+  mountsLayout->setContentsMargins(0, 0, 0, 0);
+  auto* mountsLabel = new QLabel{
+    tr("Games these also bring in (untick to leave one out)"), m_sourceMountsPanel};
+  mountsLabel->setToolTip(tr(
+    "A game can mount the content of other installed games: Momentum Mod mounts "
+    "Team Fortress 2, Counter-Strike and Portal 2. Leaving one out hides its "
+    "materials, models and sounds in the editor. The choice is remembered for the "
+    "game and changes nothing in the map or in the game itself."));
+  mountsLayout->addWidget(mountsLabel);
+  m_sourceMounts = new QListWidget{m_sourceMountsPanel};
+  m_sourceMounts->setObjectName("sourceMaterialMountedGames");
+  m_sourceMounts->setMinimumHeight(60);
+  m_sourceMounts->setMaximumHeight(120);
+  mountsLayout->addWidget(m_sourceMounts);
+  gamesLayout->addWidget(m_sourceMountsPanel);
+  auto* gameButtons = new QHBoxLayout{};
+  auto* add = new QPushButton{tr("Add game directory…"), m_sourceLibrariesPanel};
+  add->setObjectName("sourceMaterialAddLibrary");
+  auto* apply = new QPushButton{tr("Apply game libraries"), m_sourceLibrariesPanel};
+  apply->setObjectName("sourceMaterialApplyLibraries");
+  gameButtons->addWidget(add);
+  gameButtons->addWidget(apply);
+  gamesLayout->addLayout(gameButtons);
+  m_sourceLibraryStatus = new QLabel{m_sourceLibrariesPanel};
+  m_sourceLibraryStatus->setObjectName("sourceMaterialLibraryStatus");
+  m_sourceLibraryStatus->setWordWrap(true);
+  gamesLayout->addWidget(m_sourceLibraryStatus);
+  auto* outer = new QVBoxLayout{};
+  outer->setContentsMargins(0, 0, 0, 0);
+  outer->addWidget(m_sourceLibrariesPanel);
+  outer->addWidget(folders, 1);
+  setLayout(outer);
+  m_sourceLibraryTimer = new QTimer{this};
+  m_sourceLibraryTimer->setInterval(50);
+  connect(
+    m_sourceLibraryTimer,
+    &QTimer::timeout,
+    this,
+    &MaterialCollectionEditor::pollSourceLibraries);
+  connect(
+    apply, &QPushButton::clicked, this, &MaterialCollectionEditor::applySourceLibraries);
+  connect(add, &QPushButton::clicked, this, [this] {
+    const auto directory = QFileDialog::getExistingDirectory(
+      this, tr("Source game directory containing gameinfo.txt"));
+    if (!directory.isEmpty() && !addSourceLibrary(pathFromQString(directory), true))
+      m_sourceLibraryStatus->setText(
+        tr("Not added: choose a game directory containing gameinfo.txt."));
+  });
 
   connect(
     m_availableCollectionsList,
@@ -250,16 +543,23 @@ void MaterialCollectionEditor::updateButtons()
 
 void MaterialCollectionEditor::connectObservers()
 {
+  m_notifierConnection += m_document.documentWasLoadedNotifier.connect([this] {
+    m_catalogueDirty = true;
+    updateUi();
+  });
   m_notifierConnection +=
-    m_document.documentWasLoadedNotifier.connect([&] { updateUi(); });
-  m_notifierConnection +=
-    m_document.documentDidChangeNotifier.connect([&] { updateUi(); });
+    m_document.documentDidChangeNotifier.connect([this] { updateUi(); });
+  m_notifierConnection += m_document.materialCollectionsDidChangeNotifier.connect([this] {
+    m_catalogueDirty = true;
+    updateUi();
+  });
 
   auto& prefs = PreferenceManager::instance();
   m_notifierConnection +=
     prefs.preferenceDidChangeNotifier.connect([&](const auto& path) {
       if (path == pref(m_document.map().gameInfo().gamePathPreference))
       {
+        m_catalogueDirty = true;
         updateUi();
       }
     });
@@ -267,7 +567,18 @@ void MaterialCollectionEditor::connectObservers()
 
 void MaterialCollectionEditor::updateUi()
 {
-  updateAllMaterialCollections();
+  updateSourceLibraries();
+  const auto* value = m_document.map().worldNode().entity().property(
+    mdl::EntityPropertyKeys::TbEnabledMaterialCollections);
+  auto property = value ? std::optional{*value} : std::nullopt;
+  if (m_catalogueDirty || property != m_enabledProperty)
+  {
+    // Geometry/selection edits do not change the catalogue or enabled folders.
+    // Avoid sorting every mounted collection and resetting the lists per edit.
+    updateAllMaterialCollections();
+    m_enabledProperty = std::move(property);
+    m_catalogueDirty = false;
+  }
   updateButtons();
 }
 

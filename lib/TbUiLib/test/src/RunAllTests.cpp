@@ -22,10 +22,14 @@
 #include <QApplication>
 #include <QDir>
 #include <QSettings>
+#include <QSurfaceFormat>
 #include <QTemporaryDir>
 
 #include "TestPreferenceStore.h"
 #include "base/PreferenceManager.h"
+#include "ui/FileLogger.h"
+#include "ui/QPathUtils.h"
+#include "ui/SystemPaths.h"
 
 #include "kd/contracts.h"
 #include "kd/k.h"
@@ -76,10 +80,29 @@ int main(int argc, char** argv)
   QApplication::setOrganizationName("");
   QApplication::setOrganizationDomain("io.github.trenchbroom");
 
+  // Nor may tests write the owner's log, crash reports or read their game configs.
+  tb::ui::SystemPaths::setUserDataDirectoryOverride(
+    tb::ui::pathFromQString(settingsDirectory.path()) / "user-data");
+
   tb::PreferenceManager::createInstance(
     std::make_unique<tb::TestPreferenceStore>(), K(saveInstantly));
 
+  // Match the production entry point: browser dialogs in distinct top-level
+  // windows must share the ShaderManager's programs and uploaded resources.
+  auto format = QSurfaceFormat{};
+  format.setRenderableType(QSurfaceFormat::OpenGL);
+  format.setVersion(2, 1);
+  format.setProfile(QSurfaceFormat::CompatibilityProfile);
+  format.setDepthBufferSize(24);
+  format.setAlphaBufferSize(0);
+  format.setSamples(4);
+  QSurfaceFormat::setDefaultFormat(format);
+  QApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   auto app = QApplication{argc, argv};
 
-  return Catch::Session().run(argc, argv);
+  const auto result = Catch::Session().run(argc, argv);
+  // The redirected log lives in settingsDirectory, which is removed when main returns
+  // while the logger itself lives longer. Windows cannot remove an open file.
+  tb::ui::FileLogger::closeInstance();
+  return result;
 }

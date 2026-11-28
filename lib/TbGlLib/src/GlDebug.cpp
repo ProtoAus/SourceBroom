@@ -606,6 +606,11 @@ void GlDebug::compressedTexImage2D(
     target, level, internalformat, width, height, border, imageSize, data));
 }
 
+GLfloat GlDebug::maxTextureAnisotropy()
+{
+  return m_gl.maxTextureAnisotropy();
+}
+
 void GlDebug::texParameterf(const GLenum target, const GLenum pname, const GLfloat param)
 {
   glAssert(m_gl.texParameterf(target, pname, param));

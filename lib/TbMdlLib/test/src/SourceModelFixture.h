@@ -98,7 +98,8 @@ struct SyntheticBodyProp
   std::string vvd = std::string(64, '\0');
   std::string vtx = std::string(36, '\0');
   std::vector<size_t> bodies, xbodies;
-  std::vector<std::vector<size_t>> models, xmodels, meshes;
+  // xmeshes: the VTX mesh records (flags at +8); 0 for a blank choice, like meshes.
+  std::vector<std::vector<size_t>> models, xmodels, meshes, xmeshes;
 
   explicit SyntheticBodyProp(
     const std::vector<std::vector<bool>>& blank = {{false, false}, {false, true}},
@@ -146,8 +147,13 @@ struct SyntheticBodyProp
       models.emplace_back();
       xmodels.emplace_back();
       meshes.emplace_back();
+      xmeshes.emplace_back();
       const auto modelTable = allocate(mdl, blank[b].size() * 148);
       const auto xmodelTable = allocate(vtx, blank[b].size() * 8);
+      const auto partName = "Part " + std::to_string(b);
+      const auto nameOffset = allocate(mdl, partName.size() + 1);
+      mdl.replace(nameOffset, partName.size(), partName);
+      put(mdl, body, uint32_t(nameOffset - body));
       put(mdl, body + 4, uint32_t(blank[b].size()));
       put(mdl, body + 8, bases.at(b));
       put(mdl, body + 12, uint32_t(modelTable - body));
@@ -156,6 +162,9 @@ struct SyntheticBodyProp
       for (size_t m = 0; m < blank[b].size(); ++m, ++choice)
       {
         const auto model = modelTable + 148 * m, xm = xmodelTable + 8 * m;
+        const auto choiceName =
+          blank[b][m] ? std::string{"Blank"} : "Choice " + std::to_string(m);
+        mdl.replace(model, choiceName.size(), choiceName);
         models.back().push_back(model);
         xmodels.back().push_back(xm);
         put(mdl, model + 84, uint32_t(vertexCount * 48));
@@ -165,6 +174,7 @@ struct SyntheticBodyProp
         if (blank[b][m])
         {
           meshes.back().push_back(0);
+          xmeshes.back().push_back(0);
           continue;
         }
         const auto mesh = allocate(mdl, 116);
@@ -176,6 +186,7 @@ struct SyntheticBodyProp
         put(mdl, mesh + 8, 4);
         put(mdl, mesh + 12, 1); // Nonzero mesh-local base too.
         const auto xmesh = allocate(vtx, 105);
+        xmeshes.back().push_back(xmesh);
         vtx.replace(xmesh, 105, prototype.vtx.substr(64, 105));
         put(vtx, lod, 1);
         put(vtx, lod + 4, uint32_t(xmesh - lod));

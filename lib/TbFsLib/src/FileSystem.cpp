@@ -29,6 +29,7 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <optional>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -37,6 +38,29 @@ namespace tb::fs
 {
 
 FileSystem::~FileSystem() = default;
+
+Result<PathInfo> FileSystem::queryPathInfo(
+  const std::filesystem::path& path, const std::stop_token stopToken) const
+{
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
+  const auto info = pathInfo(path);
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
+  return info;
+}
+
+Result<std::vector<std::filesystem::path>> FileSystem::doFind(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::stop_token) const
+{
+  return doFind(path, traversalMode);
+}
 
 Result<std::vector<std::filesystem::path>> FileSystem::find(
   const std::filesystem::path& path,
@@ -59,6 +83,65 @@ Result<std::vector<std::filesystem::path>> FileSystem::find(
                   })
                   | kdl::views::as_rvalue | kdl::ranges::to<std::vector>();
          });
+}
+
+Result<std::vector<std::filesystem::path>> FileSystem::find(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const PathMatcher& pathMatcher,
+  const std::stop_token stopToken) const
+{
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
+  if (path.is_absolute())
+  {
+    return Error{fmt::format("Path {} is absolute", path)};
+  }
+  return queryPathInfo(path, stopToken)
+         | kdl::and_then(
+           [&](const auto info) -> Result<std::vector<std::filesystem::path>> {
+             if (info != PathInfo::Directory)
+             {
+               return Error{fmt::format("Path {} does not denote a directory", path)};
+             }
+             return doFind(path, traversalMode, stopToken)
+                    | kdl::and_then(
+                      [&](auto paths) -> Result<std::vector<std::filesystem::path>> {
+                        auto result = std::vector<std::filesystem::path>{};
+                        for (auto& p : paths)
+                        {
+                          if (stopToken.stop_requested())
+                          {
+                            return Error{"File system query cancelled"};
+                          }
+                          auto lookupError = std::optional<Error>{};
+                          const auto matches = pathMatcher(p, [&](const auto& x) {
+                            auto lookup = queryPathInfo(x, stopToken);
+                            if (lookup.is_error())
+                            {
+                              lookupError = std::get<Error>(lookup.error());
+                              return PathInfo::Unknown;
+                            }
+                            return lookup | kdl::value();
+                          });
+                          if (lookupError)
+                          {
+                            return *lookupError;
+                          }
+                          if (matches)
+                          {
+                            result.push_back(std::move(p));
+                          }
+                        }
+                        if (stopToken.stop_requested())
+                        {
+                          return Error{"File system query cancelled"};
+                        }
+                        return result;
+                      });
+           });
 }
 
 Result<std::shared_ptr<File>> FileSystem::openFile(

@@ -277,6 +277,7 @@ using P3 = GLVertexAttributePosition<GL_FLOAT, 3>;
 using N = GLVertexAttributeNormal<GL_FLOAT, 3>;
 using Uv02 = GLVertexAttributeUvCoord0<GL_FLOAT, 2>;
 using Uv11 = GLVertexAttributeUvCoord1<GL_FLOAT, 1>;
+using Uv14 = GLVertexAttributeUvCoord1<GL_FLOAT, 4>;
 using C4 = GLVertexAttributeColor<GL_FLOAT, 4>;
 } // namespace VertexAttributeTypes
 

@@ -233,74 +233,98 @@ struct NativeVisgroups::Impl
       reject("emission document differs from immutable provenance");
     }
   }
-  void context(const NativeVisgroupContext& c) const
+  std::vector<const NativeVisgroupMemberContext*> context(
+    const NativeVisgroupContext& c) const
   {
     if (c.members.size() > MaxMembers)
     {
       reject("context member limit exceeded");
     }
-    auto seen = std::set<uint64_t>{};
+    if (c.members.empty())
+    {
+      return {};
+    }
+    // Registered rows are stable within this synchronous validation. Resolve
+    // opaque handles once, then validate the ownership graph without allocating
+    // ordered maps/sets for every member or retraversing shared ancestor chains.
+    const auto count = live.members.size();
+    auto rows = std::vector<const NativeVisgroupMemberContext*>(count, nullptr);
+    auto parents = std::vector<size_t>(count, count);
+    auto supplied = std::vector<size_t>{};
+    supplied.reserve(c.members.size());
     for (const auto& m : c.members)
     {
+      const auto found = members.find(m.id.m_serial);
       if (
-        (m.id.m_scope != live.m_scope || !members.contains(m.id.m_serial))
-        || !seen.insert(m.id.m_serial).second)
+        m.id.m_scope != live.m_scope || found == members.end() || rows[found->second.row])
       {
         reject("foreign or repeated context member");
       }
-      if (
-        m.owner
-        && (m.owner->m_scope != live.m_scope || !members.contains(m.owner->m_serial) || *m.owner == m.id))
-      {
-        reject("foreign or self context owner");
-      }
-    }
-    auto parents = std::map<uint64_t, uint64_t>{};
-    for (const auto& m : c.members)
-    {
+      const auto row = found->second.row;
+      rows[row] = &m;
+      supplied.push_back(row);
       if (m.owner)
       {
-        parents[m.id.m_serial] = m.owner->m_serial;
+        const auto owner = members.find(m.owner->m_serial);
+        if (
+          m.owner->m_scope != live.m_scope || owner == members.end() || *m.owner == m.id)
+        {
+          reject("foreign or self context owner");
+        }
+        parents[row] = owner->second.row;
       }
     }
-    for (const auto& m : c.members)
+    auto state = std::vector<unsigned char>(count, 0);
+    auto depths = std::vector<size_t>(count, 0);
+    auto path = std::vector<size_t>{};
+    path.reserve(std::min(c.members.size(), MaxDepth + 1));
+    for (const auto start : supplied)
     {
-      auto seenParents = std::set<uint64_t>{};
-      auto current = m.id.m_serial;
-      while (parents.contains(current))
+      path.clear();
+      auto current = start;
+      while (current < count && state[current] != 2)
       {
-        if (!seenParents.insert(current).second || seenParents.size() > MaxDepth)
+        if (state[current] == 1 || path.size() > MaxDepth)
         {
           reject("cyclic or excessive member ownership");
         }
-        current = parents.at(current);
+        state[current] = 1;
+        path.push_back(current);
+        current = parents[current];
+      }
+      for (auto it = path.rbegin(); it != path.rend(); ++it)
+      {
+        const auto parent = parents[*it];
+        const auto depth = parent < count ? depths[parent] + 1 : 0;
+        if (depth > MaxDepth)
+        {
+          reject("cyclic or excessive member ownership");
+        }
+        depths[*it] = depth;
+        state[*it] = 2;
       }
     }
+    return rows;
   }
   NativeVisgroupSnapshot contextual(const NativeVisgroupContext& c) const
   {
-    context(c);
+    const auto rows = context(c);
     auto out = live;
     out.m_contextGeneration = c.generation;
-    auto rows = std::map<uint64_t, const NativeVisgroupMemberContext*>{};
-    for (const auto& row : c.members)
+    for (size_t i = 0; i < out.members.size(); ++i)
     {
-      rows.emplace(row.id.m_serial, &row);
-    }
-    for (auto& m : out.members)
-    {
+      auto& m = out.members[i];
       m.contextRefusalReason = "unbound member";
-      const auto row = rows.find(m.id.m_serial);
-      if (row != rows.end())
+      if (!rows.empty() && rows[i])
       {
-        const auto* it = row->second;
-        m.owner = it->owner;
-        m.active = it->active;
-        m.projected = it->projected;
-        m.editable = c.editable && it->active && it->projected && it->editable
+        const auto* row = rows[i];
+        m.owner = row->owner;
+        m.active = row->active;
+        m.projected = row->projected;
+        m.editable = c.editable && row->active && row->projected && row->editable
                      && m.refusalReason.empty();
-        m.contextRefusalReason = !c.editable ? c.refusalReason : it->refusalReason;
-        m.kind = it->kind;
+        m.contextRefusalReason = !c.editable ? c.refusalReason : row->refusalReason;
+        m.kind = row->kind;
       }
     }
     return out;
@@ -594,6 +618,10 @@ NativeVisgroups::NativeVisgroups(const VmfDocument& d)
 NativeVisgroups::NativeVisgroups(NativeVisgroups&&) noexcept = default;
 NativeVisgroups& NativeVisgroups::operator=(NativeVisgroups&&) noexcept = default;
 NativeVisgroups::~NativeVisgroups() = default;
+const std::vector<NativeVisgroupMember>& NativeVisgroups::authoredMembers() const
+{
+  return m_impl->live.members;
+}
 NativeVisgroupSnapshot NativeVisgroups::snapshot() const
 {
   return m_impl->contextual({});

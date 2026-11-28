@@ -461,6 +461,7 @@ void PatchRenderer::renderMesh(
   shader.set("CameraPosition", context.camera().position());
   shader.set("ShadeFaces", shadeFaces);
   shader.set("ShowFog", showFog);
+  shader.set("ShowLightmapScale", false); // Patches have no native Source side metadata.
   shader.set("Alpha", 1.0f);
   shader.set("EnableMasked", false);
   shader.set("AlphaFuncCompare", size_t{0});

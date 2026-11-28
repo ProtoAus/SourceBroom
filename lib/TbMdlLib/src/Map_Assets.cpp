@@ -30,6 +30,7 @@
 #include "mdl/Map_Selection.h"
 #include "mdl/Map_World.h"
 #include "mdl/PushSelection.h"
+#include "mdl/SourceContent.h"
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h" // IWYU pragma: keep
 
@@ -37,11 +38,14 @@
 #include "kd/ranges/to.h"
 #include "kd/string_compare_natural.h"
 #include "kd/string_utils.h"
+#include "kd/vector_utils.h"
 
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <algorithm>
 #include <ranges>
+#include <string>
 #include <vector>
 
 namespace tb::mdl
@@ -58,8 +62,63 @@ struct PathLessNatural
   }
 };
 
+std::vector<std::filesystem::path> sortMaterialCollectionPaths(
+  std::vector<std::filesystem::path> paths)
+{
+  // Source mounts can contain thousands of folders. Converting both paths to narrow
+  // strings in every sort comparison repeats Windows encoding/allocation work O(n log n)
+  // times. Keep exactly the same total natural order, with one conversion per path.
+  struct NamedPath
+  {
+    std::string name;
+    std::filesystem::path path;
+  };
+  auto namedPaths = std::vector<NamedPath>{};
+  namedPaths.reserve(paths.size());
+  for (auto& path : paths)
+  {
+    namedPaths.push_back({path.string(), std::move(path)});
+  }
+  const auto less = [](const auto& lhs, const auto& rhs) {
+    return kdl::ci::string_less_natural{}(lhs.name, rhs.name);
+  };
+  // The catalogue publishes its collections in this order already. Confirming that
+  // costs n-1 comparisons instead of a full sort on every browser/editor refresh; a
+  // strictly increasing sequence is unchanged by sorting and removing duplicates.
+  if (
+    std::ranges::adjacent_find(
+      namedPaths, [&](const auto& lhs, const auto& rhs) { return !less(lhs, rhs); })
+    != namedPaths.end())
+  {
+    kdl::vec_sort_and_remove_duplicates(namedPaths, less);
+  }
+  paths.clear();
+  for (auto& namedPath : namedPaths)
+  {
+    paths.push_back(std::move(namedPath.path));
+  }
+  return paths;
+}
+
 std::optional<EntityDefinitionFileSpec> defaultEntityDefinitionFile(const Map& map)
 {
+  if (map.worldNode().mapFormat() == MapFormat::SourceVMF)
+  {
+    if (
+      const auto installed =
+        sourceGameDefinitionFile(map.gameInfo().gameConfig.name, map.gamePath());
+      installed)
+    {
+      return EntityDefinitionFileSpec::makeExternal(*installed);
+    }
+    if (
+      const auto installed = sourceGameDefinitionFile(
+        map.gameInfo().gameConfig.name, map.gameInfo().gamePathPreference.defaultValue);
+      installed)
+    {
+      return EntityDefinitionFileSpec::makeExternal(*installed);
+    }
+  }
   if (const auto paths = map.gameInfo().gameConfig.entityConfig.defFilePaths;
       !paths.empty())
   {
@@ -105,28 +164,33 @@ std::vector<std::filesystem::path> enabledMaterialCollections(const Map& map)
       map.worldNode().entity().property(EntityPropertyKeys::TbEnabledMaterialCollections))
   {
     const auto strs = kdl::str_split(*materialCollectionStr, ";");
-    return kdl::vec_sort_and_remove_duplicates(
-      strs | std::views::transform([](const auto& str) {
-        return std::filesystem::path{str};
-      }) | kdl::ranges::to<std::vector>(),
-      PathLessNatural{});
+    return sortMaterialCollectionPaths(
+      strs
+      | std::views::transform([](const auto& str) { return std::filesystem::path{str}; })
+      | kdl::ranges::to<std::vector>());
   }
 
   // Otherwise, enable all material collections
-  return kdl::vec_sort_and_remove_duplicates(
+  return sortMaterialCollectionPaths(
     map.materialManager().collections()
-      | std::views::transform([](const auto& collection) { return collection.path(); })
-      | kdl::ranges::to<std::vector>(),
-    PathLessNatural{});
+    | std::views::transform([](const auto& collection) { return collection.path(); })
+    | kdl::ranges::to<std::vector>());
 }
 
 std::vector<std::filesystem::path> disabledMaterialCollections(const Map& map)
 {
-  auto materialCollections = kdl::vec_sort_and_remove_duplicates(
+  // An absent property means all current collections are enabled. There is no need
+  // to build and sort two identical whole-catalogue vectors to subtract them.
+  if (!map.worldNode().entity().property(
+        EntityPropertyKeys::TbEnabledMaterialCollections))
+  {
+    return {};
+  }
+
+  auto materialCollections = sortMaterialCollectionPaths(
     map.materialManager().collections()
-      | std::views::transform([](const auto& collection) { return collection.path(); })
-      | kdl::ranges::to<std::vector>(),
-    PathLessNatural{});
+    | std::views::transform([](const auto& collection) { return collection.path(); })
+    | kdl::ranges::to<std::vector>());
 
   return kdl::set_difference(
     materialCollections, enabledMaterialCollections(map), PathLessNatural{});
@@ -141,7 +205,7 @@ void setEnabledMaterialCollections(
   deselectAll(map);
 
   const auto enabledMaterialCollectionStr = kdl::str_join(
-    kdl::vec_sort_and_remove_duplicates(enabledMaterialCollections, PathLessNatural{})
+    sortMaterialCollectionPaths(enabledMaterialCollections)
       | std::views::transform([](const auto& path) { return path.string(); })
       | kdl::ranges::to<std::vector>(),
     ";");

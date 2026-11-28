@@ -13,6 +13,7 @@ target_sources(TbAppLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_DrawShapeToolExtensions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ExtrudeTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ExtrudeToolController.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NativeExtrude.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_HandleDragTracker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapDocument.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MoveHandleDragTracker.cpp
@@ -20,7 +21,11 @@ target_sources(TbAppLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ScaleTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SelectionTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SetBrushFaceAttributesTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDisplacementBrushTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceLightmapBrushTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityDirectionTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ShearTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SurfRampTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SweepTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SweepToolUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ToolChain.cpp

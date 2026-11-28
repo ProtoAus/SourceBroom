@@ -20,9 +20,14 @@
 #include "TestEnvironment.h"
 #include "base/Logger.h"
 #include "fs/DiskFileSystem.h"
+#include "fs/File.h"
+#include "fs/LazyDiskFileSystem.h"
+#include "fs/TestEnvironment.h"
 #include "fs/TestUtils.h"
 #include "fs/VirtualFileSystem.h"
+#include "fs/VpkFileSystem.h"
 #include "fs/WadFileSystem.h"
+#include "gl/Material.h"
 #include "gl/MaterialCollection.h"
 #include "gl/Resource.h"
 #include "gl/Texture.h"
@@ -35,6 +40,8 @@
 #include "kd/reflection_impl.h"
 #include "kd/task_manager.h"
 
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <ranges>
 
@@ -559,6 +566,279 @@ TEST_CASE("LoadMaterialCollections")
           }));
       }
     }
+  }
+}
+
+TEST_CASE(
+  "Prepared Source material paths preserve loader parity case exclusions and mount "
+  "precedence")
+{
+  auto env = fs::TestEnvironment{};
+  env.createDirectory("low/materials/Brick");
+  env.createDirectory("high/materials/Brick");
+  env.createDirectory("high/materials/Nested/Deep");
+  env.createFile("low/materials/Brick/Wall.vmt", "UnlitGeneric { $basetexture low }");
+  env.createFile("low/materials/Brick/SkipMe.vmt", "UnlitGeneric { $basetexture skip }");
+  env.createFile("high/materials/Brick/Wall.vmt", "UnlitGeneric { $basetexture high }");
+  env.createFile(
+    "high/materials/Nested/Deep/Test.vmt", "UnlitGeneric { $basetexture test }");
+  REQUIRE(env.fileExists("low/materials/Brick/Wall.vmt"));
+  REQUIRE(env.fileExists("low/materials/Brick/SkipMe.vmt"));
+  REQUIRE(env.fileExists("high/materials/Brick/Wall.vmt"));
+  REQUIRE(env.fileExists("high/materials/Nested/Deep/Test.vmt"));
+  auto fileSystem = fs::VirtualFileSystem{};
+  fileSystem.mount({}, std::make_unique<fs::LazyDiskFileSystem>(env.dir() / "low"));
+  fileSystem.mount({}, std::make_unique<fs::LazyDiskFileSystem>(env.dir() / "high"));
+  auto config = MaterialConfig{"materials", {".vmt"}, {}, std::nullopt, {}, {"skip*"}};
+  auto source = std::stop_source{};
+  auto discovered = discoverSourceMaterialPaths(fileSystem, config, source.get_token());
+  INFO(
+    "discovered result: "
+    << (discovered.is_success() ? std::string{"success"}
+                                : std::get<Error>(discovered.error()).msg));
+  REQUIRE(discovered.is_success());
+  auto prepared = std::move(discovered).value();
+  CHECK(
+    prepared.paths
+    == std::vector<std::filesystem::path>{
+      "materials/Brick/Wall.vmt", "materials/Nested/Deep/Test.vmt"});
+  auto create = [](gl::ResourceLoader<gl::Texture> loader) {
+    return std::make_shared<gl::TextureResource>(std::move(loader));
+  };
+  auto logger = NullLogger{};
+  auto tasks = kdl::task_manager{};
+  auto legacy = loadMaterialCollections(fileSystem, config, create, tasks, logger);
+  auto split = loadPreparedSourceMaterialCollections(fileSystem, prepared, create);
+  INFO(
+    "legacy result: "
+    << (legacy.is_success() ? std::string{"success"}
+                            : std::get<Error>(legacy.error()).msg));
+  REQUIRE(legacy.is_success());
+  INFO(
+    "split result: "
+    << (split.is_success() ? std::string{"success"}
+                           : std::get<Error>(split.error()).msg));
+  REQUIRE(split.is_success());
+  REQUIRE(legacy.value().size() == split.value().size());
+  for (size_t c = 0; c < legacy.value().size(); ++c)
+  {
+    const auto& a = legacy.value()[c];
+    const auto& b = split.value()[c];
+    CHECK(a.path() == b.path());
+    REQUIRE(a.materials().size() == b.materials().size());
+    for (size_t m = 0; m < a.materials().size(); ++m)
+    {
+      CHECK(a.materials()[m].name() == b.materials()[m].name());
+      CHECK(a.materials()[m].relativePath() == b.materials()[m].relativePath());
+      CHECK(a.materials()[m].absolutePath() == b.materials()[m].absolutePath());
+    }
+  }
+  CHECK(
+    split.value()[0].materials()[0].absolutePath()
+    == env.dir() / "high/materials/Brick/Wall.vmt");
+  source.request_stop();
+  CHECK_FALSE(
+    discoverSourceMaterialPaths(fileSystem, config, source.get_token()).is_success());
+  auto retry = discoverSourceMaterialPaths(fileSystem, config, {});
+  INFO(
+    "retry result: "
+    << (retry.is_success() ? std::string{"success"}
+                           : std::get<Error>(retry.error()).msg));
+  REQUIRE(retry.is_success());
+  CHECK(retry.value().paths == prepared.paths);
+  SECTION("shader config explicitly refuses bounded async seam")
+  {
+    config.shaderSearchPath = "scripts";
+    CHECK_FALSE(discoverSourceMaterialPaths(fileSystem, config, {}).is_success());
+  }
+  SECTION("palette config explicitly refuses bounded async seam")
+  {
+    config.palette = "palette.lmp";
+    CHECK_FALSE(discoverSourceMaterialPaths(fileSystem, config, {}).is_success());
+  }
+}
+
+TEST_CASE(
+  "Prepared Source material paths use the same synthetic VPK entries as the legacy "
+  "loader")
+{
+  // Public synthetic embedded VPK v1; no Valve or user data.
+  const auto payload = std::string{"UnlitGeneric { $basetexture synthetic }"};
+  auto tree = std::string{};
+  const auto number = [](std::string& bytes, uint32_t value, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+    {
+      bytes += static_cast<char>(value >> (i * 8));
+    }
+  };
+  for (const auto* text : {"vmt", "materials/Archive", "Packed"})
+  {
+    tree += text;
+    tree += '\0';
+  }
+  number(tree, 0, 4);      // CRC
+  number(tree, 0, 2);      // preload
+  number(tree, 0x7fff, 2); // embedded payload
+  number(tree, 0, 4);
+  number(tree, uint32_t(payload.size()), 4);
+  number(tree, 0xffff, 2);
+  tree.append(3, '\0');
+  auto data = std::string{};
+  number(data, 0x55aa1234, 4);
+  number(data, 1, 4);
+  number(data, uint32_t(tree.size()), 4);
+  data += tree;
+  data += payload;
+  auto bytes = std::make_unique<char[]>(data.size());
+  std::memcpy(bytes.get(), data.data(), data.size());
+  auto image = fs::createImageFileSystem<fs::VpkFileSystem>(
+    std::make_shared<fs::OwningBufferFile>(std::move(bytes), data.size()),
+    std::filesystem::path{"synthetic_dir.vpk"});
+  REQUIRE(image.is_success());
+  auto fileSystem = fs::VirtualFileSystem{};
+  // As a game mount does, so a material can say which archive it came from.
+  const auto archivePath = std::filesystem::path{"games/tf/synthetic_dir.vpk"};
+  auto mounted = std::move(image).value();
+  mounted->setMetadata(fs::makeImageFileSystemMetadata(archivePath));
+  fileSystem.mount({}, std::move(mounted));
+  auto config = MaterialConfig{"materials", {".vmt"}, {}, std::nullopt, {}, {}};
+  auto discovered = discoverSourceMaterialPaths(fileSystem, config, {});
+  INFO(
+    "discovered result: "
+    << (discovered.is_success() ? std::string{"success"}
+                                : std::get<Error>(discovered.error()).msg));
+  REQUIRE(discovered.is_success());
+  // VPK's existing canonicalization lowercases archive names; unlike loose disk
+  // case preservation, both production loader routes must expose that spelling.
+  CHECK(
+    discovered.value().paths
+    == std::vector<std::filesystem::path>{"materials/archive/packed.vmt"});
+  auto create = [](gl::ResourceLoader<gl::Texture> loader) {
+    return std::make_shared<gl::TextureResource>(std::move(loader));
+  };
+  auto logger = NullLogger{};
+  auto tasks = kdl::task_manager{};
+  auto legacy = loadMaterialCollections(fileSystem, config, create, tasks, logger);
+  auto split =
+    loadPreparedSourceMaterialCollections(fileSystem, discovered.value(), create);
+  INFO(
+    "legacy result: "
+    << (legacy.is_success() ? std::string{"success"}
+                            : std::get<Error>(legacy.error()).msg));
+  REQUIRE(legacy.is_success());
+  INFO(
+    "split result: "
+    << (split.is_success() ? std::string{"success"}
+                           : std::get<Error>(split.error()).msg));
+  REQUIRE(split.is_success());
+  REQUIRE(legacy.value().size() == 1);
+  REQUIRE(split.value().size() == 1);
+  CHECK(legacy.value()[0].path() == split.value()[0].path());
+  REQUIRE(split.value()[0].materials().size() == 1);
+  REQUIRE(legacy.value()[0].materials().size() == 1);
+  CHECK(split.value()[0].materials()[0].name() == "archive/packed");
+  CHECK(
+    split.value()[0].materials()[0].name() == legacy.value()[0].materials()[0].name());
+  CHECK(
+    split.value()[0].materials()[0].relativePath()
+    == legacy.value()[0].materials()[0].relativePath());
+  // A packed material is mounted from its archive, whichever loader built it.
+  CHECK(legacy.value()[0].materials()[0].mountPath() == archivePath);
+  CHECK(split.value()[0].materials()[0].mountPath() == archivePath);
+}
+
+TEST_CASE("Material collections whose names differ only by case stay separate")
+{
+  // Two mounts, since a case-insensitive disk cannot hold both folders in one place.
+  auto env = fs::TestEnvironment{};
+  for (const auto& [mount, folder] : std::vector<std::pair<std::string, std::string>>{
+         {"one", "base1"}, {"two", "Base1"}, {"one", "base2"}, {"two", "alpha"}})
+  {
+    env.createDirectory(std::filesystem::path{mount} / "materials" / folder);
+    env.createFile(
+      std::filesystem::path{mount} / "materials" / folder / (mount + ".vmt"),
+      "UnlitGeneric { $basetexture x }");
+  }
+  auto fileSystem = fs::VirtualFileSystem{};
+  fileSystem.mount({}, std::make_unique<fs::LazyDiskFileSystem>(env.dir() / "one"));
+  fileSystem.mount({}, std::make_unique<fs::LazyDiskFileSystem>(env.dir() / "two"));
+  auto config = MaterialConfig{"materials", {".vmt"}, {}, std::nullopt, {}, {}};
+  auto create = [](gl::ResourceLoader<gl::Texture> loader) {
+    return std::make_shared<gl::TextureResource>(std::move(loader));
+  };
+  auto logger = NullLogger{};
+  auto tasks = kdl::task_manager{};
+  auto result = loadMaterialCollections(fileSystem, config, create, tasks, logger);
+  REQUIRE(result.is_success());
+
+  auto collections = std::vector<std::string>{};
+  for (const auto& collection : result.value())
+  {
+    collections.push_back(collection.path().generic_string());
+    REQUIRE(collection.materials().size() == 1);
+    CHECK(
+      collection.materials()[0].collectionName() == collection.path().generic_string());
+  }
+  // "Base1" and "base1" compare equal naturally; the exact name orders them.
+  CHECK(
+    collections
+    == std::vector<std::string>{
+      "materials/alpha", "materials/Base1", "materials/base1", "materials/base2"});
+}
+
+TEST_CASE("Material collections are grouped by exact folder in natural order")
+{
+  auto env = fs::TestEnvironment{};
+  for (const auto* folder : {"base10", "Base 1", "base1", "base2", "Alpha"})
+  {
+    env.createDirectory(std::filesystem::path{"materials"} / folder);
+    for (const auto* name : {"z", "a", "m"})
+    {
+      env.createFile(
+        std::filesystem::path{"materials"} / folder / (std::string{name} + ".vmt"),
+        "UnlitGeneric { $basetexture x }");
+    }
+  }
+  auto fileSystem = fs::VirtualFileSystem{};
+  fileSystem.mount({}, std::make_unique<fs::LazyDiskFileSystem>(env.dir()));
+  auto config = MaterialConfig{"materials", {".vmt"}, {}, std::nullopt, {}, {}};
+  auto create = [](gl::ResourceLoader<gl::Texture> loader) {
+    return std::make_shared<gl::TextureResource>(std::move(loader));
+  };
+  auto logger = NullLogger{};
+  auto tasks = kdl::task_manager{};
+  auto result = loadMaterialCollections(fileSystem, config, create, tasks, logger);
+  REQUIRE(result.is_success());
+
+  auto collections = std::vector<std::string>{};
+  for (const auto& collection : result.value())
+  {
+    collections.push_back(collection.path().generic_string());
+    auto names = std::vector<std::string>{};
+    for (const auto& material : collection.materials())
+    {
+      names.push_back(material.relativePath().filename().string());
+      CHECK(material.collectionName() == collection.path().generic_string());
+    }
+    CHECK(names == std::vector<std::string>{"a.vmt", "m.vmt", "z.vmt"});
+  }
+  // Natural, case-folding order. White space is significant, so "Base 1" sorts before
+  // "base1"; the case-only tie is covered separately below.
+  CHECK(
+    collections
+    == std::vector<std::string>{
+      "materials/Alpha",
+      "materials/Base 1",
+      "materials/base1",
+      "materials/base2",
+      "materials/base10"});
+
+  SECTION("absolute paths are resolved on request")
+  {
+    const auto& material = result.value()[0].materials()[0];
+    CHECK(material.absolutePath() == env.dir() / "materials/Alpha/a.vmt");
+    // A loose file is its own mount.
+    CHECK(material.mountPath() == env.dir() / "materials/Alpha/a.vmt");
   }
 }
 

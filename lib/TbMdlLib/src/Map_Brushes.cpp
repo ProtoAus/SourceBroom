@@ -24,16 +24,29 @@
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
+#include "mdl/CommandProcessor.h"
+#include "mdl/EditorContext.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/SourceDisplacement.h"
+#include "mdl/SwapNodeContentsCommand.h"
 #include "mdl/Transaction.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/UvAlignment.h"
 #include "mdl/UvUtils.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace tb::mdl
 {
@@ -182,6 +195,11 @@ bool createBrush(Map& map, const std::vector<vm::vec3d>& points)
 
   return builder.createBrush(points, map.currentMaterialName())
          | kdl::and_then([&](auto b) -> Result<void> {
+             if (map.vmfScene())
+               for (auto& face : b.faces())
+                 face.setSourceLightmapScale(16);
+             const auto drawnGeometry =
+               map.vmfScene() ? std::optional<Brush>{b} : std::nullopt;
              auto* brushNode = new BrushNode{std::move(b)};
 
              auto transaction = Transaction{map, "Create Brush"};
@@ -191,6 +209,8 @@ bool createBrush(Map& map, const std::vector<vm::vec3d>& points)
                transaction.cancel();
                return Error{"Could not add brush to document"};
              }
+             if (drawnGeometry)
+               map.vmfScene()->registerDrawnBrush(*brushNode, *drawnGeometry);
              selectNodes(map, {brushNode});
              if (!transaction.commit())
              {
@@ -213,6 +233,105 @@ bool setBrushFaceAttributes(Map& map, const UpdateBrushFaceAttributes& update)
              })
              | kdl::is_success();
     });
+}
+
+bool canSetSourceLightmapScale(
+  const Map& map, const std::vector<BrushFaceHandle>& faces, const int scale)
+{
+  if (
+    !map.vmfScene() || map.isReadOnlyVmfPreview()
+    || !map.isCurrentDocumentStateObservable() || faces.empty() || scale < 1
+    || scale > 1024)
+    return false;
+  try
+  {
+    auto copies = std::map<BrushNode*, Brush>{};
+    for (const auto& face : faces)
+    {
+      const auto* root = static_cast<const Node*>(&face.node());
+      while (root->parent())
+        root = root->parent();
+      if (
+        root != &map.worldNode() || face.faceIndex() >= face.node().brush().faceCount()
+        || !map.editorContext().visible(face.node(), face.face())
+        || !map.editorContext().editable(face.node(), face.face()))
+        return false;
+      auto [it, inserted] = copies.try_emplace(&face.node(), face.node().brush());
+      it->second.face(face.faceIndex()).setSourceLightmapScale(scale);
+    }
+    for (const auto& [node, brush] : copies)
+      map.vmfScene()->validateContents(*node, NodeContents{brush}, map.worldBounds());
+    return true;
+  }
+  catch (const std::exception&)
+  {
+    return false;
+  }
+}
+
+bool setSourceLightmapScale(
+  Map& map, const std::vector<BrushFaceHandle>& faces, const int scale)
+{
+  if (!canSetSourceLightmapScale(map, faces, scale))
+    return false;
+  auto changed = std::vector<BrushFaceHandle>{};
+  for (const auto& face : faces)
+    if (
+      face.face().sourceLightmapScale() != scale
+      && std::ranges::find(changed, face) == changed.end())
+      changed.push_back(face);
+  if (changed.empty())
+    return true;
+  return applyAndSwap(map, "Set Lightmap Scale", changed, [&](auto& face) {
+    face.setSourceLightmapScale(scale);
+    return true;
+  });
+}
+
+bool canCreateSourceDisplacement(const Map& map, const size_t power)
+{
+  if (
+    !map.vmfScene() || map.isReadOnlyVmfPreview()
+    || !map.isCurrentDocumentStateObservable()
+    || map.commandProcessor().isTransactionActive() || !map.selection().nodes.empty()
+    || map.selection().brushFaces.size() != 1)
+    return false;
+  const auto& face = map.selection().brushFaces.front();
+  if (
+    !map.editorContext().visible(face.node(), face.face())
+    || !map.editorContext().editable(face.node(), face.face()))
+    return false;
+  try
+  {
+    const auto side =
+      map.vmfScene()->displacementCreationTargetBinding(face.node(), face.faceIndex());
+    if (!side)
+      return false;
+    map.vmfScene()->validateDisplacementCreation(
+      face.node(), *side, power, map.worldBounds());
+    return true;
+  }
+  catch (const std::exception&)
+  {
+    return false;
+  }
+}
+
+bool createSourceDisplacement(Map& map, const size_t power)
+{
+  if (!canCreateSourceDisplacement(map, power))
+    return false;
+  const auto face = map.selection().brushFaces.front();
+  auto nodes = std::vector<std::pair<Node*, NodeContents>>{};
+  nodes.emplace_back(&face.node(), NodeContents{face.node().brush()});
+  return map.executeAndStore(
+    std::make_unique<SwapNodeContentsCommand>(
+      "Create Displacement",
+      std::move(nodes),
+      false,
+      false,
+      false,
+      std::pair{face.face().lineNumber(), power}));
 }
 
 bool setSourceDisplacementDistance(
@@ -248,6 +367,287 @@ bool setSourceDisplacementDistance(
   });
 }
 
+namespace
+{
+// Viewport brushes edit every selected face, as in Hammer; all of them must be visible,
+// editable native displacements. The bound keeps one dab's work interactive.
+constexpr auto MaxPaintedDisplacements = size_t{256};
+
+std::optional<std::vector<BrushFaceHandle>> paintableDisplacements(
+  const Map& map, const bool requireRegisteredMembers)
+{
+  auto faces = map.selection().allBrushFaces();
+  if (
+    !map.vmfScene() || map.isReadOnlyVmfPreview() || faces.empty()
+    || faces.size() > MaxPaintedDisplacements)
+  {
+    return std::nullopt;
+  }
+  for (const auto& face : faces)
+  {
+    if (
+      !face.face().sourceDisplacement()
+      || !map.editorContext().visible(face.node(), face.face())
+      || !map.editorContext().editable(face.node(), face.face())
+      || (requireRegisteredMembers
+          && !map.vmfScene()->registeredVisgroupMember(face.node())))
+    {
+      return std::nullopt;
+    }
+  }
+  return faces;
+}
+
+// Applies one dab to each face's mesh; only meshes it changed are swapped, together in
+// one command (one undo step per stroke once the transaction commits). The edit gets
+// the face's index and its mesh and returns the edited mesh, if the dab changed it.
+// Every mesh is still checked by its brush, but only a changed one is copied: with
+// many faces selected, copying them all for each dab dominated a stroke.
+template <typename Edit>
+bool paintDisplacements(
+  Map& map,
+  const std::string& commandName,
+  const std::vector<BrushFaceHandle>& faces,
+  const Edit& edit)
+{
+  auto changedFaces = std::vector<BrushFaceHandle>{};
+  auto edited = std::vector<SourceDisplacement>{};
+  for (size_t i = 0; i < faces.size(); ++i)
+  {
+    if (auto displacement = edit(i, faces[i], *faces[i].face().sourceDisplacement()))
+    {
+      changedFaces.push_back(faces[i]);
+      edited.push_back(std::move(*displacement));
+    }
+  }
+  if (changedFaces.empty())
+  {
+    return true;
+  }
+  // applyAndSwap visits the faces once each, in order.
+  auto next = size_t{0};
+  return applyAndSwap(map, commandName, changedFaces, [&](auto& face) {
+    face.setSourceDisplacement(std::move(edited[next++]));
+    return true;
+  });
+}
+// Raise/Lower moves each sample along its own stored normal, so two selected faces
+// that meet at an angle would pull the samples of their common edge apart. While such
+// samples have no distance yet, their normals carry nothing and they can all take one
+// direction: the mean of the normals of the faces that share them. Samples that were
+// already moved keep their normals; faces sewn in Hammer share those anyway.
+// Result: for each face, the directions for its samples (see paintedDistances).
+std::vector<SourceDisplacement::SampleDirections> sharedRestDirections(
+  const std::vector<BrushFaceHandle>& faces, const vm::vec3d& center, const double radius)
+{
+  struct Sample
+  {
+    size_t face;
+    size_t index;
+    bool atRest;
+  };
+  // Samples of different faces coincide only on mesh borders. Positions that are equal
+  // up to rounding (two faces interpolate a common edge from opposite ends) share a key.
+  using Key = std::array<long long, 3>;
+  const auto key = [](const vm::vec3d& position) {
+    return Key{
+      std::llround(position.x() * 1024.0),
+      std::llround(position.y() * 1024.0),
+      std::llround(position.z() * 1024.0)};
+  };
+  auto samples = std::map<Key, std::vector<Sample>>{};
+  for (size_t f = 0; f < faces.size(); ++f)
+  {
+    const auto& mesh = *faces[f].face().sourceDisplacement();
+    if (!mesh.brushReaches(center, radius))
+    {
+      continue;
+    }
+    const auto size = mesh.size();
+    for (size_t row = 0; row < size; ++row)
+    {
+      // Border columns only, except on the first and last row.
+      const auto step =
+        row == 0 || row + 1 == size ? size_t{1} : std::max(size_t{1}, size - 1);
+      for (size_t column = 0; column < size; column += step)
+      {
+        const auto index = row * size + column;
+        samples[key(mesh.positions()[index])].push_back(
+          {f, index, mesh.distance(row, column) == 0});
+      }
+    }
+  }
+  auto result = std::vector<SourceDisplacement::SampleDirections>(faces.size());
+  for (const auto& [position, shared] : samples)
+  {
+    if (shared.size() < 2 || !std::ranges::all_of(shared, [](const auto& sample) {
+          return sample.atRest;
+        }))
+    {
+      continue;
+    }
+    auto sum = vm::vec3d{};
+    auto counted = std::vector<size_t>{};
+    for (const auto& sample : shared)
+    {
+      if (std::ranges::find(counted, sample.face) == counted.end())
+      {
+        counted.push_back(sample.face);
+        sum = sum + faces[sample.face].face().sourceDisplacement()->faceNormal();
+      }
+    }
+    const auto length = vm::length(sum);
+    if (counted.size() < 2 || !std::isfinite(length) || length < 1e-6)
+    {
+      continue; // One face, or faces back to back: no common direction.
+    }
+    const auto direction = sum / length;
+    for (const auto& sample : shared)
+    {
+      result[sample.face].emplace_back(sample.index, direction);
+    }
+  }
+  return result;
+}
+} // namespace
+
+bool paintSourceDisplacementDistances(
+  Map& map, const vm::vec3d& center, const double radius, const double amount)
+{
+  const auto faces = paintableDisplacements(map, false);
+  if (!faces)
+  {
+    return false;
+  }
+  try
+  {
+    // An invalid centre or radius is refused by the brush below, mesh by mesh.
+    const auto restDirections =
+      vm::is_finite(center) && std::isfinite(radius) && radius > 0 && radius <= 1048576
+        ? sharedRestDirections(*faces, center, radius)
+        : std::vector<SourceDisplacement::SampleDirections>(faces->size());
+    return paintDisplacements(
+      map,
+      "Paint Displacement Distances",
+      *faces,
+      [&](const size_t index, const auto&, const SourceDisplacement& displacement) {
+        return displacement.paintedDistances(
+          center, radius, amount, restDirections[index]);
+      });
+  }
+  catch (const std::exception& error)
+  {
+    map.logger().error() << "Could not paint displacement distances: " << error.what();
+    return false;
+  }
+}
+bool levelSourceDisplacementDistances(
+  Map& map,
+  const vm::vec3d& center,
+  const double radius,
+  const double level,
+  const double strength)
+{
+  const auto faces = paintableDisplacements(map, false);
+  if (!faces)
+  {
+    return false;
+  }
+  try
+  {
+    const auto restDirections =
+      vm::is_finite(center) && std::isfinite(radius) && radius > 0 && radius <= 1048576
+        ? sharedRestDirections(*faces, center, radius)
+        : std::vector<SourceDisplacement::SampleDirections>(faces->size());
+    return paintDisplacements(
+      map,
+      "Level Displacement Distances",
+      *faces,
+      [&](const size_t index, const auto&, const SourceDisplacement& displacement) {
+        return displacement.leveledDistances(
+          center, radius, level, strength, restDirections[index]);
+      });
+  }
+  catch (const std::exception& error)
+  {
+    map.logger().error() << "Could not level displacement distances: " << error.what();
+    return false;
+  }
+}
+bool smoothSourceDisplacementDistances(
+  Map& map, const vm::vec3d& center, const double radius, const double strength)
+{
+  const auto faces = paintableDisplacements(map, true);
+  if (!faces)
+  {
+    return false;
+  }
+  try
+  {
+    return paintDisplacements(
+      map,
+      "Smooth Displacement Distances",
+      *faces,
+      [&](const size_t, const auto& face, const SourceDisplacement& displacement) {
+        map.vmfScene()->validateContents(
+          face.node(), NodeContents{face.node().brush()}, map.worldBounds());
+        return displacement.smoothedDistances(center, radius, strength);
+      });
+  }
+  catch (const std::exception& error)
+  {
+    map.logger().error() << "Could not smooth displacement distances: " << error.what();
+    return false;
+  }
+}
+bool paintSourceDisplacementAlphas(
+  Map& map, const vm::vec3d& center, const double radius, const double amount)
+{
+  const auto faces = paintableDisplacements(map, false);
+  if (!faces)
+  {
+    return false;
+  }
+  try
+  {
+    return paintDisplacements(
+      map,
+      "Paint Displacement Alphas",
+      *faces,
+      [&](const size_t, const auto&, const SourceDisplacement& displacement) {
+        return displacement.paintedAlphas(center, radius, amount);
+      });
+  }
+  catch (const std::exception& error)
+  {
+    map.logger().error() << "Could not paint displacement alphas: " << error.what();
+    return false;
+  }
+}
+bool paintSourceDisplacementOffsets(
+  Map& map, const vm::vec3d& center, const double radius, const vm::vec3d& vector)
+{
+  const auto faces = paintableDisplacements(map, false);
+  if (!faces)
+  {
+    return false;
+  }
+  try
+  {
+    return paintDisplacements(
+      map,
+      "Paint Displacement Offsets",
+      *faces,
+      [&](const size_t, const auto&, const SourceDisplacement& displacement) {
+        return displacement.paintedOffsets(center, radius, vector);
+      });
+  }
+  catch (const std::exception& error)
+  {
+    map.logger().error() << "Could not paint displacement offsets: " << error.what();
+    return false;
+  }
+}
 bool setSourceDisplacementOffset(
   Map& map, const size_t row, const size_t column, const vm::vec3d& offset)
 {

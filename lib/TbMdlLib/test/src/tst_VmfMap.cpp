@@ -3,9 +3,15 @@
  SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "../../src/SourcePropGroundMath.h"
 #include "SourceDisplacementFixture.h"
 #include "base/NotifierConnection.h"
 #include "fs/TestEnvironment.h"
+#include "gl/Material.h"
+#include "gl/MaterialCollection.h"
+#include "gl/MaterialManager.h"
+#include "gl/Texture.h"
+#include "gl/TextureResource.h"
 #include "mdl/AddRemoveNodesCommand.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushFace.h"
@@ -20,6 +26,8 @@
 #include "mdl/GameConfig.h"
 #include "mdl/GroupNode.h"
 #include "mdl/Hit.h"
+#include "mdl/HitAdapter.h"
+#include "mdl/HitFilter.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
@@ -29,19 +37,26 @@
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Geometry.h"
 #include "mdl/Map_Groups.h"
+#include "mdl/Map_NodeLocking.h"
 #include "mdl/Map_NodeVisibility.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Picking.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/Map_SourceProps.h"
 #include "mdl/Node.h"
 #include "mdl/NodeContents.h"
 #include "mdl/PasteType.h"
 #include "mdl/PickResult.h"
 #include "mdl/SelectionChange.h"
+#include "mdl/SourceDisplacementFixture.h"
 #include "mdl/SourceEditorMetadata.h"
 #include "mdl/SourceTransformPolicy.h"
 #include "mdl/SwapNodeContentsCommand.h"
+#include "mdl/TagMatcher.h"
+#include "mdl/Transaction.h"
+#include "mdl/TransactionScope.h"
 #include "mdl/UndoableCommand.h"
+#include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/VmfDocument.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
@@ -58,11 +73,14 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -413,7 +431,8 @@ void checkRegeneratedCaches(
   const size_t solids,
   const std::set<std::string>* only = nullptr,
   const vm::bbox3d& bounds = vm::bbox3d{4096},
-  const std::string* original = nullptr)
+  const std::string* original = nullptr,
+  const bool requirePlaneStart = true)
 {
   const auto scene = VmfScene::read(saved, bounds);
   const auto& document = scene.document();
@@ -529,7 +548,7 @@ void checkRegeneratedCaches(
           gap = std::min(gap, vm::length(polygon[i] - polygon[j]));
         }
       }
-      const auto tolerance = kept ? std::min(1.0, gap / 4) : 1e-6;
+      const auto tolerance = kept ? gap / 4 : 1e-6;
       REQUIRE(rows.rbegin()->first == rows.size() - 1);
       if (indexed)
       {
@@ -554,9 +573,10 @@ void checkRegeneratedCaches(
       }
       const auto& p = face.points();
       CHECK(vm::dot(normal, vm::cross(p[1] - p[0], p[2] - p[0])) > 0);
-      if (indexed && !kept && std::ranges::any_of(polygon, [&](const auto& vertex) {
-            return vm::is_equal(vertex, p[0], 1e-6);
-          }))
+      if (
+        indexed && requirePlaneStart && !kept
+        && std::ranges::any_of(
+          polygon, [&](const auto& vertex) { return vm::is_equal(vertex, p[0], 1e-6); }))
       {
         CHECK(vm::is_equal(rows.at(0), p[0], 1e-6));
       }
@@ -597,6 +617,111 @@ void checkOnlyPlaneTokensChanged(const std::string& original, const std::string&
 }
 } // namespace
 
+TEST_CASE("VmfMap Source-only autodetect uses native reader without a suffix", "[vmf]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto path = env.dir() / "saved without extension";
+  const auto source = nativeRamp(false);
+  writeBinary(path, source);
+  auto gameInfo = DefaultGameInfo;
+  gameInfo.gameConfig.fileFormats = {{"Source VMF", {}}};
+  auto fixture = MapFixture{};
+  auto& context = fixture.create();
+  auto loaded = Map::loadMap(
+    {},
+    gameInfo,
+    {},
+    MapFormat::Unknown,
+    vm::bbox3d{4096},
+    path,
+    context.taskManager(),
+    context.resourceManager(),
+    context.logger());
+  REQUIRE(loaded.is_success());
+  auto map = std::move(loaded) | kdl::value();
+  REQUIRE(map->vmfScene());
+  CHECK(map->worldNode().mapFormat() == MapFormat::SourceVMF);
+  CHECK(map->vmfScene()->serialize(map->worldNode()) == source);
+  CHECK(readBinary(path) == source);
+}
+
+TEST_CASE("VmfMap interactive previews retain strict final certification", "[vmf]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto source = nativeRamp(false);
+  const auto input = env.dir() / "interactive.vmf";
+  const auto output = env.dir() / "certified.vmf";
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto& brush = ramp(map);
+  selectNodes(map, {&brush});
+  const auto bounds = brush.brush().bounds();
+  const auto beforeCount = map.modificationCount();
+
+  SECTION("one final gesture has exact undo redo and preserving save")
+  {
+    map.startTransaction("Interactive native move", TransactionScope::LongRunning);
+    for (auto sample = 0; sample < 32; ++sample)
+    {
+      REQUIRE(translateSelection(map, vm::vec3d{1, 0, 0}));
+    }
+    REQUIRE(map.commitTransaction());
+    const auto moved = map.vmfScene()->serialize(map.worldNode());
+    CHECK(moved != source);
+    REQUIRE(map.saveAs(output).is_success());
+    CHECK(readBinary(output) == moved);
+    map.undoCommand();
+    CHECK(brush.brush().bounds() == bounds);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == moved);
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  }
+  SECTION("cancel discards every provisional movement")
+  {
+    map.startTransaction("Canceled native move", TransactionScope::LongRunning);
+    REQUIRE(translateSelection(map, vm::vec3d{8, 0, 0}));
+    REQUIRE(translateSelection(map, vm::vec3d{8, 0, 0}));
+    map.cancelTransaction();
+    CHECK(brush.brush().bounds() == bounds);
+    CHECK(map.modificationCount() == beforeCount);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  }
+  SECTION("non-finite candidates still refuse immediately during previews")
+  {
+    map.startTransaction("Unsafe native move", TransactionScope::LongRunning);
+    CHECK_FALSE(
+      translateSelection(map, vm::vec3d{std::numeric_limits<double>::infinity(), 0, 0}));
+    CHECK(map.modificationCount() == beforeCount);
+    CHECK(brush.brush().bounds() == bounds);
+    map.cancelTransaction();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  }
+  SECTION("outer commits and saves reject uncertifiable unrelated live content")
+  {
+    const auto scope = GENERATE(TransactionScope::LongRunning, TransactionScope::Oneshot);
+    map.startTransaction("Must certify native move", scope);
+    REQUIRE(translateSelection(map, vm::vec3d{8, 0, 0}));
+    auto originalEntity = map.worldNode().entity();
+    auto invalidEntity = originalEntity;
+    invalidEntity.addOrUpdateProperty("id", "999999");
+    map.worldNode().setEntity(std::move(invalidEntity));
+    REQUIRE_THROWS(map.vmfScene()->serialize(map.worldNode()));
+    CHECK(map.saveAs(output).is_error());
+    CHECK_FALSE(map.commitTransaction());
+    CHECK_FALSE(map.commandProcessor().isTransactionActive());
+    CHECK(brush.brush().bounds() == bounds);
+    CHECK(map.modificationCount() == beforeCount);
+    map.worldNode().setEntity(std::move(originalEntity));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  }
+  CHECK(readBinary(input) == source);
+}
+
 TEST_CASE("VmfMap polygon caches history save and atomic refusal", "[vmf]")
 {
   const auto invalid = GENERATE(false, true);
@@ -627,9 +752,11 @@ TEST_CASE("VmfMap polygon caches history save and atomic refusal", "[vmf]")
   source = document.serialize({}, append);
   if (invalid)
   {
-    // Beyond the 1-unit match tolerance; smaller offsets are admitted as imprecision.
-    const auto row = indexed ? std::string{"1 0 64 32"} : std::string{"0 64 32"};
-    source.replace(source.find(row), row.size(), indexed ? "1 9 64 32" : "9 64 32");
+    // Anchor a cache VALUE, not a coordinate substring in an earlier plane.
+    // Exceed the quarter-gap bound so correspondence is genuinely unsafe.
+    const auto row = indexed ? std::string{"\"1 0 64 32\""} : std::string{"\"0 64 32\""};
+    source.replace(
+      source.find(row), row.size(), indexed ? "\"1 33 64 32\"" : "\"33 64 32\"");
   }
   auto env = fs::TestEnvironment{};
   const auto input = env.dir() / "point-data.vmf";
@@ -647,7 +774,8 @@ TEST_CASE("VmfMap polygon caches history save and atomic refusal", "[vmf]")
     // An ordinary point entity is a second, otherwise valid acted batch subject.
     selectNodes(map, {map.worldNode().defaultLayer()->children().back()});
     const auto beforeHistory = map.undoCommandName();
-    CHECK_FALSE(translateSelection(map, {16, 8, 4}));
+    CHECK_FALSE(transformSelection(
+      map, "Unsafe cache reshape", vm::scaling_matrix(vm::vec3d{2, 1, 1})));
     CHECK(map.modificationCount() == beforeCount);
     CHECK(map.undoCommandName() == beforeHistory);
     CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
@@ -757,6 +885,831 @@ TEST_CASE("VmfMap cached brushes clip and mirror with regenerated caches", "[vmf
   CHECK(readBinary(input) == original);
 }
 
+TEST_CASE("VmfMap native vertex edge and face tools preserve topology edits", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto operation = GENERATE(
+    std::string{"vertex"},
+    std::string{"edge"},
+    std::string{"face"},
+    std::string{"add vertex"},
+    std::string{"remove vertex"});
+  CAPTURE(indexed, operation);
+  auto original = nativeCachedCube(indexed);
+  // Split facets inherit native lighting metadata, not fresh-side defaults.
+  for (const auto& [from, to] :
+       {std::pair{
+          std::string{"\"lightmapscale\" \"16\""},
+          std::string{"\"lightmapscale\" \"64\""}},
+        std::pair{
+          std::string{"\"smoothing_groups\" \"0\""},
+          std::string{"\"smoothing_groups\" \"32\""}}})
+  {
+    for (auto at = original.find(from); at != std::string::npos;
+         at = original.find(from, at + to.size()))
+    {
+      original.replace(at, from.size(), to);
+    }
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native handle input.vmf";
+  writeBinary(input, original);
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& node = ramp(map);
+  selectNodes(map, {&node});
+  const auto delta = vm::translation_matrix(vm::vec3d{-8, -4, -8});
+  if (operation == "vertex")
+  {
+    REQUIRE(transformVertices(map, {{64, 64, 64}}, delta).success);
+  }
+  else if (operation == "edge")
+  {
+    REQUIRE(transformEdges(map, {vm::segment3d{{64, 0, 64}, {64, 64, 64}}}, delta));
+  }
+  else if (operation == "face")
+  {
+    const auto& top = node.brush().face(*node.brush().findFace(vm::vec3d{0, 0, 1}));
+    REQUIRE(transformFaces(map, {vm::polygon3d{top.vertexPositions()}}, delta));
+  }
+  else if (operation == "add vertex")
+  {
+    REQUIRE(addVertex(map, {32, 32, 80}));
+  }
+  else
+  {
+    REQUIRE(removeVertices(map, "Remove Brush Vertex", {{64, 64, 64}}));
+  }
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(edited != original);
+  CHECK(edited == map.vmfScene()->serialize(map.worldNode()));
+  CHECK(nativeFragment(edited, "9") == nativeFragment(original, "9"));
+  auto bindings = std::set<size_t>{};
+  for (const auto& face : node.brush().faces())
+  {
+    CHECK(face.lineNumber() != 0);
+    CHECK(bindings.insert(face.lineNumber()).second);
+  }
+  // In-place face motion may retain a valid original cyclic row start.
+  checkRegeneratedCaches(
+    edited, indexed, 1, nullptr, vm::bbox3d{4096}, nullptr, operation != "face");
+  const auto document = VmfDocument::parse(edited);
+  for (const auto& entry : document.entries())
+  {
+    if (!entry.value)
+    {
+      continue;
+    }
+    const auto name = document.tokenContents(entry.key);
+    if (name == "lightmapscale" || name == "smoothing_groups")
+    {
+      CHECK(
+        document.tokenContents(*entry.value) == (name == "lightmapscale" ? "64" : "32"));
+    }
+  }
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  const auto output = env.dir() / "native handle edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  selectNodes(reopened, {&ramp(reopened)});
+  REQUIRE(translateSelection(reopened, {1, 2, 3}));
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap uniquely matched multi-unit editor cache offsets remain editable", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto error = GENERATE(2.25, 9.0);
+  CAPTURE(indexed, error);
+  const auto original = nativeCachedCube(indexed, 64, CacheOffset{5, 2, {0, 0, error}});
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "stale editor cache.vmf";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  selectNodes(map, {&ramp(map)});
+  REQUIRE(translateSelection(map, {4, 5, 6}));
+  const auto moved = VmfDocument::parse(map.vmfScene()->serialize(map.worldNode()));
+  auto carried = false;
+  for (const auto& entry : moved.entries())
+  {
+    const auto name = moved.tokenContents(entry.key);
+    if (entry.value && (name == "point" || name == "v"))
+    {
+      auto row = std::istringstream{std::string{moved.tokenContents(*entry.value)}};
+      auto values = std::vector<double>{};
+      for (auto value = 0.0; row >> value;)
+      {
+        values.push_back(value);
+      }
+      const auto off = values.size() - 3;
+      carried = carried
+                || vm::is_equal(
+                  vm::vec3d{values[off], values[off + 1], values[off + 2]},
+                  vm::vec3d{68, 69, 70 + error},
+                  1e-9);
+    }
+  }
+  CHECK(carried); // A move must not silently flatten the stored cache shape.
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  REQUIRE(addVertex(map, {32, 32, 80}));
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  checkRegeneratedCaches(edited, indexed, 1); // A deliberate shape edit rebuilds it.
+  CHECK_NOTHROW(VmfScene::read(edited, map.worldBounds()));
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap cached vertex incidence proves correspondence beyond proximity", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto coherent = GENERATE(false, true);
+  const auto operation =
+    GENERATE(std::string{"move"}, std::string{"vertex"}, std::string{"clip"});
+  CAPTURE(indexed, coherent, operation);
+  const auto document = VmfDocument::parse(nativeCachedCube(indexed));
+  auto values = std::vector<VmfValueEdit>{};
+  for (size_t i = 0; i < document.entries().size(); ++i)
+  {
+    const auto& entry = document.entries()[i];
+    const auto name = document.tokenContents(entry.key);
+    if (!entry.value || (name != "point" && name != "v"))
+    {
+      continue;
+    }
+    auto stream = std::istringstream{std::string{document.tokenContents(*entry.value)}};
+    auto index = std::string{};
+    if (indexed)
+    {
+      stream >> index;
+    }
+    auto point = vm::vec3d{};
+    stream >> point[0] >> point[1] >> point[2];
+    if (point == vm::vec3d{64, 64, 64} && (coherent || values.empty()))
+    {
+      values.push_back({i, '\"' + (indexed ? index + " " : "") + "88 64 64\""});
+    }
+  }
+  REQUIRE(values.size() == (coherent ? 3 : 1));
+  const auto original = document.serialize(values);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native incidence.vmf";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  auto& node = ramp(map);
+  selectNodes(map, {&node});
+  if (!coherent)
+  {
+    // An exact carry needs no association; a shape edit must not guess one.
+    REQUIRE(translateSelection(map, {16, 8, 4}));
+    CHECK(
+      map.vmfScene()->serialize(map.worldNode()).find("104 72 68") != std::string::npos);
+    map.undoCommand();
+    CHECK_FALSE(addVertex(map, {32, 32, 80}));
+    CHECK_FALSE(clipBrushes(map, {&node}, {{{32, 0, 0}, {32, 64, 0}, {32, 0, 64}}}));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    return;
+  }
+  if (operation == "move")
+  {
+    REQUIRE(translateSelection(map, {16, 8, 4}));
+  }
+  else if (operation == "vertex")
+  {
+    REQUIRE(addVertex(map, {32, 32, 80}));
+  }
+  else
+  {
+    REQUIRE(clipBrushes(map, {&node}, {{{32, 0, 0}, {32, 64, 0}, {32, 0, 64}}}));
+  }
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  if (operation == "move")
+  {
+    CHECK(edited.find("104 72 68") != std::string::npos); // Carry, never flatten.
+  }
+  else
+  {
+    checkRegeneratedCaches(edited, indexed, 1);
+  }
+  const auto output = env.dir() / "native incidence edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened =
+    reopenedFixture.load(output, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  selectNodes(reopened, {&ramp(reopened)});
+  REQUIRE(translateSelection(reopened, {1, 2, 3})); // No stale unchanged-face trap.
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap exact cache carry accepts redundant rows but not malformed schemas", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto fault = GENERATE(0, 1, 2, 3, 4, 5);
+  CAPTURE(indexed, fault);
+  const auto document = VmfDocument::parse(nativeCachedCube(indexed));
+  auto cache = std::optional<VmfEntryId>{};
+  for (size_t i = 0; i < document.entries().size(); ++i)
+  {
+    if (
+      document.entries()[i].isBlock()
+      && document.tokenContents(document.entries()[i].key)
+           == (indexed ? "point_data" : "vertices_plus"))
+    {
+      cache = i;
+      break;
+    }
+  }
+  REQUIRE(cache);
+  auto values = std::vector<VmfValueEdit>{};
+  auto structure = std::vector<VmfStructuralEdit>{};
+  auto row = std::string{};
+  if (fault == 2)
+  {
+    structure.push_back({VmfStructuralEdit::Type::Append, *cache, "future_field 7"});
+  }
+  else if (fault == 5)
+  {
+    const auto& entry = document.entries()[*cache];
+    structure.push_back(
+      {VmfStructuralEdit::Type::Append,
+       *entry.parent,
+       document.source().substr(entry.key.offset, entry.end - entry.key.offset)});
+  }
+  else
+  {
+    if (indexed)
+    {
+      for (const auto child : document.entries()[*cache].children)
+      {
+        if (document.tokenContents(document.entries()[child].key) == "numpts")
+        {
+          values.push_back({child, "\"5\""});
+        }
+      }
+    }
+    // 0: real collinear row; 1: duplicate index / short tuple; 3: nonfinite;
+    // 4: concatenated numbers parse as doubles but are not separate fields.
+    const auto point = fault == 1   ? (indexed ? "0 0 0 32" : "0 0")
+                       : fault == 3 ? (indexed ? "4 nan 0 32" : "nan 0 32")
+                       : fault == 4 ? (indexed ? "4 0+0+32" : "0+0+32")
+                                    : (indexed ? "4 0 0 32" : "0 0 32");
+    row = std::string{indexed ? "point \"" : "v \""} + point + "\"";
+    structure.push_back({VmfStructuralEdit::Type::Append, *cache, row});
+  }
+  const auto original = document.serialize(values, structure);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native carry schema.vmf";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  auto& node = ramp(map);
+  selectNodes(map, {&node, map.worldNode().defaultLayer()->children().back()});
+  const auto before = map.modificationCount();
+  const auto history = map.undoCommandName();
+  if (fault != 0)
+  {
+    CHECK_FALSE(translateSelection(map, {16, 8, 4}));
+    CHECK(map.modificationCount() == before);
+    CHECK(map.undoCommandName() == history);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  }
+  else
+  {
+    REQUIRE(translateSelection(map, {16, 8, 4}));
+    const auto moved = map.vmfScene()->serialize(map.worldNode());
+    CHECK(moved.find(indexed ? "4 16 8 36" : "16 8 36") != std::string::npos);
+    REQUIRE(map.saveAs(env.dir() / "carried native.vmf").is_success());
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == moved);
+  }
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE("VmfMap complete redundant caches support daily brush operations", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto operation = GENERATE(
+    std::string{"rotate"},
+    std::string{"scale"},
+    std::string{"mirror"},
+    std::string{"vertex"},
+    std::string{"clip"},
+    std::string{"duplicate"},
+    std::string{"delete"},
+    std::string{"group"});
+  CAPTURE(indexed, operation);
+  const auto document = VmfDocument::parse(nativeCachedCube(indexed));
+  auto values = std::vector<VmfValueEdit>{};
+  auto structure = std::vector<VmfStructuralEdit>{};
+  for (size_t i = 0; i < document.entries().size(); ++i)
+  {
+    const auto& entry = document.entries()[i];
+    if (
+      !entry.isBlock()
+      || document.tokenContents(entry.key) != (indexed ? "point_data" : "vertices_plus"))
+    {
+      continue;
+    }
+    if (indexed)
+    {
+      for (const auto child : entry.children)
+      {
+        if (document.tokenContents(document.entries()[child].key) == "numpts")
+        {
+          values.push_back({child, "\"5\""});
+        }
+      }
+    }
+    structure.push_back(
+      {VmfStructuralEdit::Type::Append,
+       i,
+       indexed ? "point \"4 0 0 32\"" : "v \"0 0 32\""});
+    break;
+  }
+  REQUIRE(structure.size() == 1);
+  const auto original = document.serialize(values, structure);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "redundant cached brush.vmf";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  auto& node = ramp(map);
+  selectNodes(map, {&node});
+  if (operation == "rotate")
+  {
+    REQUIRE(rotateSelection(map, {32, 32, 32}, {0, 0, 1}, vm::to_radians(5.0)));
+  }
+  else if (operation == "scale")
+  {
+    REQUIRE(scaleSelection(map, {32, 32, 32}, {1.125, 1, 1}));
+  }
+  else if (operation == "mirror")
+  {
+    REQUIRE(flipSelection(map, {32, 32, 32}, vm::axis::x));
+  }
+  else if (operation == "vertex")
+  {
+    REQUIRE(addVertex(map, {32, 32, 80}));
+  }
+  else if (operation == "clip")
+  {
+    REQUIRE(clipBrushes(map, {&node}, {{{32, 0, 0}, {32, 64, 0}, {32, 0, 64}}}));
+  }
+  else if (operation == "duplicate")
+  {
+    duplicateSelectedNodes(map);
+  }
+  else if (operation == "delete")
+  {
+    removeNodes(map, {&node});
+  }
+  else
+  {
+    REQUIRE(canGroupSelectedNodes(map));
+    REQUIRE(groupSelectedNodes(map, "Redundant cache"));
+  }
+  REQUIRE(map.modified());
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(edited != original);
+  REQUIRE(map.saveAs(env.dir() / "daily edited.vmf").is_success());
+  CHECK_NOTHROW(VmfScene::read(edited, map.worldBounds()));
+  if (
+    operation == "rotate" || operation == "scale" || operation == "mirror"
+    || operation == "vertex" || operation == "clip")
+  {
+    checkRegeneratedCaches(edited, indexed, 1);
+  }
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE("VmfMap cached brush group lifecycle round trips", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "cached group input.vmf";
+  const auto original = nativeCachedCube(indexed);
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  selectNodes(map, {&ramp(map)});
+  REQUIRE(canGroupSelectedNodes(map));
+  auto* group = groupSelectedNodes(map, "Cached brush");
+  REQUIRE(group);
+  const auto grouped = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(grouped != original);
+  duplicateSelectedNodes(map);
+  const auto duplicated = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(duplicated != grouped);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == grouped);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == duplicated);
+  map.undoCommand();
+  deselectAll(map);
+  selectNodes(map, {group});
+  removeNodes(map, {group});
+  REQUIRE(map.vmfScene()->serialize(map.worldNode()) != grouped);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == grouped);
+  const auto saved = env.dir() / "cached grouped.vmf";
+  REQUIRE(map.saveAs(saved).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened =
+    reopenedFixture.load(saved, MapFixtureConfig{.mapFormat = MapFormat::SourceVMF});
+  CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == grouped);
+  auto* reopenedGroup = static_cast<GroupNode*>(nullptr);
+  for (auto* child : reopened.worldNode().defaultLayer()->children())
+  {
+    if (auto* candidate = dynamic_cast<GroupNode*>(child))
+    {
+      REQUIRE_FALSE(reopenedGroup);
+      reopenedGroup = candidate;
+    }
+  }
+  REQUIRE(reopenedGroup);
+  REQUIRE(reopenedGroup->childCount() == 1);
+  selectNodes(reopened, {reopenedGroup});
+  REQUIRE(translateSelection(reopened, {8, 4, 2}));
+  const auto moved = reopened.vmfScene()->serialize(reopened.worldNode());
+  REQUIRE(moved != grouped);
+  reopened.undoCommand();
+  CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == grouped);
+  reopened.redoCommand();
+  CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == moved);
+  reopened.undoCommand();
+  duplicateSelectedNodes(reopened);
+  REQUIRE(reopened.vmfScene()->serialize(reopened.worldNode()) != grouped);
+  reopened.undoCommand();
+  CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == grouped);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE("VmfMap native handle registration is atomic and replayable", "[vmf]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "handle batch.vmf";
+  const auto original = nativeCachedCube(true);
+  writeBinary(input, original);
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& node = ramp(map);
+  selectNodes(map, {&node});
+  SECTION("late invalid contents consume no identities and change no target bindings")
+  {
+    auto candidate = node.brush();
+    REQUIRE(candidate.addVertex(map.worldBounds(), {32, 32, 80}).is_success());
+    auto& marker = static_cast<EntityNode&>(nativeNode(map, "9"));
+    auto invalid = marker.entity();
+    invalid.addOrUpdateProperty("id", "9999");
+    auto batch = std::vector<std::pair<Node*, NodeContents>>{
+      {&node, NodeContents{candidate}}, {&marker, NodeContents{invalid}}};
+    auto beforeBindings = std::vector<size_t>{};
+    for (const auto& face : std::get<Brush>(batch[0].second.get()).faces())
+    {
+      beforeBindings.push_back(face.lineNumber());
+    }
+    const auto positions = filePositions(map);
+    CHECK_THROWS_AS(
+      map.vmfScene()->registerBrushEdits(batch, map.worldBounds()),
+      std::invalid_argument);
+    auto afterBindings = std::vector<size_t>{};
+    for (const auto& face : std::get<Brush>(batch[0].second.get()).faces())
+    {
+      afterBindings.push_back(face.lineNumber());
+    }
+    CHECK(beforeBindings == afterBindings);
+    CHECK(filePositions(map) == positions);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    REQUIRE(addVertex(map, {32, 32, 80}));
+    const auto edited = map.vmfScene()->serialize(map.worldNode());
+    auto controlFixture = MapFixture{};
+    auto& control = controlFixture.load(input, config);
+    selectNodes(control, {&ramp(control)});
+    REQUIRE(addVertex(control, {32, 32, 80}));
+    CHECK(edited == control.vmfScene()->serialize(control.worldNode()));
+  }
+  SECTION("a collated drag undoes and redoes every split with stable identities")
+  {
+    auto transaction = Transaction{map, "Drag native vertex"};
+    REQUIRE(transformVertices(
+              map, {{64, 64, 64}}, vm::translation_matrix(vm::vec3d{-8, -4, -8}))
+              .success);
+    REQUIRE(transformVertices(
+              map, {{56, 60, 56}}, vm::translation_matrix(vm::vec3d{-4, -2, -4}))
+              .success);
+    REQUIRE(transaction.commit());
+    const auto edited = map.vmfScene()->serialize(map.worldNode());
+    for (size_t i = 0; i < 3; ++i)
+    {
+      map.undoCommand();
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+      map.redoCommand();
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+    }
+    duplicateSelectedNodes(map);
+    const auto duplicated = map.vmfScene()->serialize(map.worldNode());
+    CHECK_NOTHROW(VmfScene::read(duplicated, map.worldBounds()));
+    CHECK(map.worldNode().defaultLayer()->childCount() == 3);
+  }
+  SECTION("fresh native brushes also support the regular handle tools")
+  {
+    REQUIRE(createBrush(map, nativeCubePoints()));
+    REQUIRE(addVertex(map, {0, 0, 64}));
+    auto* fresh = map.selection().brushes.front();
+    CHECK(fresh->brush().faceCount() > 6);
+    const auto edited = map.vmfScene()->serialize(map.worldNode());
+    CHECK_NOTHROW(VmfScene::read(edited, map.worldBounds()));
+    map.undoCommand();
+    CHECK(fresh->brush().faceCount() == 6);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  }
+}
+
+// Exhaustive read-only admission audit plus one full Map command/save/undo/redo.
+TEST_CASE("VmfMap full installed brush translation audit", "[.][vmf][installed]")
+{
+  const auto* input = std::getenv("SOURCEBROOM_AUDIT_INPUT");
+  REQUIRE(input);
+  const auto original = readBinary(input);
+  auto env = fs::TestEnvironment{};
+  const auto owned = env.dir() / "complete native audit.vmf";
+  writeBinary(owned, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    owned,
+    MapFixtureConfig{
+      .mapFormat = MapFormat::SourceVMF,
+      .worldBounds = vm::bbox3d{VmfScene::PreviewWorldExtent}});
+  auto brushes = std::vector<BrushNode*>{};
+  const auto visit = [&](auto&& self, Node& node) -> void {
+    if (auto* brush = dynamic_cast<BrushNode*>(&node))
+    {
+      brushes.push_back(brush);
+    }
+    for (auto* child : node.children())
+    {
+      self(self, *child);
+    }
+  };
+  visit(visit, map.worldNode());
+  auto refused = size_t{0};
+  auto paintRefused = size_t{0};
+  for (auto* node : brushes)
+  {
+    auto candidate = node->brush();
+    REQUIRE(
+      candidate
+        .transform(map.worldBounds(), vm::translation_matrix(vm::vec3d{16, 8, 4}), true)
+        .is_success());
+    try
+    {
+      map.vmfScene()->validateContents(*node, NodeContents{candidate}, map.worldBounds());
+    }
+    catch (const std::exception& error)
+    {
+      ++refused;
+      WARN(
+        "brush " << map.vmfScene()->nativeId(*node) << " binding " << node->lineNumber()
+                 << ": " << error.what());
+    }
+  }
+  for (auto* node : brushes)
+  {
+    auto painted = node->brush();
+    painted.face(0).setMaterialName("tools/toolsnodraw");
+    try
+    {
+      map.vmfScene()->validateContents(*node, NodeContents{painted}, map.worldBounds());
+    }
+    catch (const std::exception& error)
+    {
+      ++paintRefused;
+      WARN("paint brush " << map.vmfScene()->nativeId(*node) << ": " << error.what());
+    }
+  }
+  WARN(
+    brushes.size() << " complete-map brush translations, " << refused << " refused; "
+                   << paintRefused << " material edits refused");
+  REQUIRE(refused == 0);
+  REQUIRE(paintRefused == 0);
+  auto selection = std::vector<Node*>{brushes.begin(), brushes.end()};
+  selectNodes(map, selection);
+  REQUIRE(map.selection().nodes.size() == brushes.size());
+  REQUIRE(translateSelection(map, {16, 8, 4}));
+  const auto moved = map.vmfScene()->serialize(map.worldNode());
+  CHECK(moved != original);
+  CHECK_NOTHROW(VmfScene::read(moved, map.worldBounds()));
+  const auto output = env.dir() / "complete audit moved.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  CHECK(readBinary(output) == moved);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == moved);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE("VmfMap reported installed cache shape edits", "[.][vmf][installed]")
+{
+  const auto* input = std::getenv("SOURCEBROOM_NATIVE_EDIT_INPUT");
+  const auto* entry = std::getenv("SOURCEBROOM_NATIVE_EDIT_ENTRY");
+  const auto* variant = std::getenv("SOURCEBROOM_NATIVE_EDIT_VARIANT");
+  REQUIRE(input);
+  REQUIRE(entry);
+  const auto operation = GENERATE(std::string{"vertex"}, std::string{"clip"});
+  const auto bounds = vm::bbox3d{VmfScene::PreviewWorldExtent};
+  auto discovery = VmfScene::read(readBinary(input), bounds);
+  auto nativeId = std::string{};
+  const auto discover = [&](auto&& self, const Node& node) -> void {
+    if (node.lineNumber() == std::stoull(entry) + 1)
+    {
+      REQUIRE(dynamic_cast<const BrushNode*>(&node));
+      nativeId = discovery.nativeId(node);
+    }
+    for (const auto* child : node.children())
+    {
+      self(self, *child);
+    }
+  };
+  discover(discover, discovery.world());
+  REQUIRE_FALSE(nativeId.empty());
+  auto inputs = std::vector<std::filesystem::path>{input};
+  if (variant)
+  {
+    inputs.emplace_back(variant);
+  }
+  auto env = fs::TestEnvironment{};
+  for (size_t i = 0; i < inputs.size(); ++i)
+  {
+    CAPTURE(i, operation, nativeId);
+    const auto original = readBinary(inputs[i]);
+    const auto owned = env.dir() / ("shape input " + std::to_string(i) + ".vmf");
+    writeBinary(owned, original);
+    auto fixture = MapFixture{};
+    const auto config =
+      MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = bounds};
+    auto& map = fixture.load(owned, config);
+    const auto find = [&](auto&& self, Node& node, VmfScene& scene) -> BrushNode* {
+      if (
+        auto* brush = dynamic_cast<BrushNode*>(&node);
+        brush && scene.nativeId(node) == nativeId)
+      {
+        return brush;
+      }
+      for (auto* child : node.children())
+      {
+        if (auto* found = self(self, *child, scene))
+        {
+          return found;
+        }
+      }
+      return nullptr;
+    };
+    auto* subject = find(find, map.worldNode(), *map.vmfScene());
+    REQUIRE(subject);
+    const auto box = subject->brush().bounds();
+    selectNodes(map, {subject});
+    if (operation == "vertex")
+    {
+      REQUIRE(addVertex(map, {box.center().x(), box.center().y(), box.max.z() + 16}));
+    }
+    else
+    {
+      const auto x = box.center().x();
+      REQUIRE(clipBrushes(
+        map,
+        {subject},
+        {{{x, box.min.y(), box.min.z()},
+          {x, box.max.y(), box.min.z()},
+          {x, box.min.y(), box.max.z()}}}));
+    }
+    const auto edited = map.vmfScene()->serialize(map.worldNode());
+    CHECK(edited != original);
+    const auto output = env.dir() / ("shape saved " + std::to_string(i) + ".vmf");
+    REQUIRE(map.saveAs(output).is_success());
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(output, config);
+    auto* next = find(find, reopened.worldNode(), *reopened.vmfScene());
+    REQUIRE(next);
+    CHECK_NOTHROW(reopened.vmfScene()->validateDuplication({next}));
+    selectNodes(reopened, {next});
+    REQUIRE(translateSelection(reopened, {1, 2, 3}));
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+    CHECK(readBinary(inputs[i]) == original);
+  }
+}
+
+// Explicit installed input stays read-only; edits and saves use owned copies.
+TEST_CASE("VmfMap native handle editing installed opt-in", "[.][vmf][installed]")
+{
+  const auto* input = std::getenv("SOURCEBROOM_HANDLE_INPUT");
+  REQUIRE(input);
+  const auto original = readBinary(input);
+  auto env = fs::TestEnvironment{};
+  const auto owned = env.dir() / "handle input.vmf";
+  writeBinary(owned, original);
+  const auto config = MapFixtureConfig{
+    .mapFormat = MapFormat::SourceVMF,
+    .worldBounds = vm::bbox3d{VmfScene::PreviewWorldExtent}};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(owned, config);
+  auto candidates = std::vector<BrushNode*>{};
+  for (auto* child : map.worldNode().defaultLayer()->children())
+  {
+    auto* brush = dynamic_cast<BrushNode*>(child);
+    if (!brush || !map.editorContext().visible(*brush))
+    {
+      continue;
+    }
+    auto cached = false;
+    auto displaced = false;
+    for (const auto& face : brush->brush().faces())
+    {
+      displaced = displaced || bool(face.sourceDisplacement());
+      for (const auto entry :
+           map.vmfScene()->document().entries()[face.lineNumber() - 1].children)
+      {
+        const auto name = map.vmfScene()->document().tokenContents(
+          map.vmfScene()->document().entries()[entry].key);
+        cached = cached || name == "point_data" || name == "vertices_plus";
+      }
+    }
+    if (cached && !displaced)
+    {
+      candidates.push_back(brush);
+    }
+  }
+  const auto limit = std::min(size_t{25}, candidates.size());
+  auto editedCount = size_t{0};
+  for (size_t i = 0; i < limit; ++i)
+  {
+    auto* node = candidates[i * candidates.size() / limit];
+    const auto vertex = node->brush().vertexPositions().front();
+    const auto transform = vm::translation_matrix(vm::vec3d{1, 2, 3});
+    if (!node->brush().canTransformVertices(map.worldBounds(), {vertex}, transform))
+    {
+      continue;
+    }
+    CAPTURE(i, map.vmfScene()->nativeId(*node), node->lineNumber());
+    deselectAll(map);
+    selectNodes(map, {node});
+    REQUIRE(transformVertices(map, {vertex}, transform).success);
+    const auto edited = map.vmfScene()->serialize(map.worldNode());
+    REQUIRE(edited != original);
+    CHECK_NOTHROW(VmfScene::read(edited, map.worldBounds()));
+    REQUIRE(map.saveAs(env.dir() / "handle edited.vmf").is_success());
+    CHECK(readBinary(env.dir() / "handle edited.vmf") == edited);
+    if (i == 0)
+    {
+      if (const auto* requested = std::getenv("SOURCEBROOM_HANDLE_OUTPUT"))
+      {
+        const auto output = std::filesystem::path{requested};
+        REQUIRE(output.is_absolute());
+        REQUIRE_FALSE(std::filesystem::exists(output));
+        REQUIRE(map.saveAs(output).is_success());
+        CHECK(readBinary(output) == edited);
+      }
+    }
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+    map.undoCommand();
+    ++editedCount;
+  }
+  WARN(
+    candidates.size() << " candidate world brushes, " << editedCount
+                      << " native vertex edits/save/reopen/undo/redo");
+  REQUIRE(editedCount > 0);
+  CHECK(readBinary(input) == original);
+}
+
 // Real maps stay outside the repository: SOURCEBROOM_CLIP_INPUT names one read-only VMF.
 TEST_CASE("VmfMap cached brush clipping installed opt-in", "[.][vmf][installed]")
 {
@@ -839,6 +1792,9 @@ TEST_CASE("VmfMap cached brush clipping installed opt-in", "[.][vmf][installed]"
       }
       catch (const std::exception& error)
       {
+        WARN(
+          "refused native brush " << map.vmfScene()->nativeId(*brush) << " at binding "
+                                  << brush->lineNumber() << ": " << error.what());
         auto reason = std::string{error.what()};
         const auto colon = reason.find(": ");
         reason = colon == std::string::npos ? reason : reason.substr(colon + 2);
@@ -1020,15 +1976,13 @@ TEST_CASE(
   CHECK(readBinary(input) == original);
 }
 
-TEST_CASE("VmfMap caches too far from their vertices still refuse", "[vmf]")
+TEST_CASE("VmfMap unmatched caches carry exactly but refuse guessed shape edits", "[vmf]")
 {
-  const auto kind =
-    GENERATE(std::string{"beyond one unit"}, std::string{"beyond a quarter vertex gap"});
-  CAPTURE(kind);
-  // A 64-unit cube allows up to 1 unit; a 2-unit cube allows a quarter of its 2-unit gap.
-  const auto size = kind == "beyond one unit" ? 64.0 : 2.0;
-  const auto accepted = kind == "beyond one unit" ? 0.9 : 0.4;
-  const auto refused = kind == "beyond one unit" ? 1.5 : 0.6;
+  const auto size = GENERATE(64.0, 2.0);
+  CAPTURE(size);
+  // The same scale-local boundary applies to large and small brushes.
+  const auto accepted = size / 4 - 0.1;
+  const auto refused = size / 4 + 0.1;
   const auto config =
     MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}};
   auto env = fs::TestEnvironment{};
@@ -1044,8 +1998,11 @@ TEST_CASE("VmfMap caches too far from their vertices still refuse", "[vmf]")
     auto& node = ramp(map);
     selectNodes(map, {&node});
     REQUIRE(map.selection().brushes == std::vector<BrushNode*>{&node});
+    REQUIRE(translateSelection(map, {1, 0, 0}));
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
     const auto count = map.modificationCount();
-    CHECK(translateSelection(map, {1, 0, 0}) == (deviation == accepted));
+    CHECK(addVertex(map, {size / 2, size / 2, size + 16}) == (deviation == accepted));
     CHECK(map.modificationCount() == count + (deviation == accepted ? 1 : 0));
     if (deviation == refused)
     {
@@ -1356,7 +2313,9 @@ TEST_CASE("VmfMap point_data installed history opt-in", "[.][vmf][installed]")
     selectNodes(map, {selected});
     const auto count = map.modificationCount();
     REQUIRE(translateSelection(map, {16, 8, 4}));
-    CHECK(selected->brush().bounds().min == oldBounds.min + vm::vec3d{16, 8, 4});
+    CHECK(
+      vm::is_equal(
+        selected->brush().bounds().min, oldBounds.min + vm::vec3d{16, 8, 4}, 1e-8));
     CHECK(map.modificationCount() == count + 1);
     const auto saved = map.vmfScene()->serialize(map.worldNode());
     REQUIRE(saved != bytes);
@@ -1526,14 +2485,14 @@ TEST_CASE("VmfMap coupled polygon displacement history and atomic refusal", "[vm
     {
       const auto cacheStart = source.find(polygon);
       REQUIRE(cacheStart != std::string::npos);
-      // Beyond the 1-unit match tolerance; smaller offsets are admitted as imprecision.
-      // (An unanchored "0 64 64" matched inside "64.00 64 64": a 0.01 offset.)
+      // A genuinely malformed tuple must still refuse a pure translation.
+      // A merely stale coordinate can be carried exactly without association.
       const auto row =
         indexed ? std::string{"\"1 0 64 64\""} : std::string{"\"0 64 64\""};
       source.replace(
         source.find(row, cacheStart),
         row.size(),
-        indexed ? "\"1 9 64 64\"" : "\"9 64 64\"");
+        indexed ? "\"1 nan 64 64\"" : "\"nan 64 64\"");
     }
     if (fault == 1)
     {
@@ -1851,8 +2810,8 @@ TEST_CASE("VmfMap polygon cache closed owner invalid batch is atomic", "[vmf]")
   }
   if (fault == 4)
   {
-    // Beyond the 1-unit match tolerance; smaller offsets are admitted as imprecision.
-    polygon.replace(polygon.find("0 64 64"), 7, "9 64 64");
+    // Beyond the quarter-gap correspondence bound.
+    polygon.replace(polygon.find("0 64 64"), 7, "33 64 64");
   }
   auto source = nativePolygonEntity(polygon);
   if (fault == 0)
@@ -3090,7 +4049,7 @@ TEST_CASE("VmfMap explicitly initializes absent alpha rows with exact history", 
   map.undoCommand();
   REQUIRE(map.vmfScene()->serialize(map.worldNode()) == original);
   CHECK_FALSE(setSourceDisplacementAlpha(map, 2, 2, 17.5));
-  CHECK_THROWS_AS(map.vmfScene()->validateDuplication({&node}), std::invalid_argument);
+  CHECK_NOTHROW(map.vmfScene()->validateDuplication({&node}));
 
   SECTION("initialization scalar history save reopen and translation preserve data")
   {
@@ -3141,10 +4100,19 @@ TEST_CASE("VmfMap explicitly initializes absent alpha rows with exact history", 
     const auto cloneCount = map.modificationCount();
     duplicateSelectedNodes(map);
     REQUIRE(map.selection().brushes.size() == 1);
-    CHECK(map.selection().brushes.front() == &node);
-    CHECK(map.modificationCount() == cloneCount);
+    const auto* clone = map.selection().brushes.front();
+    REQUIRE(clone != &node);
+    CHECK(map.modificationCount() == cloneCount + 1);
+    const auto clonedFace = clone->brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(clonedFace);
+    REQUIRE(clone->brush().face(*clonedFace).sourceDisplacement());
+    CHECK(clone->brush().face(*clonedFace).sourceDisplacement()->alpha(2, 2) == 17.5);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) != authored);
+    map.undoCommand();
     CHECK(map.vmfScene()->serialize(map.worldNode()) == authored);
-    CHECK_THROWS_AS(map.vmfScene()->validateDuplication({&node}), std::invalid_argument);
+    CHECK_NOTHROW(map.vmfScene()->validateDuplication({&node}));
+    deselectAll(map);
+    selectNodes(map, {&node});
     const auto delta = vm::vec3d{96, 0, 0};
     REQUIRE(
       transformSelection(map, "Move initialized alpha", vm::translation_matrix(delta)));
@@ -3957,7 +4925,7 @@ TEST_CASE("VmfMap", "[vmf]")
     CHECK(readBinary(path) == original);
   }
 
-  SECTION("fresh native brushes reject split or missing side identities before mutation")
+  SECTION("fresh native brushes reject forged generic side identities before mutation")
   {
     auto env = fs::TestEnvironment{};
     const auto path = env.dir() / "fresh topology control.vmf";
@@ -3982,7 +4950,6 @@ TEST_CASE("VmfMap", "[vmf]")
     const auto selection = map.selection().nodes;
     const auto undo = map.canUndoCommand();
     const auto redo = map.canRedoCommand();
-    CHECK_FALSE(addVertex(map, vm::vec3d{0, 0, 64}));
     auto aliased = cube->brush();
     aliased.faces()[1].setFilePosition(aliased.faces()[0].lineNumber(), 1);
     CHECK_FALSE(map.executeAndStore(
@@ -4396,11 +5363,11 @@ TEST_CASE("VmfMap", "[vmf]")
     "unsupported native actions refuse before changing objects selection or history")
   {
     const auto operation = GENERATE(
-      std::string{"topology"},
+      std::string{"opaque topology"},
       std::string{"opaque duplicate"},
       std::string{"opaque delete"},
       std::string{"node paste"},
-      std::string{"csg"});
+      std::string{"opaque csg"});
     CAPTURE(operation);
     auto env = fs::TestEnvironment{};
     const auto path = env.dir() / "admission control.vmf";
@@ -4421,7 +5388,7 @@ TEST_CASE("VmfMap", "[vmf]")
     const auto count = map.modificationCount();
     const auto undo = map.canUndoCommand();
     const auto redo = map.canRedoCommand();
-    if (operation == "topology")
+    if (operation == "opaque topology")
     {
       CHECK_FALSE(addVertex(map, vm::vec3d{32, 32, 128}));
     }
@@ -6710,4 +7677,3452 @@ TEST_CASE("VmfMap native group authoring isolation independent plain brush", "[v
   CHECK(readBinary(path) == source);
 }
 
+TEST_CASE(
+  "VmfMap content collation captures only the first successful native scope", "[vmf]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto path = env.dir() / "native scope.vmf";
+  const auto source = nativeRamp(false);
+  writeBinary(path, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(path, {.mapFormat = MapFormat::SourceVMF});
+  map.setIsCommandCollationEnabled(true); // MapFixture disables it for unrelated tests.
+  REQUIRE(map.commandProcessor().isCollationEnabled());
+  auto& node = ramp(map);
+  auto contents = node.brush();
+  for (auto& face : contents.faces())
+  {
+    face.setMaterialName("synthetic/scope");
+  }
+  // An initial failure must not bind the command to that abandoned scope.
+  class InitiallyRefusedSwap : public SwapNodeContentsCommand
+  {
+    bool m_refuse = true;
+
+  public:
+    using SwapNodeContentsCommand::SwapNodeContentsCommand;
+    bool doPerformDo(Map& currentMap) override
+    {
+      if (m_refuse)
+      {
+        m_refuse = false;
+        return false;
+      }
+      return SwapNodeContentsCommand::doPerformDo(currentMap);
+    }
+  };
+  auto retried = InitiallyRefusedSwap{"Scope control", {{&node, NodeContents{contents}}}};
+  auto sameScope =
+    SwapNodeContentsCommand{"Scope control", {{&node, NodeContents{contents}}}};
+  auto laterScope =
+    SwapNodeContentsCommand{"Scope control", {{&node, NodeContents{contents}}}};
+  map.startTransaction("Rejected scope", TransactionScope::LongRunning);
+  const auto rejectedId = map.commandProcessor().outerTransactionId();
+  CHECK_FALSE(retried.performDo(map));
+  map.cancelTransaction();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+
+  map.startTransaction("Accepted scope", TransactionScope::LongRunning);
+  const auto acceptedId = map.commandProcessor().outerTransactionId();
+  REQUIRE(acceptedId != rejectedId);
+  REQUIRE(retried.performDo(map));
+  REQUIRE(retried.performUndo(map));
+  REQUIRE(sameScope.performDo(map));
+  REQUIRE(sameScope.performUndo(map));
+  CHECK(retried.doCollateWith(sameScope)); // Retain within-stroke coalescing.
+  map.cancelTransaction();
+
+  map.startTransaction("Later scope", TransactionScope::LongRunning);
+  REQUIRE(map.commandProcessor().outerTransactionId() != acceptedId);
+  REQUIRE(retried.performDo(map)); // Redo must retain Accepted scope, not Later.
+  REQUIRE(retried.performUndo(map));
+  REQUIRE(laterScope.performDo(map));
+  REQUIRE(laterScope.performUndo(map));
+  CHECK_FALSE(retried.doCollateWith(laterScope));
+  CHECK(retried.doCollateWith(sameScope));
+  map.cancelTransaction();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+}
+
+TEST_CASE("VmfMap scope collation restriction leaves legacy swaps unchanged", "[vmf]")
+{
+  auto fixture = MapFixture{};
+  auto& map = fixture.create();
+  REQUIRE_FALSE(map.vmfScene());
+  map.setIsCommandCollationEnabled(true);
+  REQUIRE(map.commandProcessor().isCollationEnabled());
+  auto first = SwapNodeContentsCommand{"Legacy control", {}};
+  auto second = SwapNodeContentsCommand{"Legacy control", {}};
+  map.startTransaction("First legacy scope", TransactionScope::LongRunning);
+  const auto firstId = map.commandProcessor().outerTransactionId();
+  REQUIRE(first.performDo(map));
+  REQUIRE(first.performUndo(map));
+  map.cancelTransaction();
+  map.startTransaction("Second legacy scope", TransactionScope::LongRunning);
+  REQUIRE(map.commandProcessor().outerTransactionId() != firstId);
+  REQUIRE(second.performDo(map));
+  REQUIRE(second.performUndo(map));
+  CHECK(first.doCollateWith(second));
+  map.cancelTransaction();
+}
+
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+namespace
+{
+BrushNode& creationBrush(Map& map)
+{
+  auto* layer = map.worldNode().defaultLayer();
+  REQUIRE(layer->childCount() == 1u);
+  auto* node = dynamic_cast<BrushNode*>(layer->children().front());
+  REQUIRE(node);
+  return *node;
+}
+} // namespace
+TEST_CASE(
+  "VmfMap Create displacement native powers directions exact history and save",
+  "[vmf][terrain-create]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto direction =
+    GENERATE(size_t{0}, size_t{1}, size_t{2}, size_t{3}, size_t{4}, size_t{5});
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "original.vmf";
+  const auto output = env.dir() / "created.vmf";
+  const auto original = test::displacementCreationFixture();
+  writeBinary(input, original);
+  const auto config =
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& node = creationBrush(map);
+  const auto handle = BrushFaceHandle{node, direction};
+  const auto nativeSide = map.vmfScene()->registeredBrushFaceEntry(node, direction);
+  REQUIRE(nativeSide);
+  selectBrushFaces(map, {handle});
+  const auto count = map.modificationCount();
+  CAPTURE(
+    map.isReadOnlyVmfPreview(),
+    map.isCurrentDocumentStateObservable(),
+    map.commandProcessor().isTransactionActive(),
+    map.selection().nodes.size(),
+    map.selection().brushFaces.size(),
+    map.editorContext().visible(node, handle.face()),
+    map.editorContext().editable(node, handle.face()));
+  CHECK_NOTHROW(map.vmfScene()->validateDisplacementCreation(
+    node, *nativeSide + 1, power, map.worldBounds()));
+  REQUIRE(canCreateSourceDisplacement(map, power));
+  REQUIRE(createSourceDisplacement(map, power));
+  CHECK(map.modificationCount() == count + 1);
+  REQUIRE(map.undoCommandName());
+  CHECK(*map.undoCommandName() == "Create Displacement");
+  const auto mesh = handle.face().sourceDisplacement();
+  REQUIRE(mesh);
+  const auto size = (size_t{1} << power) + 1;
+  CHECK(mesh->size() == size);
+  CHECK(mesh->positions().size() == size * size);
+  CHECK(mesh->positions() == mesh->basePositions());
+  CHECK(mesh->canEditDistances());
+  CHECK(mesh->canPaintAlphas());
+  CHECK(mesh->canPaintOffsets());
+  for (size_t y = 0; y < size; ++y)
+    for (size_t x = 0; x < size; ++x)
+    {
+      CHECK(mesh->distance(y, x) == 0);
+      CHECK(mesh->alpha(y, x) == 0);
+      CHECK(mesh->offset(y, x) == vm::vec3d{});
+      CHECK(
+        vm::is_zero(
+          vm::dot(
+            mesh->positions()[y * size + x] - handle.face().vertexPositions()[0],
+            handle.face().normal()),
+          0.000001));
+    }
+  const auto created = map.vmfScene()->serialize(map.worldNode());
+  const auto document = VmfDocument::parse(created);
+  auto disp = std::optional<VmfEntryId>{};
+  for (size_t i = 0; i < document.entries().size(); ++i)
+    if (document.decodedKey(i) == "dispinfo")
+    {
+      REQUIRE_FALSE(disp);
+      disp = i;
+    }
+  REQUIRE(disp);
+  for (const auto name :
+       {"normals", "distances", "alphas", "offsets", "offset_normals", "triangle_tags"})
+  {
+    auto table = std::optional<VmfEntryId>{};
+    for (const auto child : document.entries()[*disp].children)
+      if (document.decodedKey(child) == name)
+        table = child;
+    REQUIRE(table);
+    CHECK(
+      document.entries()[*table].children.size()
+      == (std::string{name} == "triangle_tags" ? size - 1 : size));
+  }
+  const auto block = document.serializeEntry(*disp);
+  const auto expected = map.vmfScene()->document().serialize(
+    {},
+    std::vector<VmfStructuralEdit>{
+      {VmfStructuralEdit::Type::Append, *nativeSide, block + "\n"}});
+  CHECK(created == expected);
+  for (size_t repeat = 0; repeat < 4; ++repeat)
+  {
+    CHECK_NOTHROW(map.vmfScene()->validateContents(
+      node, NodeContents{node.brush()}, map.worldBounds()));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+    map.undoCommand();
+    CHECK_FALSE(handle.face().sourceDisplacement());
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    map.redoCommand();
+    CHECK(handle.face().sourceDisplacement() == mesh);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  }
+  const auto center = mesh->positions()[size * size / 2];
+  REQUIRE(paintSourceDisplacementDistances(map, center, 8, 4));
+  const auto painted = map.vmfScene()->serialize(map.worldNode());
+  CHECK(painted != created);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == painted);
+  REQUIRE(setSourceDisplacementAlpha(map, size / 2, size / 2, 123));
+  REQUIRE(setSourceDisplacementOffset(map, size / 2, size / 2, vm::vec3d{1, 2, 3}));
+  REQUIRE(map.saveAs(output).is_success());
+  CHECK(readBinary(input) == original);
+  const auto saved = readBinary(output);
+  CHECK(saved == map.vmfScene()->serialize(map.worldNode()));
+  auto reopened = MapFixture{};
+  auto& loaded = reopened.load(output, config);
+  const auto loadedMesh =
+    creationBrush(loaded).brush().face(direction).sourceDisplacement();
+  REQUIRE(loadedMesh);
+  CHECK(loadedMesh->positions() == handle.face().sourceDisplacement()->positions());
+  CHECK(loadedMesh->alpha(size / 2, size / 2) == 123);
+}
+
+TEST_CASE(
+  "VmfMap Create displacement fresh explicit admission and guarded session base",
+  "[vmf][terrain-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "original.vmf";
+  const auto original = test::displacementCreationFixture();
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto& node = creationBrush(map);
+  const auto handle = BrushFaceHandle{node, 0};
+  const auto count = map.modificationCount();
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  selectNodes(map, {&node});
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  deselectAll(map);
+  selectBrushFaces(map, {handle, BrushFaceHandle{node, 1}});
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  deselectAll(map);
+  selectBrushFaces(map, {handle});
+  for (const auto power : {size_t{0}, size_t{1}, size_t{5}, size_t{6}, size_t{99}})
+    CHECK_FALSE(createSourceDisplacement(map, power));
+  map.startTransaction("busy create refusal", TransactionScope::LongRunning);
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  map.cancelTransaction();
+  CHECK(map.modificationCount() == count);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  REQUIRE(createSourceDisplacement(map, 2));
+  const auto created = map.vmfScene()->serialize(map.worldNode());
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  auto removed = node.brush();
+  removed.face(0).setSourceDisplacement(std::nullopt);
+  CHECK_THROWS(
+    map.vmfScene()->validateContents(node, NodeContents{removed}, map.worldBounds()));
+  auto foreign =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(node.clone(map.worldBounds()))};
+  CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(*foreign, 0));
+  CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(node, 6));
+  CHECK_THROWS(map.vmfScene()->validateContents(
+    *foreign, NodeContents{foreign->brush()}, map.worldBounds()));
+  deselectAll(map);
+  selectNodes(map, {&node});
+  REQUIRE(translateSelection(map, vm::vec3d{1, 0, 0}));
+  const auto moved = map.vmfScene()->serialize(map.worldNode());
+  CHECK(moved != created);
+  duplicateSelectedNodes(map);
+  CHECK(map.selection().nodes == std::vector<Node*>{&node});
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == moved);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap Create displacement failed first pre-swap notification refunds admission",
+  "[vmf][terrain-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "failed-create.vmf";
+  const auto drawn = GENERATE(false, true);
+  const auto source = drawn ? std::string{"world { id 1 classname worldspawn }\n"}
+                            : test::displacementCreationFixture();
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  if (drawn)
+  {
+    REQUIRE(createBrush(map, nativeCubePoints()));
+    deselectAll(map);
+  }
+  const auto original = drawn ? map.vmfScene()->serialize(map.worldNode()) : source;
+  auto& node = creationBrush(map);
+  const auto side = node.brush().face(0).lineNumber();
+  const auto retainedCreation = GENERATE(false, true);
+  auto parked = std::string{};
+  if (retainedCreation)
+  {
+    selectBrushFaces(map, {BrushFaceHandle{node, 0}});
+    REQUIRE(createSourceDisplacement(map, 2));
+    parked = map.vmfScene()->serialize(map.worldNode());
+    map.undoCommand();
+    REQUIRE(map.commandProcessor().canRedo());
+    REQUIRE(map.vmfScene()->serialize(map.worldNode()) == original);
+  }
+  auto contents = std::vector<std::pair<Node*, NodeContents>>{};
+  contents.emplace_back(&node, NodeContents{node.brush()});
+  auto command = SwapNodeContentsCommand{
+    "Create Displacement",
+    std::move(contents),
+    false,
+    false,
+    false,
+    std::pair{side, size_t{4}}};
+  {
+    auto failure = map.nodesWillChangeNotifier.connect([](const auto&) {
+      throw std::runtime_error{"owned pre-swap notification control"};
+    });
+    CHECK_THROWS(command.doPerformDo(map));
+  }
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK_FALSE(node.brush().face(0).sourceDisplacement());
+  if (retainedCreation)
+  {
+    // Failed first B must not erase/reuse A's parked native origin or charge.
+    REQUIRE(map.commandProcessor().canRedo());
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == parked);
+    REQUIRE(node.brush().face(0).sourceDisplacement());
+    CHECK(node.brush().face(0).sourceDisplacement()->power() == 2);
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  }
+  REQUIRE(command.doPerformDo(map));
+  CHECK(node.brush().face(0).sourceDisplacement()->power() == 4);
+  REQUIRE(command.doPerformUndo(map));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(map.vmfScene()->document().source() == source);
+  CHECK(readBinary(input) == source);
+}
+
+TEST_CASE(
+  "VmfMap Create displacement refuses unknown root without native or history mutation",
+  "[vmf][terrain-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "unknown-create.vmf";
+  const auto original = test::displacementCreationFixture()
+                        + "sourcebroom_public_control { note first note second }\r\n";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto& node = creationBrush(map);
+  selectBrushFaces(map, {BrushFaceHandle{node, 0}});
+  const auto count = map.modificationCount();
+  REQUIRE(map.commandProcessor().canUndo());
+  const auto undoName = *map.commandProcessor().undoCommandName();
+  const auto canRedo = map.commandProcessor().canRedo();
+  for (const auto power : {size_t{2}, size_t{3}, size_t{4}})
+  {
+    CHECK_FALSE(canCreateSourceDisplacement(map, power));
+    CHECK_FALSE(createSourceDisplacement(map, power));
+    CHECK_FALSE(node.brush().face(0).sourceDisplacement());
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    CHECK(map.modificationCount() == count);
+    REQUIRE(map.commandProcessor().canUndo());
+    CHECK(*map.commandProcessor().undoCommandName() == undoName);
+    CHECK(map.commandProcessor().canRedo() == canRedo);
+  }
+  CHECK(readBinary(input) == original);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap Draw brush creates native displacement without reopening and exact history",
+  "[vmf][terrain-create][drawn-create]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "draw.vmf";
+  const auto original = std::string{
+    "world { id 1 classname worldspawn }\r\nviewsettings { note first note second }\r\n"};
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.editorContext().setAlignmentLock(lockUv);
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  auto& node = creationBrush(map);
+  const auto index = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(index);
+  const auto handle = BrushFaceHandle{node, *index};
+  const auto binding = handle.face().lineNumber();
+  CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(node, *index));
+  CHECK_FALSE(map.vmfScene()->hasUnchangedOriginalBrushBase(node));
+  CHECK(map.vmfScene()->displacementCreationTargetBinding(node, *index) == binding);
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  // Undo Draw before issuing any independent selection commands. The parked
+  // Add command owns node while it is absent from the live tree.
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Create Brush");
+  map.undoCommand();
+  CHECK_FALSE(map.vmfScene()->displacementCreationTargetBinding(node, *index));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  {
+    auto transaction = Transaction{map, "Select drawn terrain face"};
+    deselectAll(map);
+    selectBrushFaces(map, {handle});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(canCreateSourceDisplacement(map, power));
+  auto states = std::vector<std::string>{drawn};
+  auto update = UpdateBrushFaceAttributes{};
+  update.materialName = "tools/toolsnodraw";
+  update.xOffset = SetValue{13.0f};
+  update.yOffset = SetValue{-7.0f};
+  REQUIRE(setBrushFaceAttributes(map, update));
+  states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  REQUIRE(createSourceDisplacement(map, power));
+  states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  const auto size = (size_t{1} << power) + 1;
+  REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, 5));
+  states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  REQUIRE(setSourceDisplacementAlpha(map, size / 2, size / 2, 123));
+  states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  REQUIRE(setSourceDisplacementOffset(map, size / 2, size / 2, {1, 2, 3}));
+  states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  const auto originalDocument = VmfDocument::parse(original);
+  for (const auto& state : states)
+  {
+    const auto emitted = VmfDocument::parse(state);
+    auto solid = std::optional<VmfEntryId>{};
+    for (size_t id = 0; id < emitted.entries().size(); ++id)
+      if (emitted.decodedKey(id) == "solid")
+      {
+        REQUIRE_FALSE(solid);
+        solid = id;
+      }
+    REQUIRE(solid);
+    CHECK(
+      state
+      == originalDocument.serialize(
+        {},
+        std::vector<VmfStructuralEdit>{
+          {VmfStructuralEdit::Type::Append,
+           originalDocument.roots().front(),
+           emitted.serializeEntry(*solid) + "\n\n"}}));
+  }
+  const auto document = VmfDocument::parse(states.back());
+  auto objectIds = std::set<std::string>{};
+  auto sideIds = std::set<std::string>{};
+  auto meshes = size_t{0};
+  for (size_t id = 0; id < document.entries().size(); ++id)
+  {
+    const auto name = document.decodedKey(id);
+    if (name == "id")
+    {
+      const auto parent = document.entries()[id].parent;
+      REQUIRE(parent);
+      auto& ids = document.decodedKey(*parent) == "side" ? sideIds : objectIds;
+      REQUIRE(
+        ids.insert(std::string{document.tokenContents(*document.entries()[id].value)})
+          .second);
+    }
+    if (name == "dispinfo")
+      ++meshes;
+    if (
+      name == "normals" || name == "distances" || name == "alphas" || name == "offsets"
+      || name == "offset_normals" || name == "triangle_tags")
+      CHECK(
+        document.entries()[id].children.size()
+        == (name == "triangle_tags" ? size - 1 : size));
+  }
+  CHECK(meshes == 1);
+  CHECK(sideIds.size() == 6);
+  const auto mesh = handle.face().sourceDisplacement();
+  REQUIRE(mesh);
+  CHECK_THROWS(mesh->editsFrom(*mesh)); // Private row IDs cannot edit the owner document.
+  auto reopened = VmfScene::read(states.back(), map.worldBounds());
+  const auto* loaded =
+    dynamic_cast<const BrushNode*>(reopened.world().defaultLayer()->children().front());
+  REQUIRE(loaded);
+  const auto loadedIndex = loaded->brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(loadedIndex);
+  const auto loadedMesh = loaded->brush().face(*loadedIndex).sourceDisplacement();
+  REQUIRE(loadedMesh);
+  CHECK(loadedMesh->positions() == handle.face().sourceDisplacement()->positions());
+  CHECK(loadedMesh->alpha(size / 2, size / 2) == 123);
+  CHECK(loadedMesh->offset(size / 2, size / 2) == vm::vec3d{1, 2, 3});
+  for (size_t repeat = 0; repeat < 3; ++repeat)
+  {
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states.back());
+    CHECK_NOTHROW(map.vmfScene()->validateContents(
+      node, NodeContents{node.brush()}, map.worldBounds()));
+  }
+  for (size_t i = states.size() - 1; i > 0; --i)
+  {
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states[i - 1]);
+  }
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Select drawn terrain face");
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  REQUIRE(map.selection().brushes == std::vector<BrushNode*>{&node});
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Create Brush");
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand(); // Draw.
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  map.redoCommand(); // Explicit selection transaction, no native byte change.
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  REQUIRE(map.selection().brushFaces == std::vector<BrushFaceHandle>{handle});
+  for (size_t i = 1; i < states.size(); ++i)
+  {
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states[i]);
+  }
+  CHECK(map.vmfScene()->document().source() == original);
+  CHECK(readBinary(input) == original);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap drawn snapshots detach bound materials across Create history and catalogue "
+  "retirement",
+  "[vmf][terrain-create][drawn-create]")
+{
+  const auto createTerrain = GENERATE(false, true);
+  const auto retireWhileRemoved = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "bound-draw.vmf";
+  const auto original = std::string{"world { id 1 classname worldspawn }\n"};
+  writeBinary(input, original);
+  auto fixture = std::make_unique<MapFixture>();
+  auto& map = fixture->load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  const auto publish = [&] {
+    auto materials = std::vector<gl::Material>{};
+    materials.emplace_back(
+      "synthetic/drawn_lifetime", gl::createTextureResource(gl::Texture{16, 16}));
+    auto collections = std::vector<gl::MaterialCollection>{};
+    collections.emplace_back(std::move(materials));
+    map.materialManager().setMaterialCollections(std::move(collections));
+  };
+  publish();
+  map.setCurrentMaterialName("synthetic/drawn_lifetime");
+  auto* material = map.materialManager().material(map.currentMaterialName());
+  REQUIRE(material);
+  REQUIRE(material->usageCount() == 0);
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  auto& node = creationBrush(map);
+  REQUIRE(node.brush().faceCount() == 6);
+  for (const auto& face : node.brush().faces())
+    REQUIRE(face.material() == material);
+  // Add already bound all six faces when registerDrawnBrush captured its hull.
+  // The retained baseline must contribute no additional asset usages.
+  CHECK(material->usageCount() == 6);
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  map.undoCommand(); // Draw owns the absent node, with no bound asset references.
+  CHECK(material->usageCount() == 0);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(material->usageCount() == 6);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  if (createTerrain)
+  {
+    {
+      auto transaction = Transaction{map, "Select bound terrain face"};
+      deselectAll(map);
+      selectBrushFaces(map, {BrushFaceHandle{node, 0}});
+      REQUIRE(transaction.commit());
+    }
+    REQUIRE(createSourceDisplacement(map, 2));
+    CHECK(material->usageCount() == 6);
+    const auto created = map.vmfScene()->serialize(map.worldNode());
+    map.undoCommand(); // Create; the registered origin remains parked.
+    CHECK(material->usageCount() == 6);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+    map.redoCommand();
+    CHECK(material->usageCount() == 6);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  }
+  const auto beforeRemoval = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(removeNodes(map, {&node}));
+  CHECK(material->usageCount() == 0);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.undoCommand(); // Remove; neither the retained hull nor parked contents bind.
+  CHECK(material->usageCount() == 6);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeRemoval);
+  if (retireWhileRemoved)
+  {
+    map.redoCommand(); // Remove owns node throughout catalogue retirement.
+    CHECK(material->usageCount() == 0);
+  }
+  // Exercise public live-face cache bindings around catalogue replacement.
+  // The original world has only this brush; a removed brush is history-owned.
+  const auto bindLiveMaterial = [&](gl::Material* asset) {
+    if (node.parent())
+      for (size_t i = 0; i < node.brush().faceCount(); ++i)
+        node.setFaceMaterial(i, asset);
+  };
+  // Explicitly check before freeing the asset; never inspect a retired pointer.
+  bindLiveMaterial(nullptr);
+  CHECK(material->usageCount() == 0);
+  map.materialManager().clear();
+  material = nullptr;
+  publish();
+  auto* replacement = map.materialManager().material("synthetic/drawn_lifetime");
+  REQUIRE(replacement);
+  bindLiveMaterial(replacement);
+  CHECK(replacement->usageCount() == (retireWhileRemoved ? 0 : 6));
+  if (retireWhileRemoved)
+  {
+    map.undoCommand(); // Rebind the history-owned brush to the new catalogue.
+    CHECK(replacement->usageCount() == 6);
+  }
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeRemoval);
+  bindLiveMaterial(nullptr);
+  CHECK(replacement->usageCount() == 0);
+  map.materialManager().clear();
+  // Destroy scene and real Draw/Create history after both catalogues are gone.
+  fixture.reset();
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap drawn Create preserves unrelated legacy entity properties by append only",
+  "[vmf][terrain-create][drawn-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "unrelated-reference.vmf";
+  // info_target.sides is not an overlay/instance geometry-reference schema.
+  // No existing side is changed or renumbered by appending a fresh drawn solid.
+  const auto original = std::string{
+    "world { id 1 classname worldspawn }\r\n"
+    "entity { id 40 classname info_target sides 99 note first note second }\r\n"};
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  REQUIRE(map.selection().brushes.size() == 1);
+  auto& node = *map.selection().brushes.front();
+  deselectAll(map);
+  selectBrushFaces(map, {BrushFaceHandle{node, 0}});
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(createSourceDisplacement(map, 2));
+  const auto created = map.vmfScene()->serialize(map.worldNode());
+  const auto source = VmfDocument::parse(original);
+  for (const auto& state : {drawn, created})
+  {
+    const auto emitted = VmfDocument::parse(state);
+    auto solid = std::optional<VmfEntryId>{};
+    for (size_t id = 0; id < emitted.entries().size(); ++id)
+      if (emitted.decodedKey(id) == "solid")
+      {
+        REQUIRE_FALSE(solid);
+        solid = id;
+      }
+    REQUIRE(solid);
+    CHECK(
+      state
+      == source.serialize(
+        {},
+        std::vector<VmfStructuralEdit>{
+          {VmfStructuralEdit::Type::Append,
+           source.roots().front(),
+           emitted.serializeEntry(*solid) + "\n\n"}}));
+  }
+  map.undoCommand(); // Create only.
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  CHECK(map.vmfScene()->document().source() == original);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap drawn Create refuses generic copy topology ownership and borrowed origins",
+  "[vmf][terrain-create][drawn-create]")
+{
+  const auto kind = GENERATE(
+    std::string{"generic"},
+    std::string{"copy"},
+    std::string{"move"},
+    std::string{"scale"},
+    std::string{"vertex"},
+    std::string{"clip"},
+    std::string{"csg"},
+    std::string{"group"},
+    std::string{"entity"},
+    std::string{"opaque"},
+    std::string{"reference"});
+  CAPTURE(kind);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "guard.vmf";
+  auto original = std::string{"world { id 1 classname worldspawn }\n"};
+  if (kind == "opaque")
+    original += "future { note first note second }\n";
+  if (kind == "reference")
+    // The production geometry guard recognizes overlay/instance schema, not
+    // arbitrary property names on unrelated info_target entities.
+    original += "entity { id 40 classname info_overlay sides 1 }\n";
+  writeBinary(input, original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  REQUIRE(map.selection().brushes.size() == 1);
+  auto* node = map.selection().brushes.front();
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  if (kind == "generic")
+  {
+    auto plain = node->brush();
+    for (auto& face : plain.faces())
+      face.setFilePosition(0, 0);
+    auto* fresh = new BrushNode{std::move(plain)};
+    REQUIRE_FALSE(addNodes(map, {{map.worldNode().defaultLayer(), {fresh}}}).empty());
+    node = fresh;
+  }
+  else if (kind == "copy")
+  {
+    duplicateSelectedNodes(map);
+    REQUIRE(map.selection().brushes.size() == 1);
+    REQUIRE(map.selection().brushes.front() != node);
+    node = map.selection().brushes.front();
+  }
+  else if (kind == "move")
+    REQUIRE(translateSelection(map, {1, 0, 0}));
+  else if (kind == "scale")
+    REQUIRE(scaleSelection(map, {0, 0, 0}, {1.125, 1, 1}));
+  else if (kind == "vertex")
+    REQUIRE(addVertex(map, {0, 0, 64}));
+  else if (kind == "clip")
+    REQUIRE(clipBrushes(map, {node}, {{{0, -32, -32}, {0, 32, -32}, {0, -32, 32}}}));
+  else if (kind == "csg")
+  {
+    REQUIRE(csgHollow(map));
+    REQUIRE_FALSE(map.selection().brushes.empty());
+    node = map.selection().brushes.front();
+  }
+  else if (kind == "group")
+    REQUIRE(groupSelectedNodes(map, "draw guard"));
+  else if (kind == "entity")
+    REQUIRE(createBrushEntity(map, EntityDefinition{.name = "func_detail"}));
+  {
+    auto transaction = Transaction{map, "Select hostile terrain face"};
+    deselectAll(map);
+    // Vertex insertion can remove the upward plane. Any surviving face must
+    // still refuse; do not accidentally require the pre-edit topology here.
+    selectBrushFaces(map, {BrushFaceHandle{*node, 0}});
+    REQUIRE(transaction.commit());
+  }
+  CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(*node, 0));
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(*node, 0));
+  const auto before = map.vmfScene()->serialize(map.worldNode());
+  const auto count = map.modificationCount();
+  REQUIRE(map.undoCommandName());
+  const auto undo = *map.undoCommandName();
+  for (const auto power : {size_t{2}, size_t{3}, size_t{4}})
+  {
+    CHECK_FALSE(canCreateSourceDisplacement(map, power));
+    CHECK_FALSE(createSourceDisplacement(map, power));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == before);
+    CHECK(map.modificationCount() == count);
+    REQUIRE(map.undoCommandName());
+    CHECK(*map.undoCommandName() == undo);
+  }
+  if (kind == "move" || kind == "scale" || kind == "vertex" || kind == "clip")
+  {
+    REQUIRE(map.undoCommandName());
+    REQUIRE(*map.undoCommandName() == "Select hostile terrain face");
+    map.undoCommand(); // Explicit selection, not geometry.
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == before);
+    map.undoCommand(); // Exactly the one hostile geometry operation.
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{*node, 0}});
+    CHECK(canCreateSourceDisplacement(map, 2));
+    CHECK(
+      map.vmfScene()->knownDrawnFlatGroundBinding(*node, 0)
+      == node->brush().face(0).lineNumber());
+  }
+  CHECK(map.vmfScene()->document().source() == original);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap drawn private terrain origin cannot cross owners or be silently omitted",
+  "[vmf][terrain-create][drawn-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "own.vmf";
+  writeBinary(input, "world { id 1 classname worldspawn }\n");
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  auto* first = &creationBrush(map);
+  deselectAll(map);
+  selectBrushFaces(map, {BrushFaceHandle{*first, 0}});
+  REQUIRE(createSourceDisplacement(map, 2));
+  const auto mesh = first->brush().face(0).sourceDisplacement();
+  REQUIRE(mesh);
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  REQUIRE(map.selection().brushes.size() == 1);
+  auto* second = map.selection().brushes.front();
+  REQUIRE(first != second);
+  const auto before = map.vmfScene()->serialize(map.worldNode());
+  const auto plain = second->brush();
+  auto borrowed = plain;
+  borrowed.face(0).setSourceDisplacement(*mesh);
+  CHECK_THROWS(
+    map.vmfScene()->validateContents(*second, NodeContents{borrowed}, map.worldBounds()));
+  second->setBrush(borrowed); // Hostile unmanaged state, never an authoring path.
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(*second, 0));
+  CHECK_THROWS(map.vmfScene()->serialize(map.worldNode()));
+  second->setBrush(plain);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == before);
+  auto foreign =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(second->clone(map.worldBounds()))};
+  CHECK_FALSE(map.vmfScene()->displacementCreationTargetBinding(*foreign, 0));
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(*foreign, 0));
+  auto aliased = plain;
+  aliased.face(0).setFilePosition(aliased.face(1).lineNumber(), 0);
+  second->setBrush(aliased);
+  CHECK_FALSE(map.vmfScene()->displacementCreationTargetBinding(*second, 0));
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(*second, 0));
+  second->setBrush(plain);
+  deselectAll(map);
+  selectBrushFaces(map, {BrushFaceHandle{*second, 0}});
+  CHECK(canCreateSourceDisplacement(map, 2));
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap drawn Create retained native sample budget is bounded atomic and idempotent",
+  "[vmf][terrain-create][drawn-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "budget.vmf";
+  const auto source = test::displacementBrushFixture(6);
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto* loaded =
+    dynamic_cast<BrushNode*>(map.worldNode().defaultLayer()->children().front());
+  REQUIRE(loaded);
+  auto parked = std::vector<std::unique_ptr<BrushNode>>{};
+  auto roots = std::vector<Node*>{};
+  // The loaded power-6 terrain plus 247 retained native copies leave 776 samples.
+  for (size_t i = 0; i < 247; ++i)
+  {
+    parked.emplace_back(static_cast<BrushNode*>(loaded->clone(map.worldBounds())));
+    roots.push_back(parked.back().get());
+  }
+  REQUIRE_NOTHROW(map.vmfScene()->registerAdditions(roots, true));
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  REQUIRE(map.selection().brushes.size() == 1);
+  auto& node = *map.selection().brushes.front();
+  deselectAll(map);
+  selectBrushFaces(map, {BrushFaceHandle{node, 0}});
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  const auto createAndPark = [&](const size_t power) {
+    REQUIRE(createSourceDisplacement(map, power));
+    const auto saved = map.vmfScene()->serialize(map.worldNode());
+    for (size_t i = 0; i < 3; ++i)
+    {
+      REQUIRE(node.brush().face(0).sourceDisplacement());
+      CHECK(node.brush().face(0).sourceDisplacement()->canEditDistances());
+      CHECK(
+        map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, 0)
+        == node.brush().face(0).lineNumber());
+      CHECK(
+        map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, 0)
+        == node.brush().face(0).lineNumber());
+      CHECK_NOTHROW(map.vmfScene()->validateContents(
+        node, NodeContents{node.brush()}, map.worldBounds()));
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == saved);
+    }
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  };
+  createAndPark(4); // 487 remain.
+  createAndPark(4); // 198 remain.
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  for (size_t i = 0; i < 3; ++i)
+  {
+    CHECK_FALSE(canCreateSourceDisplacement(map, 4));
+    CHECK_FALSE(createSourceDisplacement(map, 4));
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  }
+  createAndPark(3); // 117 remain.
+  createAndPark(3); // 36 remain.
+  createAndPark(2); // 11 remain.
+  CHECK_FALSE(canCreateSourceDisplacement(map, 2));
+  CHECK_FALSE(createSourceDisplacement(map, 2));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  CHECK(map.vmfScene()->document().source() == source);
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap drawn Ground exact base composition and complete mesh history",
+  "[vmf][ground][drawn-create]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "dg.vmf";
+  const auto original = std::string{"world { id 1 classname worldspawn }\n"};
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, original);
+  REQUIRE(readBinary(input) == original);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  auto rectangle = nativeCubePoints();
+  for (auto& point : rectangle)
+    point[0] *= 1.5;
+  REQUIRE(createBrush(map, rectangle));
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto ray = vm::ray3d{{0, 0, 256}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{8};
+  const auto drawnFlat = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(drawnFlat);
+  CHECK(drawnFlat->surface == SourcePropGroundSurface::Flat);
+  CHECK_FALSE(drawnFlat->displacement);
+  CHECK(drawnFlat->nativeSideBinding == binding);
+  CHECK(drawnFlat->position == vm::vec3d{0, 0, 40});
+  CHECK(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top) == binding);
+  CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+  const auto drawn = map.vmfScene()->serialize(map.worldNode());
+  {
+    auto transaction = Transaction{map, "Select Draw Ground face"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(createSourceDisplacement(map, power));
+  const auto created = map.vmfScene()->serialize(map.worldNode());
+  const auto flat = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(flat);
+  CHECK(flat->nativeSideBinding == binding);
+  CHECK(flat->position == vm::vec3d{0, 0, 40});
+  CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(node, *top));
+  CHECK(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top) == binding);
+  const auto size = (size_t{1} << power) + 1;
+  REQUIRE(flat->displacement);
+  CHECK(flat->displacement->positions().size() == size * size);
+  for (const auto& position : flat->displacement->positions())
+  {
+    CHECK(position.z() == 32);
+    const auto column = (position.x() + 48) / (96.0 / double(size - 1));
+    const auto row = (position.y() + 32) / (64.0 / double(size - 1));
+    CHECK(column == std::floor(column));
+    CHECK(row == std::floor(row));
+    CHECK(column >= 0);
+    CHECK(column < double(size));
+    CHECK(row >= 0);
+    CHECK(row < double(size));
+  }
+  REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, 16.125));
+  const auto peak = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(peak);
+  // The central actual lattice vertex is inside the enclosing footprint and is
+  // the global maximum of every affine triangle, independently of the solver.
+  CHECK(std::abs(peak->position.z() - 56.125) < 1e-10);
+  REQUIRE(setSourceDisplacementOffset(map, size / 2, size / 2, {0, 0, 0.375}));
+  const auto offset = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(offset);
+  CHECK(std::abs(offset->position.z() - 56.5) < 1e-10);
+  REQUIRE(setSourceDisplacementDistance(map, 0, 0, 1.25));
+  const auto outside = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(outside);
+  CHECK(outside->position == offset->position);
+  CHECK(*outside != *offset);
+  REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 123));
+  const auto alpha = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(alpha);
+  CHECK(alpha->position == outside->position);
+  CHECK(*alpha != *outside);
+  const auto painted = map.vmfScene()->serialize(map.worldNode());
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  for (size_t repeat = 0; repeat < 3; ++repeat)
+  {
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == alpha);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == painted);
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+  }
+  map.undoCommand(); // Alpha.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == outside);
+  map.undoCommand(); // Off-ray distance.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == offset);
+  map.undoCommand(); // Offset Z.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == peak);
+  map.undoCommand(); // Peak.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == flat);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == created);
+  map.undoCommand(); // Create: exact captured Draw flat support returns.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == drawnFlat);
+  CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Select Draw Ground face");
+  map.undoCommand(); // Inspection selection.
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Create Brush");
+  map.undoCommand(); // Actual Draw; parked node is observed, never selected.
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+  CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+  CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand(); // Draw.
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == drawn);
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == drawnFlat);
+  map.redoCommand(); // Selection.
+  map.redoCommand(); // Create.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == flat);
+  map.redoCommand(); // Peak.
+  map.redoCommand(); // Offset Z.
+  map.redoCommand(); // Off-ray distance.
+  map.redoCommand(); // Alpha.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == alpha);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == painted);
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE(
+  "VmfMap drawn Ground all target faces retain binding not document identity",
+  "[vmf][ground][drawn-create]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto normal = GENERATE(
+    vm::vec3d{1, 0, 0},
+    vm::vec3d{-1, 0, 0},
+    vm::vec3d{0, 1, 0},
+    vm::vec3d{0, -1, 0},
+    vm::vec3d{0, 0, 1},
+    vm::vec3d{0, 0, -1});
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "df.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, "world { id 1 classname worldspawn }\n");
+  REQUIRE(readBinary(input) == "world { id 1 classname worldspawn }\n");
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  auto& node = creationBrush(map);
+  const auto face = node.brush().findFace(normal);
+  REQUIRE(face);
+  {
+    auto transaction = Transaction{map, "Select Draw Ground target"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *face}});
+    REQUIRE(transaction.commit());
+  }
+  CHECK(
+    map.vmfScene()->knownDrawnFlatGroundBinding(node, *face)
+    == node.brush().face(*face).lineNumber());
+  const auto drawnFlat =
+    sourcePropGroundSupport(map, vm::ray3d{256.0 * normal, -normal}, vm::bbox3d{8});
+  CHECK(bool(drawnFlat) == (normal == vm::vec3d{0, 0, 1}));
+  if (drawnFlat)
+  {
+    CHECK(drawnFlat->surface == SourcePropGroundSurface::Flat);
+    CHECK_FALSE(drawnFlat->displacement);
+  }
+  REQUIRE(createSourceDisplacement(map, power));
+  CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *face));
+  CHECK(
+    map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *face)
+    == node.brush().face(*face).lineNumber());
+  const auto support =
+    sourcePropGroundSupport(map, vm::ray3d{256.0 * normal, -normal}, vm::bbox3d{8});
+  CHECK(bool(support) == (normal == vm::vec3d{0, 0, 1}));
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap drawn Ground observer refuses hostile live identity frame and provenance",
+  "[vmf][ground][drawn-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "dh.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, "world { id 1 classname worldspawn }\n");
+  REQUIRE(readBinary(input) == "world { id 1 classname worldspawn }\n");
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  REQUIRE(createBrush(map, nativeCubePoints()));
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  {
+    auto transaction = Transaction{map, "Select hostile Ground base"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(createSourceDisplacement(map, 2));
+  const auto baseline = node.brush();
+  const auto binding = baseline.face(*top).lineNumber();
+  const auto ray = vm::ray3d{{0, 0, 256}, {0, 0, -1}};
+  const auto proof = sourcePropGroundSupport(map, ray, vm::bbox3d{8});
+  REQUIRE(proof);
+  const auto bytes = map.vmfScene()->serialize(map.worldNode());
+  SECTION("material and Valve UV remain allowed")
+  {
+    auto update = UpdateBrushFaceAttributes{};
+    update.materialName = "tools/toolsnodraw";
+    update.xOffset = SetValue{13.0f};
+    update.yOffset = SetValue{-7.0f};
+    REQUIRE(setBrushFaceAttributes(map, update));
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+    CHECK_NOTHROW(map.vmfScene()->serialize(map.worldNode()));
+  }
+  SECTION("proper rigid native save is not exact Draw Ground permission")
+  {
+    const auto rotation = GENERATE(false, true);
+    {
+      auto transaction = Transaction{map, "Select Ground transform"};
+      deselectAll(map);
+      selectNodes(map, {&node});
+      REQUIRE(transaction.commit());
+    }
+    if (rotation)
+      REQUIRE(rotateSelection(map, {0, 0, 0}, {0, 0, 1}, vm::to_radians(90.0)));
+    else
+      REQUIRE(translateSelection(map, {0, 0, 8}));
+    CHECK_NOTHROW(map.vmfScene()->serialize(map.worldNode()));
+    const auto currentTop = node.brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(currentTop);
+    CHECK_FALSE(
+      map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *currentTop));
+    const auto moved = sourcePropGroundSupport(map, ray, vm::bbox3d{8});
+    if (rotation)
+    {
+      CHECK_FALSE(map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(
+        node, *currentTop));
+      CHECK(map.vmfScene()->registeredWorldZCreatedDisplacementGroundBinding(
+        node, *currentTop) == binding);
+      if (source_prop_ground_math::compiledForAuditedPlatform())
+      {
+        REQUIRE(moved);
+        CHECK(moved->position == vm::vec3d{0, 0, 40});
+      }
+      else
+        CHECK_FALSE(moved);
+    }
+    else
+    {
+      CHECK(
+        map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(
+          node, *currentTop)
+        == binding);
+      REQUIRE(moved);
+      CHECK(moved->position == vm::vec3d{0, 0, 48});
+      CHECK(*moved != *proof);
+    }
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+    REQUIRE(map.undoCommandName());
+    REQUIRE(*map.undoCommandName() == "Select Ground transform");
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+  }
+  SECTION("typed scale including near unit refuses without laundering frame")
+  {
+    const auto factor = GENERATE(1.125, 1.0000000000001);
+    auto hostile = baseline;
+    const auto mesh = *hostile.face(*top).sourceDisplacement();
+    // Match the existing unmanaged Scene adversary: ordinary mesh-aware
+    // transform can already refuse sub-tolerance scale before Ground sees it.
+    hostile.face(*top).setSourceDisplacement(std::nullopt);
+    const auto transform = vm::scaling_matrix(vm::vec3d{factor, factor, factor});
+    REQUIRE(hostile.transform(map.worldBounds(), transform, true).is_success());
+    const auto scaledTop = hostile.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(scaledTop);
+    REQUIRE(hostile.face(*scaledTop).lineNumber() == binding);
+    hostile.face(*scaledTop).setSourceDisplacement(mesh.uniformlyScaled(transform));
+    node.setBrush(
+      std::move(hostile)); // Unmanaged hostile state, never an authoring path.
+    CHECK_FALSE(
+      map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *scaledTop));
+    CHECK_FALSE(map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(
+      node, *scaledTop));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    node.setBrush(baseline);
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+  SECTION("full sibling hull not just picked face is authoritative")
+  {
+    const auto side = baseline.findFace(vm::vec3d{1, 0, 0});
+    REQUIRE(side);
+    auto hostile = baseline;
+    REQUIRE(hostile.moveBoundary(map.worldBounds(), *side, {1, 0, 0}, true).is_success());
+    node.setBrush(std::move(hostile));
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    node.setBrush(baseline);
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+  SECTION("alias and changed side native binding refuse")
+  {
+    const auto alias = GENERATE(false, true);
+    auto hostile = baseline;
+    const auto sibling = (*top + 1) % hostile.faceCount();
+    hostile.face(sibling).setFilePosition(alias ? binding : size_t{999999}, 0);
+    node.setBrush(std::move(hostile));
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    node.setBrush(baseline);
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+  SECTION("detached clone generic Add and foreign mesh never borrow authority")
+  {
+    auto clone =
+      std::unique_ptr<BrushNode>{static_cast<BrushNode*>(node.clone(map.worldBounds()))};
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(*clone, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(*clone, *top));
+    auto foreign = VmfScene::read(test::displacementBrushFixture(), map.worldBounds());
+    const auto* owner =
+      dynamic_cast<const BrushNode*>(foreign.world().defaultLayer()->children().front());
+    REQUIRE(owner);
+    const auto foreignFace = owner->brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(foreignFace);
+    auto hostile = baseline;
+    hostile.face(*top).setSourceDisplacement(
+      *owner->brush().face(*foreignFace).sourceDisplacement());
+    node.setBrush(std::move(hostile));
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    node.setBrush(baseline);
+    auto plain = baseline;
+    for (auto& face : plain.faces())
+    {
+      face.setFilePosition(0, 0);
+      face.setSourceDisplacement(std::nullopt);
+    }
+    auto* added = new BrushNode{std::move(plain)};
+    REQUIRE_FALSE(addNodes(map, {{map.worldNode().defaultLayer(), {added}}}).empty());
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(*added, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(*added, *top));
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(*added, *top));
+    CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+      *added, *top));
+    // The nearer generic generated-flat solid is not a fallback support.
+    {
+      auto transaction = Transaction{map, "Select obstruction"};
+      deselectAll(map);
+      selectNodes(map, {added});
+      REQUIRE(transaction.commit());
+    }
+    REQUIRE(translateSelection(map, {0, 0, 64}));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+  }
+  SECTION("a sibling mesh refuses but restored mesh-free Draw retains flat support")
+  {
+    const auto siblingMesh = GENERATE(false, true);
+    auto hostile = baseline;
+    if (siblingMesh)
+      hostile.face((*top + 1) % hostile.faceCount())
+        .setSourceDisplacement(*baseline.face(*top).sourceDisplacement());
+    else
+      hostile.face(*top).setSourceDisplacement(std::nullopt);
+    node.setBrush(std::move(hostile));
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    if (siblingMesh)
+    {
+      CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+      CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    }
+    else
+    {
+      const auto flat = sourcePropGroundSupport(map, ray, vm::bbox3d{8});
+      REQUIRE(flat);
+      CHECK(flat->surface == SourcePropGroundSurface::Flat);
+      CHECK_FALSE(flat->displacement);
+      CHECK(flat->nativeSideBinding == node.brush().face(*top).lineNumber());
+      CHECK(flat->position == vm::vec3d{0, 0, 40});
+    }
+    node.setBrush(baseline);
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+  SECTION("private-created duplication refuses without new member authority")
+  {
+    {
+      auto transaction = Transaction{map, "Select copied terrain"};
+      deselectAll(map);
+      selectNodes(map, {&node});
+      REQUIRE(transaction.commit());
+    }
+    const auto count = map.modificationCount();
+    const auto undo = map.undoCommandName();
+    duplicateSelectedNodes(map); // Existing native policy refuses private-created copies.
+    CHECK(map.selection().brushes == std::vector<BrushNode*>{&node});
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+    CHECK(
+      map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top) == binding);
+  }
+  SECTION("substituted native solid binding cannot reuse retained Draw address")
+  {
+    const auto solidBinding = node.lineNumber();
+    node.setFilePosition(size_t{999999}, 0);
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    node.setFilePosition(solidBinding, 0);
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+  SECTION("hidden lock and absent live member refuse Ground")
+  {
+    hideNodes(map, {&node});
+    CHECK(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top)
+      == binding);
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    map.undoCommand();
+    lockNodes(map, {&node});
+    CHECK(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top)
+      == binding);
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    map.undoCommand();
+    REQUIRE(removeNodes(map, {&node}));
+    CHECK_FALSE(map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{8}));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == proof);
+  }
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap registered translated Create Ground both origins exact public history",
+  "[vmf][ground][translated-create]")
+{
+  const auto drawn = GENERATE(false, true);
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "tg.vmf";
+  const auto source = drawn ? std::string{"world { id 1 classname worldspawn }\n"}
+                            : test::displacementCreationFixture();
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  if (drawn)
+  {
+    auto points = nativeCubePoints();
+    for (auto& point : points)
+      point = point + vm::vec3d{32, 32, 32};
+    REQUIRE(createBrush(map, points));
+  }
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto originalEntry = map.vmfScene()->registeredBrushFaceEntry(node, *top);
+  const auto baseBytes = map.vmfScene()->serialize(map.worldNode());
+  const auto bounds = vm::bbox3d{{-4, -6, -8}, {12, 10, 16}};
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  {
+    auto transaction = Transaction{map, "Select translated Create face"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(createSourceDisplacement(map, power));
+  const auto flat = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(flat);
+  auto update = UpdateBrushFaceAttributes{};
+  update.materialName = "tools/toolsnodraw";
+  update.xOffset = SetValue{13.0f};
+  update.yOffset = SetValue{-7.0f};
+  REQUIRE(setBrushFaceAttributes(map, update));
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == flat);
+  const auto size = (size_t{1} << power) + 1;
+  REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, 16.125));
+  const auto peak = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(peak);
+  CHECK(std::abs(peak->position.z() - 88.125) < 1e-10);
+  {
+    auto transaction = Transaction{map, "Select translated Create owner"};
+    deselectAll(map);
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  auto proofs = std::vector<SourcePropGroundSupport>{*peak};
+  auto bytes = std::vector<std::string>{map.vmfScene()->serialize(map.worldNode())};
+  auto total = vm::vec3d{0, 0, 0};
+  for (const auto delta :
+       {vm::vec3d{16, -8, 7.125},
+        vm::vec3d{-4.5, 2.25, -3.5},
+        vm::vec3d{0.5, -0.25, 0.375},
+        vm::vec3d{1, -1, 0}})
+  {
+    REQUIRE(translateSelection(map, delta));
+    total = total + delta;
+    const auto currentTop = node.brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(currentTop);
+    CHECK(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(
+        node, *currentTop)
+      == binding);
+    CHECK_FALSE(
+      map.vmfScene()->registeredDrawnDisplacementGroundBinding(node, *currentTop));
+    CHECK(map.vmfScene()->registeredBrushFaceEntry(node, *currentTop) == originalEntry);
+    CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+      node, *currentTop));
+    CHECK_FALSE(map.vmfScene()->hasUnchangedOriginalBrushBase(node));
+    // Independently inspect actual native geometry before querying Ground.
+    const auto& mesh = *node.brush().face(*currentTop).sourceDisplacement();
+    auto nativePeak = -std::numeric_limits<double>::infinity();
+    for (const auto& position : mesh.positions())
+      nativePeak = std::max(nativePeak, position.z());
+    CHECK(nativePeak == 80.125 + total.z());
+    const auto movedRay = vm::ray3d{ray.origin + total, ray.direction};
+    const auto current = sourcePropGroundSupport(map, movedRay, bounds);
+    REQUIRE(current);
+    CHECK(current->position.x() == 28 + total.x());
+    CHECK(current->position.y() == 30 + total.y());
+    CHECK(std::abs(current->position.z() - (88.125 + total.z())) < 1e-10);
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, vm::bbox3d{4096}));
+    CHECK(*current != proofs.back());
+    proofs.push_back(*current);
+    bytes.push_back(map.vmfScene()->serialize(map.worldNode()));
+    const auto count = map.modificationCount();
+    const auto undo = map.undoCommandName();
+    for (size_t repeat = 0; repeat < 3; ++repeat)
+    {
+      CHECK(sourcePropGroundSupport(map, movedRay, bounds) == current);
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes.back());
+      CHECK(map.modificationCount() == count);
+      CHECK(map.undoCommandName() == undo);
+    }
+  }
+  const auto movedRay = vm::ray3d{ray.origin + total, ray.direction};
+  {
+    auto transaction = Transaction{map, "Inspect moved Create paint"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(setSourceDisplacementDistance(map, 0, 0, 1.25));
+  const auto outside = sourcePropGroundSupport(map, movedRay, bounds);
+  REQUIRE(outside);
+  CHECK(outside->position == proofs.back().position);
+  CHECK(*outside != proofs.back());
+  REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 123));
+  const auto alpha = sourcePropGroundSupport(map, movedRay, bounds);
+  REQUIRE(alpha);
+  CHECK(alpha->position == outside->position);
+  CHECK(*alpha != *outside);
+  map.undoCommand(); // Alpha.
+  CHECK(sourcePropGroundSupport(map, movedRay, bounds) == outside);
+  map.undoCommand(); // Off-footprint paint.
+  CHECK(sourcePropGroundSupport(map, movedRay, bounds) == proofs.back());
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Inspect moved Create paint");
+  map.undoCommand(); // Inspection selection, before any geometry undo.
+  for (size_t i = proofs.size() - 1; i > 0; --i)
+  {
+    map.undoCommand(); // Exactly one translation.
+    const auto& expected = proofs[i - 1];
+    CHECK(
+      sourcePropGroundSupport(
+        map, vm::ray3d{expected.rayOrigin, expected.rayDirection}, bounds)
+      == expected);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes[i - 1]);
+  }
+  for (size_t i = 1; i < proofs.size(); ++i)
+  {
+    map.redoCommand();
+    const auto& expected = proofs[i];
+    CHECK(
+      sourcePropGroundSupport(
+        map, vm::ray3d{expected.rayOrigin, expected.rayDirection}, bounds)
+      == expected);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes[i]);
+  }
+  for (size_t i = 1; i < proofs.size(); ++i)
+    map.undoCommand();
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Select translated Create owner");
+  map.undoCommand();
+  map.undoCommand(); // Peak paint.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == flat);
+  map.undoCommand(); // Material/UV.
+  map.undoCommand(); // Create.
+  CHECK_FALSE(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Select translated Create face");
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == baseBytes);
+  if (drawn)
+  {
+    map.undoCommand(); // Draw parks this exact owner.
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+    map.redoCommand();
+  }
+  map.redoCommand(); // Face selection.
+  map.redoCommand(); // Create restores the same registration/private origin.
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == flat);
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap translated loaded terrain never gains private Create Ground permission",
+  "[vmf][ground][translated-create]")
+{
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "tl.vmf";
+  const auto source = test::displacementBrushFixture();
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  CHECK_FALSE(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  const auto before = sourcePropGroundSupport(map, ray, vm::bbox3d{8});
+  REQUIRE(before);
+  {
+    auto transaction = Transaction{map, "Select loaded Ground move"};
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(translateSelection(map, {16, -8, 7.125}));
+  CHECK_FALSE(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+  CHECK(
+    map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *top)
+    == node.brush().face(*top).lineNumber());
+  const auto moved =
+    sourcePropGroundSupport(map, vm::ray3d{{48, 24, 256}, {0, 0, -1}}, vm::bbox3d{8});
+  REQUIRE(moved);
+  CHECK(moved->position == vm::vec3d{48, 24, 79.125});
+  map.undoCommand();
+  CHECK(sourcePropGroundSupport(map, ray, vm::bbox3d{8}) == before);
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap XY translated Create invalidates fixed-ray plateau Ground proof",
+  "[vmf][ground][translated-create][fixed-ray]")
+{
+  const auto drawn = GENERATE(false, true);
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "fx.vmf";
+  const auto source = drawn ? std::string{"world { id 1 classname worldspawn }\n"}
+                            : test::displacementCreationFixture();
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  if (drawn)
+  {
+    auto points = nativeCubePoints();
+    for (auto& point : points)
+      point = point + vm::vec3d{32, 32, 32};
+    REQUIRE(createBrush(map, points));
+  }
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  {
+    auto transaction = Transaction{map, "Select fixed-ray Create face"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(createSourceDisplacement(map, power));
+  {
+    auto transaction = Transaction{map, "Select fixed-ray Create owner"};
+    deselectAll(map);
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{8};
+  // Flat private creation is an exact native plateau, independent of the solver.
+  for (const auto& position : node.brush().face(*top).sourceDisplacement()->positions())
+    REQUIRE(position.z() == 64);
+  const auto before = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(before);
+  CHECK(before->distance == 192);
+  CHECK(before->position == vm::vec3d{32, 32, 72});
+  const auto beforeBytes = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(translateSelection(map, {1, -1, 0}));
+  const auto currentTop = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(currentTop);
+  CHECK(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(
+      node, *currentTop)
+    == binding);
+  for (const auto& position :
+       node.brush().face(*currentTop).sourceDisplacement()->positions())
+    REQUIRE(position.z() == 64);
+  const auto moved = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(moved);
+  CHECK(moved->rayOrigin == before->rayOrigin);
+  CHECK(moved->rayDirection == before->rayDirection);
+  CHECK(moved->distance == before->distance);
+  const auto beforeHit = ray.origin + ray.direction * before->distance;
+  const auto movedHit = ray.origin + ray.direction * moved->distance;
+  CHECK(movedHit == beforeHit);
+  CHECK(moved->position == before->position);
+  CHECK(moved->displacement != before->displacement);
+  CHECK(*moved != *before);
+  const auto movedBytes = map.vmfScene()->serialize(map.worldNode());
+  CHECK(movedBytes != beforeBytes);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeBytes);
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == before);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == movedBytes);
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == moved);
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap known Draw flat exact captured hull and fractional native height",
+  "[vmf][ground][drawn-flat]")
+{
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "kf.vmf";
+  const auto source = std::string{"world { id 1 classname worldspawn }\n"};
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  auto points = nativeCubePoints();
+  for (auto& point : points)
+    point = point + vm::vec3d{32, 32, 32.125};
+  REQUIRE(createBrush(map, points));
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto base = node.brush();
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{{-4, -6, -8}, {12, 10, 16}};
+  const auto proof = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(proof);
+  CHECK(proof->surface == SourcePropGroundSurface::Flat);
+  CHECK_FALSE(proof->displacement);
+  CHECK(proof->nativeSideBinding == binding);
+  CHECK(proof->position == vm::vec3d{28, 30, 72.125});
+  CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(node, *top));
+  SECTION("queries and material Valve UV preserve IDs bytes and history")
+  {
+    {
+      auto transaction = Transaction{map, "Select known flat material"};
+      deselectAll(map);
+      selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+      REQUIRE(transaction.commit());
+    }
+    auto update = UpdateBrushFaceAttributes{};
+    update.materialName = "tools/toolsnodraw";
+    update.xOffset = SetValue{13.0f};
+    update.yOffset = SetValue{-7.0f};
+    REQUIRE(setBrushFaceAttributes(map, update));
+    const auto bytes = map.vmfScene()->serialize(map.worldNode());
+    const auto count = map.modificationCount();
+    const auto undo = map.undoCommandName();
+    for (size_t repeat = 0; repeat < 4; ++repeat)
+    {
+      CHECK(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top) == binding);
+      CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+      CHECK(map.modificationCount() == count);
+      CHECK(map.undoCommandName() == undo);
+    }
+  }
+  SECTION("whole hull changes revoke even with unchanged selected plane")
+  {
+    auto changed = base;
+    REQUIRE(
+      changed
+        .transform(map.worldBounds(), vm::scaling_matrix(vm::vec3d{0.5, 1, 1}), false)
+        .is_success());
+    const auto changedTop = changed.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(changedTop);
+    CHECK(changed.face(*changedTop).boundary() == base.face(*top).boundary());
+    node.setBrush(changed);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *changedTop));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    node.setBrush(base);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  SECTION("translation rotation and scale cannot borrow the captured identity hull")
+  {
+    const auto frame = GENERATE(
+      vm::translation_matrix(vm::vec3d{1, -1, 0}),
+      vm::rotation_matrix(vm::vec3d{0, 0, 1}, 0.00000001),
+      vm::scaling_matrix(vm::vec3d{1.00000001, 1.00000001, 1.00000001}));
+    auto changed = base;
+    REQUIRE(changed.transform(map.worldBounds(), frame, lockUv).is_success());
+    node.setBrush(changed);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    node.setBrush(base);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  SECTION("any sibling mesh refuses even when target has no mesh")
+  {
+    auto foreign = VmfScene::read(test::displacementBrushFixture(), map.worldBounds());
+    const auto& other =
+      *dynamic_cast<const BrushNode*>(foreign.world().defaultLayer()->children().front());
+    const auto foreignTop = other.brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(foreignTop);
+    auto changed = base;
+    const auto bottom = changed.findFace(vm::vec3d{0, 0, -1});
+    REQUIRE(bottom);
+    changed.face(*bottom).setSourceDisplacement(
+      *other.brush().face(*foreignTop).sourceDisplacement());
+    node.setBrush(changed);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    node.setBrush(base);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  SECTION("private created sibling cannot turn a flat target into known Draw flat")
+  {
+    const auto bottom = node.brush().findFace(vm::vec3d{0, 0, -1});
+    REQUIRE(bottom);
+    {
+      auto transaction = Transaction{map, "Select private sibling"};
+      deselectAll(map);
+      selectBrushFaces(map, {BrushFaceHandle{node, *bottom}});
+      REQUIRE(transaction.commit());
+    }
+    REQUIRE(createSourceDisplacement(map, 2));
+    CHECK_FALSE(node.brush().face(*top).sourceDisplacement());
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    map.undoCommand(); // Only Create, not inspection selection.
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  SECTION("detached alias and native side substitution refuse")
+  {
+    auto alias = BrushNode{base};
+    alias.setFilePosition(node.lineNumber(), 0);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(alias, *top));
+    auto changed = base;
+    changed.face(*top).setFilePosition(size_t{999999}, 0);
+    node.setBrush(changed);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top));
+    node.setBrush(base);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  SECTION("successful actual Draw over the retention cap remains an obstruction")
+  {
+    const auto beforeDraw = map.vmfScene()->serialize(map.worldNode());
+    const auto material = std::string(4097, 'x');
+    map.setCurrentMaterialName(material);
+    auto nearer = points;
+    for (auto& point : nearer)
+      point = point + vm::vec3d{0, 0, 64};
+    REQUIRE(createBrush(map, nearer));
+    REQUIRE(map.selection().brushes.size() == 1);
+    auto& unretained = *map.selection().brushes.front();
+    const auto unretainedTop = unretained.brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(unretainedTop);
+    CHECK(unretained.brush().face(*unretainedTop).materialName() == material);
+    CHECK_FALSE(map.vmfScene()->registeredBrushFaceEntry(unretained, *unretainedTop));
+    CHECK(map.vmfScene()->knownDrawnFlatGroundBinding(node, *top) == binding);
+    const auto bytes = map.vmfScene()->serialize(map.worldNode());
+    const auto count = map.modificationCount();
+    const auto undo = map.undoCommandName();
+    REQUIRE(undo);
+    CHECK(*undo == "Create Brush");
+    for (size_t repeat = 0; repeat < 4; ++repeat)
+    {
+      CHECK_FALSE(
+        map.vmfScene()->knownDrawnFlatGroundBinding(unretained, *unretainedTop));
+      CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+        unretained, *unretainedTop));
+      CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+      CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+      CHECK(map.modificationCount() == count);
+      CHECK(map.undoCommandName() == undo);
+    }
+    map.undoCommand(); // Exactly the successful, unretained Draw.
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeDraw);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+    CHECK_FALSE(map.vmfScene()->knownDrawnFlatGroundBinding(unretained, *unretainedTop));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+  }
+  SECTION("visible editable and full footprint remain caller gates")
+  {
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{4096}));
+    CHECK_FALSE(
+      sourcePropGroundSupport(map, vm::ray3d{{32, 32, -256}, {0, 0, 1}}, bounds));
+    hideNodes(map, {&node});
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    map.undoCommand();
+    lockNodes(map, {&node});
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == proof);
+  }
+  CHECK(readBinary(input) == source);
+}
+
+TEST_CASE(
+  "VmfMap loaded original translated painted native Ground full proof history",
+  "[vmf][ground][translated-original]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  const auto cachedLayout = GENERATE(false, true);
+  auto source = test::displacementBrushFixture(power);
+  if (cachedLayout)
+  {
+    const auto at = source.find("dispinfo {");
+    REQUIRE(at != std::string::npos);
+    source.insert(
+      at,
+      "vertices_plus { v \"0 0 64\" v \"0 64 64\" "
+      "v \"64 64 64\" v \"64 0 64\" }\n");
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "lo.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto bounds = vm::bbox3d{{-4, -6, -8}, {12, 10, 16}};
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  {
+    auto transaction = Transaction{map, "Select loaded paint"};
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  const auto size = (size_t{1} << power) + 1;
+  REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, 16.125));
+  REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 123));
+  auto update = UpdateBrushFaceAttributes{};
+  update.materialName = "tools/toolsnodraw";
+  update.xOffset = SetValue{13.0f};
+  update.yOffset = SetValue{-7.0f};
+  REQUIRE(setBrushFaceAttributes(map, update));
+  {
+    auto transaction = Transaction{map, "Select loaded move"};
+    deselectAll(map);
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  const auto before = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(before);
+  auto proofs = std::vector<SourcePropGroundSupport>{*before};
+  auto bytes = std::vector<std::string>{map.vmfScene()->serialize(map.worldNode())};
+  auto total = vm::vec3d{0, 0, 0};
+  for (const auto delta :
+       {vm::vec3d{16, -8, 7.125},
+        vm::vec3d{-4.5, 2.25, -3.5},
+        vm::vec3d{-0.5, -0.25, -0.375}})
+  {
+    REQUIRE(translateSelection(map, delta));
+    total = total + delta;
+    CHECK(
+      map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *top)
+      == binding);
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+    CHECK(map.vmfScene()->hasKnownOriginalDisplacementSurface(node, *top));
+    CHECK_FALSE(map.vmfScene()->hasUnchangedOriginalBrushBase(node));
+    auto nativePeak = -std::numeric_limits<double>::infinity();
+    for (const auto& position : node.brush().face(*top).sourceDisplacement()->positions())
+      nativePeak = std::max(nativePeak, position.z());
+    CHECK(nativePeak == 80.125 + total.z());
+    const auto current =
+      sourcePropGroundSupport(map, vm::ray3d{ray.origin + total, ray.direction}, bounds);
+    REQUIRE(current);
+    CHECK(current->position.x() == 28 + total.x());
+    CHECK(current->position.y() == 30 + total.y());
+    CHECK(std::abs(current->position.z() - (88.125 + total.z())) < 1e-10);
+    CHECK(*current != proofs.back());
+    proofs.push_back(*current);
+    bytes.push_back(map.vmfScene()->serialize(map.worldNode()));
+  }
+  {
+    auto transaction = Transaction{map, "Inspect loaded moved paint"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    update.xOffset = SetValue{-7.0f};
+    update.yOffset = SetValue{13.0f};
+    REQUIRE(setBrushFaceAttributes(map, update));
+    REQUIRE(transaction.commit());
+  }
+  const auto movedRay = vm::ray3d{ray.origin + total, ray.direction};
+  REQUIRE(setSourceDisplacementDistance(map, 0, 0, 1.25));
+  const auto outside = sourcePropGroundSupport(map, movedRay, bounds);
+  REQUIRE(outside);
+  CHECK(outside->position == proofs.back().position);
+  CHECK(*outside != proofs.back());
+  REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 17));
+  const auto alpha = sourcePropGroundSupport(map, movedRay, bounds);
+  REQUIRE(alpha);
+  CHECK(alpha->position == outside->position);
+  CHECK(*alpha != *outside);
+  const auto painted = map.vmfScene()->serialize(map.worldNode());
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  for (size_t repeat = 0; repeat < 3; ++repeat)
+  {
+    CHECK(sourcePropGroundSupport(map, movedRay, bounds) == alpha);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == painted);
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+  }
+  map.undoCommand(); // Alpha.
+  CHECK(sourcePropGroundSupport(map, movedRay, bounds) == outside);
+  map.undoCommand(); // Off-footprint distance.
+  CHECK(sourcePropGroundSupport(map, movedRay, bounds) == proofs.back());
+  REQUIRE(map.undoCommandName());
+  REQUIRE(*map.undoCommandName() == "Inspect loaded moved paint");
+  map.undoCommand(); // Inspection selection before geometry.
+  for (size_t i = proofs.size() - 1; i > 0; --i)
+  {
+    map.undoCommand();
+    const auto& expected = proofs[i - 1];
+    CHECK(
+      sourcePropGroundSupport(map, {expected.rayOrigin, expected.rayDirection}, bounds)
+      == expected);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes[i - 1]);
+  }
+  for (size_t i = 1; i < proofs.size(); ++i)
+  {
+    map.redoCommand();
+    const auto& expected = proofs[i];
+    CHECK(
+      sourcePropGroundSupport(map, {expected.rayOrigin, expected.rayDirection}, bounds)
+      == expected);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes[i]);
+  }
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap XY translated loaded original invalidates fixed-ray plateau Ground proof",
+  "[vmf][ground][translated-original][fixed-ray]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "fx.vmf";
+  const auto source = test::displacementBrushFixture(power);
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  {
+    auto transaction = Transaction{map, "Select fixed-ray loaded face"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(transaction.commit());
+  }
+  CHECK_FALSE(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+  {
+    auto transaction = Transaction{map, "Select fixed-ray loaded owner"};
+    deselectAll(map);
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  const auto ray = vm::ray3d{{32, 32, 256}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{8};
+  // Loaded canonical terrain is an exact native plateau, independent of the solver.
+  for (const auto& position : node.brush().face(*top).sourceDisplacement()->positions())
+    REQUIRE(position.z() == 64);
+  const auto before = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(before);
+  CHECK(before->distance == 192);
+  CHECK(before->position == vm::vec3d{32, 32, 72});
+  const auto beforeBytes = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(translateSelection(map, {1, -1, 0}));
+  const auto currentTop = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(currentTop);
+  CHECK(
+    map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+      node, *currentTop)
+    == binding);
+  for (const auto& position :
+       node.brush().face(*currentTop).sourceDisplacement()->positions())
+    REQUIRE(position.z() == 64);
+  const auto moved = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(moved);
+  CHECK(moved->rayOrigin == before->rayOrigin);
+  CHECK(moved->rayDirection == before->rayDirection);
+  CHECK(moved->distance == before->distance);
+  const auto beforeHit = ray.origin + ray.direction * before->distance;
+  const auto movedHit = ray.origin + ray.direction * moved->distance;
+  CHECK(movedHit == beforeHit);
+  CHECK(moved->position == before->position);
+  CHECK(moved->displacement != before->displacement);
+  CHECK(*moved != *before);
+  const auto movedBytes = map.vmfScene()->serialize(map.worldNode());
+  CHECK(movedBytes != beforeBytes);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeBytes);
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == before);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == movedBytes);
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == moved);
+  CHECK(readBinary(input) == source);
+}
+} // namespace tb::mdl
+
+namespace tb::mdl
+{
+TEST_CASE(
+  "VmfMap loaded original Ground power five and six stay outside solver",
+  "[vmf][ground][translated-original]")
+{
+  const auto power = GENERATE(size_t{5}, size_t{6});
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "hp.vmf";
+  const auto source = test::displacementBrushFixture(power);
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  REQUIRE(readBinary(input) == source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto& node = creationBrush(map);
+  {
+    auto transaction = Transaction{map, "Select unsupported power translation"};
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  REQUIRE(translateSelection(map, {1, -1, 0}));
+  CHECK_FALSE(
+    sourcePropGroundSupport(map, vm::ray3d{{32, 32, 256}, {0, 0, -1}}, vm::bbox3d{8}));
+  CHECK(readBinary(input) == source);
+}
+
+TEST_CASE(
+  "VmfMap native world Z Ground full copied proof and exact history",
+  "[vmf][SourcePropWorldZGround]")
+{
+  const auto flow = GENERATE(0, 1, 2); // Loaded, original/Create, actual Draw/Create.
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  const auto cached = GENERATE(false, true);
+  const auto degrees = GENERATE(37.25, -23.5, 90.0, 0.00000001);
+  CAPTURE(flow, power, lockUv, cached, degrees);
+  auto source = flow == 0 ? test::displacementBrushFixture(power)
+                          : test::displacementCreationFixture();
+  // Public native 96-unit box: centre 48 keeps ordinary dyadic body extrema in
+  // one binade, without snapping the actual ray hit or relaxing exact target B.
+  for (size_t at = 0; (at = source.find("64", at)) != std::string::npos; at += 2)
+    source.replace(at, 2, "96");
+  if (cached && flow == 0)
+  {
+    const auto at = source.find("dispinfo {");
+    REQUIRE(at != std::string::npos);
+    source.insert(
+      at,
+      "vertices_plus { v \"0 0 96\" v \"0 96 96\" "
+      "v \"96 96 96\" v \"96 0 96\" }\n");
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "wz.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  if (flow == 2)
+  {
+    REQUIRE(removeNodes(map, {&creationBrush(map)}));
+    REQUIRE(createBrush(
+      map,
+      {{0, 0, 0},
+       {96, 0, 0},
+       {0, 96, 0},
+       {96, 96, 0},
+       {0, 0, 96},
+       {96, 0, 96},
+       {0, 96, 96},
+       {96, 96, 96}}));
+  }
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto target = [&]() {
+    for (size_t i = 0; i < node.brush().faceCount(); ++i)
+      if (node.brush().face(i).lineNumber() == binding)
+        return i;
+    FAIL("Native binding disappeared");
+  };
+  {
+    auto transaction = Transaction{map, "Select world Z native face"};
+    deselectAll(map);
+    selectBrushFaces(map, {BrushFaceHandle{node, target()}});
+    REQUIRE(transaction.commit());
+  }
+  auto states = std::vector<std::string>{map.vmfScene()->serialize(map.worldNode())};
+  const auto record = [&]() {
+    states.push_back(map.vmfScene()->serialize(map.worldNode()));
+  };
+  if (flow != 0)
+  {
+    REQUIRE(createSourceDisplacement(map, power));
+    record();
+  }
+  const auto size = (size_t{1} << power) + 1;
+  {
+    auto transaction = Transaction{map, "Paint world Z native plateau and UV"};
+    auto update = UpdateBrushFaceAttributes{};
+    update.materialName = "tools/toolsnodraw";
+    update.xOffset = SetValue{13.0f};
+    update.yOffset = SetValue{-7.0f};
+    REQUIRE(setBrushFaceAttributes(map, update));
+    REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 17));
+    for (size_t y = 0; y < size; ++y)
+      for (size_t x = 0; x < size; ++x)
+        REQUIRE(setSourceDisplacementDistance(map, y, x, -15.875));
+    REQUIRE(transaction.commit());
+  }
+  record();
+  {
+    auto transaction = Transaction{map, "Select world Z native owner"};
+    deselectAll(map);
+    selectNodes(map, {&node});
+    REQUIRE(transaction.commit());
+  }
+  record();
+  const auto bounds = vm::bbox3d{{-8, -8, -8}, {8, 8, 16}};
+  // Exactly 128 above the independently verified plateau: native triangle
+  // intersection retains the same scalar under rotation, not merely near it.
+  const auto ray = vm::ray3d{{48, 48, 208.125}, {0, 0, -1}};
+  const auto before = sourcePropGroundSupport(map, ray, bounds);
+  REQUIRE(before);
+  REQUIRE(before->position == vm::vec3d{48, 48, 88.125});
+  REQUIRE(rotateSelection(map, {48, 48, 0}, {0, 0, 1}, vm::to_radians(degrees)));
+  record();
+  const auto admit = [&]() {
+    return flow == 0 ? map.vmfScene()->registeredWorldZOriginalDisplacementGroundBinding(
+                         node, target())
+                     : map.vmfScene()->registeredWorldZCreatedDisplacementGroundBinding(
+                         node, target());
+  };
+  REQUIRE(admit() == binding);
+  CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+    node, target()));
+  CHECK_FALSE(
+    map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, target()));
+  CHECK(bool(map.vmfScene()->registeredBrushFaceEntry(node, target())) == (flow != 2));
+  const auto& rotatedMesh = *node.brush().face(target()).sourceDisplacement();
+  for (const auto& p : rotatedMesh.positions())
+    REQUIRE(p.z() == 80.125);
+  for (size_t y = 0; y < size; ++y)
+    for (size_t x = 0; x < size; ++x)
+      REQUIRE(rotatedMesh.distance(y, x) == -15.875);
+  REQUIRE(rotatedMesh.alpha(0, 0) == 17);
+  const auto rotated = sourcePropGroundSupport(map, ray, bounds);
+  if (!source_prop_ground_math::compiledForAuditedPlatform())
+  {
+    CHECK_FALSE(rotated);
+    return;
+  }
+  REQUIRE(rotated);
+  CHECK(rotated->position == before->position);
+  CHECK(rotated->distance == before->distance);
+  CHECK(rotated->displacement != before->displacement);
+  CHECK(*rotated != *before);
+  map.undoCommand();
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == before);
+  map.redoCommand();
+  CHECK(sourcePropGroundSupport(map, ray, bounds) == rotated);
+  REQUIRE(translateSelection(map, {0.125, -0.25, 0.5}));
+  record();
+  const auto movedRay =
+    vm::ray3d{ray.origin + vm::vec3d{0.125, -0.25, 0.5}, ray.direction};
+  for (const auto& p : node.brush().face(target()).sourceDisplacement()->positions())
+    REQUIRE(p.z() == 80.625);
+  const auto moved = sourcePropGroundSupport(map, movedRay, bounds);
+  REQUIRE(moved);
+  CHECK(moved->position == vm::vec3d{48.125, 47.75, 88.625});
+  CHECK(*moved != *rotated);
+  SECTION("independent actual oblique native intersection not ray base plane")
+  {
+    const auto oblique = vm::ray3d{{40, 44, 208.625}, {0.125, 0.0625, -1}};
+    const auto& mesh = *node.brush().face(target()).sourceDisplacement();
+    const auto distance = mesh.intersect(oblique);
+    REQUIRE(distance);
+    REQUIRE(*distance == 128);
+    const auto actual = oblique.origin + oblique.direction * *distance;
+    REQUIRE(actual == vm::vec3d{56, 52, 80.625});
+    const auto baseDistance = (96.5 - oblique.origin.z()) / oblique.direction.z();
+    const auto baseHit = oblique.origin + oblique.direction * baseDistance;
+    REQUIRE(actual.x() != baseHit.x());
+    const auto support = sourcePropGroundSupport(map, oblique, bounds);
+    REQUIRE(support);
+    CHECK(support->distance == *distance);
+    CHECK(support->position == vm::vec3d{actual.x(), actual.y(), 88.625});
+  }
+  SECTION("oversized target and AABB inside but native quad outside")
+  {
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, vm::bbox3d{80}));
+    if (degrees == 37.25 || degrees == -23.5)
+    {
+      const auto& base = node.brush().face(target()).sourceDisplacement()->basePositions();
+      const auto quad = std::array{
+        base[0], base[size - 1], base[size * size - 1], base[size * (size - 1)]};
+      const auto hit = movedRay.origin + movedRay.direction * 128.0;
+      auto outsideQuad = false;
+      for (const auto dx : {-40.0, 40.0})
+        for (const auto dy : {-40.0, 40.0})
+        {
+          const auto corner = hit + vm::vec3d{dx, dy, 0};
+          for (size_t axis = 0; axis < 2; ++axis)
+          {
+            auto low = base.front()[axis], high = low;
+            for (const auto& p : base)
+            {
+              low = std::min(low, p[axis]);
+              high = std::max(high, p[axis]);
+            }
+            REQUIRE(corner[axis] >= low);
+            REQUIRE(corner[axis] <= high);
+          }
+          for (size_t i = 0; i < quad.size(); ++i)
+          {
+            const auto edge = quad[(i + 1) % quad.size()] - quad[i];
+            const auto delta = corner - quad[i];
+            // A large signed-area violation, not a numerical boundary tie.
+            outsideQuad |= edge.x() * delta.y() - edge.y() * delta.x() < -1.0;
+          }
+        }
+      REQUIRE(outsideQuad);
+      CHECK_FALSE(sourcePropGroundSupport(map, movedRay, vm::bbox3d{40}));
+    }
+    // Fraction.from_float confirms both actual chosenX+extrema sums are inexact;
+    // exact target B must refuse instead of rounding/snapping to fit this body.
+    CHECK_FALSE(
+      sourcePropGroundSupport(map, movedRay, vm::bbox3d{{0.1, -8, -8}, {1.3, 8, 16}}));
+    lockNodes(map, {&node});
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, bounds));
+    map.undoCommand();
+    hideNodes(map, {&node});
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, bounds));
+    map.undoCommand();
+  }
+  SECTION("hostile whole current native owner reaches the new observer")
+  {
+    const auto kind = GENERATE(0, 1, 2, 3, 4, 5, 6, 7);
+    const auto good = node.brush();
+    const auto current = target();
+    const auto mesh = *good.face(current).sourceDisplacement();
+    auto hostile = good;
+    if (kind <= 2)
+    {
+      auto frame = vm::mat4x4d::identity();
+      if (kind == 0)
+        frame[1][0] = 0.00000000000001;
+      if (kind == 1)
+        frame[0][0] = -1;
+      if (kind == 2)
+      {
+        frame[2][2] = 0.5;
+        frame[3][2] = 0.5 * mesh.basePositions().front().z();
+      } // The selected top stays fixed while the bottom and siblings move.
+      hostile.face(current).setSourceDisplacement(std::nullopt);
+      REQUIRE(hostile.transform(map.worldBounds(), frame, false).is_success());
+      for (auto& face : hostile.faces())
+        if (face.lineNumber() == binding)
+        {
+          if (kind == 2)
+          {
+            REQUIRE(face.points() == good.face(current).points());
+            const auto vertices = face.vertexPositions();
+            const auto original = good.face(current).vertexPositions();
+            REQUIRE(std::is_permutation(
+              vertices.begin(), vertices.end(), original.begin(), original.end()));
+            REQUIRE(hostile.bounds().min.z() != good.bounds().min.z());
+          }
+          face.setSourceDisplacement(kind == 0 ? mesh.rigidlyTransformed(frame) : mesh);
+        }
+    }
+    if (kind == 3)
+    {
+      const auto frame = vm::scaling_matrix(
+        vm::vec3d{0x1.0000000000001p+0, 0x1.0000000000001p+0, 0x1.0000000000001p+0});
+      hostile.face(current).setSourceDisplacement(std::nullopt);
+      REQUIRE(hostile.transform(map.worldBounds(), frame, false).is_success());
+      for (auto& face : hostile.faces())
+        if (face.lineNumber() == binding)
+          face.setSourceDisplacement(mesh.uniformlyScaled(frame));
+    }
+    if (kind == 4)
+      hostile.face((current + 1) % hostile.faceCount()).setFilePosition(binding, 0);
+    if (kind == 5)
+      hostile.face((current + 1) % hostile.faceCount()).setFilePosition(999999, 0);
+    if (kind == 6)
+      hostile.face((current + 1) % hostile.faceCount()).setSourceDisplacement(mesh);
+    if (kind == 7)
+    {
+      // A pure normal-up mesh-only move cannot grant a matching whole hull.
+      hostile.face(current).setSourceDisplacement(
+        mesh.rigidlyTransformed(vm::translation_matrix(vm::vec3d{0.125, 0, 0})));
+    }
+    node.setBrush(hostile);
+    CHECK_FALSE(admit());
+    node.setBrush(good);
+    REQUIRE(admit());
+    CHECK(sourcePropGroundSupport(map, movedRay, bounds) == moved);
+    auto alias = BrushNode{good};
+    alias.setFilePosition(node.lineNumber(), 0);
+    CHECK_FALSE(
+      map.vmfScene()->registeredWorldZOriginalDisplacementGroundBinding(alias, current));
+    CHECK_FALSE(
+      map.vmfScene()->registeredWorldZCreatedDisplacementGroundBinding(alias, current));
+  }
+  SECTION("native nearest generic obstruction never looks through to oriented terrain")
+  {
+    auto bare = node.brush();
+    for (auto& face : bare.faces())
+    {
+      face.setSourceDisplacement(std::nullopt);
+      face.setFilePosition(0, 0);
+    }
+    REQUIRE(
+      bare
+        .transform(map.worldBounds(), vm::translation_matrix(vm::vec3d{0, 0, 64}), false)
+        .is_success());
+    // The ray starts ABOVE the obstruction, not inside its 96-unit volume.
+    REQUIRE(movedRay.origin.z() > bare.bounds().max.z());
+    auto* obstruction = new BrushNode{std::move(bare)};
+    REQUIRE_FALSE(
+      addNodes(map, {{map.worldNode().defaultLayer(), {obstruction}}}).empty());
+    auto picks = PickResult::byDistance();
+    pick(map, movedRay, picks);
+    const auto handle = hitToFaceHandle(picks.first(HitFilters::any()));
+    REQUIRE(handle);
+    REQUIRE(&handle->node() == obstruction);
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, bounds));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, movedRay, bounds) == moved);
+  }
+  SECTION("independent native interior peak and full proof alpha off-footprint")
+  {
+    {
+      auto transaction = Transaction{map, "Inspect world Z native samples"};
+      deselectAll(map);
+      selectBrushFaces(map, {BrushFaceHandle{node, target()}});
+      REQUIRE(transaction.commit());
+    }
+    REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, -0.375));
+    auto peak = -std::numeric_limits<double>::infinity();
+    for (const auto& p : node.brush().face(target()).sourceDisplacement()->positions())
+      peak = std::max(peak, p.z());
+    REQUIRE(peak == 96.125);
+    if (degrees == 90.0)
+    {
+      // The square target has exact later-plane diagonal coincidences. Keep
+      // that uncertainty refusal and test a separately specified rectangle.
+      CHECK_FALSE(sourcePropGroundSupport(map, movedRay, bounds));
+    }
+    const auto peakBounds = vm::bbox3d{{-8, -3, -8}, {8, 3, 16}};
+    const auto peakSupport = sourcePropGroundSupport(map, movedRay, peakBounds);
+    REQUIRE(peakSupport);
+    CHECK(peakSupport->position.z() >= 104.125);
+    CHECK(peakSupport->position.z() <= 0x1.a080004p+6);
+    map.undoCommand();
+    REQUIRE(setSourceDisplacementDistance(map, 0, 0, -16.875));
+    // Retain the same nonsingular target for nonconstant off-footprint rows;
+    // the square's cardinal diagonal ambiguity is unrelated to proof freshness.
+    const auto outside = sourcePropGroundSupport(map, movedRay, peakBounds);
+    REQUIRE(outside);
+    CHECK(outside->position == moved->position);
+    CHECK(*outside != *moved);
+    REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 123));
+    const auto alpha = sourcePropGroundSupport(map, movedRay, peakBounds);
+    REQUIRE(alpha);
+    CHECK(alpha->position == outside->position);
+    CHECK(*alpha != *outside);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, movedRay, peakBounds) == outside);
+    REQUIRE(setSourceDisplacementOffset(map, 0, 0, {0, 0, -0.5}));
+    const auto vertical = sourcePropGroundSupport(map, movedRay, peakBounds);
+    REQUIRE(vertical);
+    CHECK(vertical->position == outside->position);
+    CHECK(*vertical != *outside);
+    REQUIRE(setSourceDisplacementOffset(map, 0, 0, {0.125, 0, -0.5}));
+    CHECK_FALSE(sourcePropGroundSupport(map, movedRay, peakBounds));
+    CHECK_NOTHROW(map.vmfScene()->serialize(map.worldNode()));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, movedRay, peakBounds) == vertical);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, movedRay, peakBounds) == outside);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, movedRay, peakBounds) == moved);
+    map.undoCommand(); // Inspection selection.
+  }
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  for (size_t repeat = 0; repeat < 3; ++repeat)
+  {
+    CHECK(sourcePropGroundSupport(map, movedRay, bounds) == moved);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states.back());
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+  }
+  for (size_t i = states.size() - 1; i > 0; --i)
+  {
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states[i - 1]);
+  }
+  for (size_t i = 1; i < states.size(); ++i)
+  {
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == states[i]);
+  }
+  CHECK(sourcePropGroundSupport(map, movedRay, bounds) == moved);
+  CHECK(readBinary(input) == source);
+}
+
+TEST_CASE(
+  "VmfMap loaded convex Ground fresh native save reopen proof",
+  "[vmf][SourcePropLoadedConvexGround]")
+{
+  const auto trapezoid = GENERATE(false, true);
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  CAPTURE(trapezoid, power, lockUv);
+  auto source =
+    std::string{"versioninfo { formatversion 100 }\n"}
+    + (trapezoid ? test::displacementBrushFixture(power) : test::displacementCreationFixture());
+  if (trapezoid)
+  {
+    const auto plane = std::string{"(64 0 0) (64 0 64) (64 64 0)"};
+    const auto at = source.find(plane);
+    REQUIRE(at != std::string::npos);
+    source.replace(at, plane.size(), "(64 0 0) (64 0 64) (96 64 0)");
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "convex-input.vmf";
+  const auto saved = env.dir() / "convex-saved.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& original = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  original.setIsCommandCollationEnabled(false);
+  original.editorContext().setAlignmentLock(lockUv);
+  auto& owner = creationBrush(original);
+  const auto originalTop = owner.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(originalTop);
+  selectBrushFaces(original, {BrushFaceHandle{owner, *originalTop}});
+  if (!trapezoid)
+    REQUIRE(createSourceDisplacement(original, power));
+  const auto size = (size_t{1} << power) + 1;
+  {
+    auto transaction = Transaction{original, "Paint convex native plateau"};
+    for (size_t y = 0; y < size; ++y)
+      for (size_t x = 0; x < size; ++x)
+        REQUIRE(setSourceDisplacementDistance(original, y, x, 0.125));
+    REQUIRE(setSourceDisplacementAlpha(original, 0, 0, 17));
+    auto attributes = UpdateBrushFaceAttributes{};
+    attributes.materialName = "tools/toolsnodraw";
+    attributes.xOffset = SetValue{13.0f};
+    attributes.yOffset = SetValue{-7.0f};
+    REQUIRE(setBrushFaceAttributes(original, attributes));
+    deselectAll(original);
+    selectNodes(original, {&owner});
+    REQUIRE(transaction.commit());
+  }
+  if (!trapezoid)
+    REQUIRE(rotateSelection(original, {32, 32, 0}, {0, 0, 1}, vm::to_radians(37.25)));
+  REQUIRE(original.saveAs(saved).is_success());
+  const auto savedBytes = readBinary(saved);
+  REQUIRE(savedBytes == original.vmfScene()->serialize(original.worldNode()));
+  auto reopenedFixture = MapFixture{};
+  auto& map = reopenedFixture.load(
+    saved,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  map.editorContext().setAlignmentLock(lockUv);
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto authority = [&] {
+    REQUIRE(map.vmfScene()->registeredBrushFaceEntry(node, *top));
+    REQUIRE(map.vmfScene()->hasKnownOriginalDisplacementSurface(node, *top));
+    REQUIRE(
+      map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *top)
+      == binding);
+    REQUIRE_FALSE(
+      map.vmfScene()->registeredWorldZOriginalDisplacementGroundBinding(node, *top));
+    REQUIRE_FALSE(
+      map.vmfScene()->registeredTranslatedCreatedDisplacementGroundBinding(node, *top));
+  };
+  authority();
+  CHECK(node.brush().face(*top).materialName() == "tools/toolsnodraw");
+  const auto& mesh = *node.brush().face(*top).sourceDisplacement();
+  REQUIRE(mesh.power() == power);
+  REQUIRE(mesh.size() == size);
+  REQUIRE(mesh.canEditDistances());
+  REQUIRE(mesh.canEditAlphas());
+  REQUIRE(mesh.canEditOffsets());
+  REQUIRE(mesh.alpha(0, 0) == 17);
+  for (size_t y = 0; y < size; ++y)
+    for (size_t x = 0; x < size; ++x)
+    {
+      const auto i = y * size + x;
+      REQUIRE(mesh.distance(y, x) == 0.125);
+      REQUIRE(mesh.basePositions()[i].z() == 64);
+      REQUIRE(mesh.positions()[i] == mesh.basePositions()[i] + vm::vec3d{0, 0, 0.125});
+      if (trapezoid)
+      {
+        const auto u = double(x) / double(size - 1);
+        const auto v = double(y) / double(size - 1);
+        REQUIRE(mesh.basePositions()[i] == vm::vec3d{64 * u + 32 * u * v, 64 * v, 64});
+      }
+    }
+  if (trapezoid)
+  {
+    // Opposite edges differ: this is not a rotated rectangle/parallelogram.
+    REQUIRE(
+      mesh.basePositions().back()
+      != mesh.basePositions()[size - 1] + mesh.basePositions()[size * (size - 1)]
+           - mesh.basePositions()[0]);
+  }
+  const auto ray = vm::ray3d{{32, 32, 192.125}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{{-8, -8, -8}, {8, 8, 16}};
+  REQUIRE_FALSE(
+    sourcePropHeightfieldGroundPosition(bounds, map.worldBounds(), ray, mesh, 128));
+  REQUIRE(mesh.intersect(ray) == std::optional{128.0});
+  const auto support = sourcePropGroundSupport(map, ray, bounds);
+  if (!source_prop_ground_math::compiledForAuditedPlatform())
+  {
+    CHECK_FALSE(support);
+    return;
+  }
+  REQUIRE(support);
+  CHECK(support->position == vm::vec3d{32, 32, 72.125});
+  CHECK(support->distance == 128);
+  CHECK(support->displacement == mesh);
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  for (size_t repeat = 0; repeat < 3; ++repeat)
+  {
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == savedBytes);
+    CHECK(map.modificationCount() == count);
+    CHECK(map.undoCommandName() == undo);
+  }
+  SECTION("actual oblique native plateau hit is not base plane projection")
+  {
+    const auto oblique = vm::ray3d{{16, 24, 192.125}, {0.125, 0.0625, -1}};
+    REQUIRE(mesh.intersect(oblique) == std::optional{128.0});
+    REQUIRE(oblique.origin + oblique.direction * 128.0 == vm::vec3d{32, 32, 64.125});
+    REQUIRE(oblique.origin + oblique.direction * 128.125 != vm::vec3d{32, 32, 64});
+    const auto actual = sourcePropGroundSupport(map, oblique, bounds);
+    REQUIRE(actual);
+    CHECK(actual->position == vm::vec3d{32, 32, 72.125});
+    CHECK(actual->distance == 128);
+  }
+  SECTION("whole quad rather than its AABB")
+  {
+    authority();
+    if (trapezoid)
+    {
+      // x=92 lies in [0,96], but at y=32 the right edge is x=80.
+      const auto edgeRay = vm::ray3d{{76, 32, 192.125}, {0, 0, -1}};
+      REQUIRE(sourcePropGroundSupport(map, edgeRay, vm::bbox3d{1}));
+      CHECK_FALSE(sourcePropGroundSupport(map, edgeRay, vm::bbox3d{16}));
+    }
+    else
+    {
+      // 37.25-degree square AABB contains [2,62]^2, but its quad does not.
+      const auto domain = *vm::bbox3d::build(mesh.basePositions());
+      REQUIRE(domain.min.x() < 2);
+      REQUIRE(domain.max.x() > 62);
+      REQUIRE(domain.min.y() < 2);
+      REQUIRE(domain.max.y() > 62);
+      CHECK_FALSE(sourcePropGroundSupport(map, ray, vm::bbox3d{30}));
+    }
+  }
+  SECTION("translation preserves native lineage but changes full copied proof")
+  {
+    selectNodes(map, {&node});
+    REQUIRE(translateSelection(map, {1, -1, 0}));
+    authority();
+    const auto moved = sourcePropGroundSupport(map, ray, bounds);
+    REQUIRE(moved);
+    CHECK(moved->position == support->position);
+    CHECK(moved->distance == support->distance);
+    CHECK(*moved != *support);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+    map.redoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == moved);
+  }
+  SECTION("translated hull correspondence is not exact mesh equality")
+  {
+    const auto residual = GENERATE(0x1p-30, 0.125);
+    selectNodes(map, {&node});
+    REQUIRE(translateSelection(map, {1, -1, 0}));
+    const auto good = node.brush();
+    const auto cap = good.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(cap);
+    const auto native = *good.face(*cap).sourceDisplacement();
+    auto candidate = good;
+    const auto shifted =
+      native.rigidlyTransformed(vm::translation_matrix(vm::vec3d{residual, 0, 0}));
+    REQUIRE(shifted.positions() != native.positions());
+    candidate.face(*cap).setSourceDisplacement(shifted);
+    node.setBrush(candidate);
+    const auto admitted =
+      map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *cap);
+    // Existing hull correspondence uses its existing tolerance after motion.
+    // Ground proves the actual shifted grid, not exact hull/save equivalence.
+    CHECK(bool(admitted) == (residual == 0x1p-30));
+    const auto current = sourcePropGroundSupport(map, ray, bounds);
+    if (residual == 0x1p-30)
+    {
+      REQUIRE(current);
+      CHECK(current->position == support->position);
+      CHECK(current->displacement == shifted);
+      CHECK(*current != *support);
+    }
+    else
+      CHECK_FALSE(current);
+    node.setBrush(good);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  SECTION("same pose alpha and off ray geometry invalidate full copied proof")
+  {
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(setSourceDisplacementAlpha(map, 0, 0, 123));
+    const auto alpha = sourcePropGroundSupport(map, ray, bounds);
+    REQUIRE(alpha);
+    CHECK(alpha->position == support->position);
+    CHECK(alpha->distance == support->distance);
+    CHECK(*alpha != *support);
+    REQUIRE(setSourceDisplacementDistance(map, 0, 0, -0.875));
+    const auto changed = sourcePropGroundSupport(map, ray, bounds);
+    REQUIRE(changed);
+    CHECK(changed->position == support->position);
+    CHECK(changed->distance == support->distance);
+    CHECK(*changed != *alpha);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == alpha);
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  SECTION("independent off ray interior peak excludes a larger distant peak")
+  {
+    if (trapezoid)
+    {
+      selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+      REQUIRE(setSourceDisplacementDistance(map, size / 2, size / 2, 16.125));
+      REQUIRE(setSourceDisplacementDistance(map, size - 1, size - 1, 64.125));
+      const auto& current = *node.brush().face(*top).sourceDisplacement();
+      REQUIRE(
+        current.positions()[(size / 2) * size + size / 2] == vm::vec3d{40, 32, 80.125});
+      REQUIRE(current.positions().back() == vm::vec3d{96, 64, 128.125});
+      // Only triangles in y>=48 touch the larger peak, outside B's y<=40.
+      // B contains the off-ray native (40,32) peak; all other intersecting
+      // vertices are <=80.125, so true M=80.125 independently of Ground.
+      const auto wide = vm::bbox3d{{-16, -8, -8}, {16, 8, 16}};
+      const auto peak = sourcePropGroundSupport(map, ray, wide);
+      REQUIRE(peak);
+      CHECK(peak->position.z() >= 88.125);
+      CHECK(peak->position.z() <= 88.125 + 0x1p-20);
+      CHECK(peak->position.z() < 136.125);
+    }
+  }
+  SECTION("lateral and folded native samples refuse with original authority")
+  {
+    const auto fold = GENERATE(false, true);
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    REQUIRE(setSourceDisplacementOffset(
+      map, 0, 0, fold ? vm::vec3d{128, 128, 0} : vm::vec3d{0.125, 0, 0}));
+    authority();
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  SECTION("whole hull sibling and mesh-only discrepancies cannot borrow a top")
+  {
+    const auto kind = GENERATE(0, 1, 2);
+    const auto good = node.brush();
+    auto candidate = good;
+    if (kind == 0)
+      candidate.face((*top + 1) % candidate.faceCount()).setSourceDisplacement(mesh);
+    else if (kind == 1)
+      candidate.face(*top).setSourceDisplacement(
+        mesh.rigidlyTransformed(vm::translation_matrix(vm::vec3d{0.125, 0, 0})));
+    else
+    {
+      // Keep the selected cap fixed, but move the bottom and lateral siblings.
+      candidate.face(*top).setSourceDisplacement(std::nullopt);
+      auto frame = vm::mat4x4d::identity();
+      frame[2][2] = 0.5;
+      frame[3][2] = 32;
+      REQUIRE(candidate.transform(map.worldBounds(), frame, false).is_success());
+      const auto cap = candidate.findFace(vm::vec3d{0, 0, 1});
+      REQUIRE(cap);
+      candidate.face(*cap).setSourceDisplacement(mesh);
+      REQUIRE(candidate.bounds().min.z() != good.bounds().min.z());
+    }
+    node.setBrush(candidate);
+    const auto cap = node.brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(cap);
+    CHECK_FALSE(
+      map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *cap));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    node.setBrush(good);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  SECTION("native copied terrain and generic nearer obstruction do not gain permission")
+  {
+    const auto copied = GENERATE(false, true);
+    if (copied)
+    {
+      selectNodes(map, {&node});
+      duplicateSelectedNodes(map);
+      REQUIRE(map.selection().brushes.size() == 1);
+      auto* duplicate = map.selection().brushes.front();
+      REQUIRE(duplicate != &node);
+      REQUIRE(translateSelection(map, {0, 0, 32}));
+      const auto cap = duplicate->brush().findFace(vm::vec3d{0, 0, 1});
+      REQUIRE(cap);
+      CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+        *duplicate, *cap));
+    }
+    else
+    {
+      auto bare = node.brush();
+      for (auto& face : bare.faces())
+      {
+        face.setSourceDisplacement(std::nullopt);
+        face.setFilePosition(0, 0);
+      }
+      REQUIRE(bare
+                .transform(
+                  map.worldBounds(), vm::translation_matrix(vm::vec3d{0, 0, 32}), false)
+                .is_success());
+      auto* obstruction = new BrushNode{std::move(bare)};
+      REQUIRE_FALSE(
+        addNodes(map, {{map.worldNode().defaultLayer(), {obstruction}}}).empty());
+    }
+    auto picks = PickResult::byDistance();
+    pick(map, ray, picks);
+    const auto nearest = hitToFaceHandle(picks.first(HitFilters::any()));
+    REQUIRE(nearest);
+    REQUIRE(&nearest->node() != &node);
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+  }
+  SECTION("native terrain CSG and clip stay refused without mutation")
+  {
+    selectNodes(map, {&node});
+    const auto before = map.vmfScene()->serialize(map.worldNode());
+    const auto beforeCount = map.modificationCount();
+    const auto beforeUndo = map.undoCommandName();
+    CHECK_FALSE(csgHollow(map));
+    CHECK_FALSE(clipBrushes(map, {&node}, {{{32, 0, 0}, {32, 0, 64}, {32, 64, 0}}}));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == before);
+    CHECK(map.modificationCount() == beforeCount);
+    CHECK(map.undoCommandName() == beforeUndo);
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  SECTION("further yaw tilt and typed scale do not gain loaded authority")
+  {
+    const auto kind = GENERATE(0, 1, 2, 3, 4, 5);
+    selectNodes(map, {&node});
+    if (kind < 4)
+      REQUIRE(rotateSelection(
+        map,
+        {32, 32, 0},
+        kind == 3 ? vm::vec3d{1, 0, 0} : vm::vec3d{0, 0, 1},
+        vm::to_radians(
+          kind == 0   ? 90.0
+          : kind == 1 ? 11.5
+                      : 0.00000001)));
+    else
+    {
+      const auto beforeScale = map.vmfScene()->serialize(map.worldNode());
+      const auto factor = kind == 4 ? 2.0 : 0x1.0000000000001p+0;
+      if (!scaleSelection(map, {0, 0, 0}, {factor, factor, factor}))
+      {
+        // The public transform can reject tiny scale before publishing a frame.
+        REQUIRE(kind == 5);
+        CHECK(map.vmfScene()->serialize(map.worldNode()) == beforeScale);
+        CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+        CHECK(readBinary(input) == source);
+        CHECK(readBinary(saved) == savedBytes);
+        return;
+      }
+    }
+    const auto current = node.brush().findFace(vm::vec3d{0, 0, 1});
+    if (current)
+      CHECK_FALSE(map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(
+        node, *current));
+    CHECK_FALSE(sourcePropGroundSupport(map, ray, bounds));
+    map.undoCommand();
+    CHECK(sourcePropGroundSupport(map, ray, bounds) == support);
+  }
+  CHECK(readBinary(input) == source);
+  CHECK(readBinary(saved) == savedBytes);
+}
+
+TEST_CASE(
+  "VmfMap loaded convex Ground native metadata and power refusals",
+  "[vmf][SourcePropLoadedConvexGround]")
+{
+  const auto kind = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+  CAPTURE(kind);
+  const auto power = kind == 8 ? size_t{5} : kind == 9 ? size_t{6} : size_t{2};
+  auto source = std::string{"versioninfo { formatversion 100 }\n"}
+                + test::displacementBrushFixture(power);
+  const auto replace = [&](const std::string& oldText, const std::string& newText) {
+    const auto at = source.find(oldText);
+    REQUIRE(at != std::string::npos);
+    source.replace(at, oldText.size(), newText);
+  };
+  replace("(64 0 0) (64 0 64) (64 64 0)", "(64 0 0) (64 0 64) (96 64 0)");
+  if (kind == 1)
+    replace("triangle_tags {", "flags 1 triangle_tags {");
+  if (kind == 2)
+    replace(
+      "triangle_tags {",
+      "allowed_verts { 10 \"0 -1 -1 -1 -1 -1 -1 -1 -1 -1\" } triangle_tags {");
+  if (kind == 3)
+    replace("triangle_tags {\nrow0 \"0 ", "triangle_tags {\nrow0 \"1 ");
+  if (kind == 4)
+    replace("triangle_tags {", "future_surface 1 triangle_tags {");
+  if (kind == 5)
+    replace(
+      "alphas { // keep original row spelling\nrow0",
+      "alphas { // keep original row spelling\nrow9");
+  if (kind == 6)
+    replace("dispinfo {", "point_data { numpts 4 point0 \"0 0 64\" } dispinfo {");
+  if (kind == 7)
+    replace("triangle_tags {", "offset_normals { row0 \"bad\" } triangle_tags {");
+  if (kind == 10)
+    replace("formatversion 100", "formatversion 101");
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "convex-metadata.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  if (kind == 5)
+  {
+    // This malformed alpha row is refused by native loading itself. Use its
+    // public Result API, not MapFixture::load's successful-load contract. This
+    // is an upstream refusal, not evidence of a live Ground branch being reached.
+    auto loaderFixture = MapFixture{};
+    auto& loaderContext = loaderFixture.create();
+    const auto loaded = Map::loadMap(
+      {},
+      DefaultGameInfo,
+      DefaultGameInfo.gamePathPreference.defaultValue,
+      MapFormat::SourceVMF,
+      vm::bbox3d{4096},
+      input,
+      loaderContext.taskManager(),
+      loaderContext.resourceManager(),
+      loaderContext.logger());
+    REQUIRE(loaded.is_error());
+    CHECK(readBinary(input) == source);
+    return;
+  }
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  REQUIRE(node.brush().face(*top).sourceDisplacement());
+  const auto count = map.modificationCount();
+  const auto undo = map.undoCommandName();
+  const auto ray = vm::ray3d{{32, 32, 192}, {0, 0, -1}};
+  const auto result = sourcePropGroundSupport(map, ray, vm::bbox3d{8});
+  if (kind == 0 && source_prop_ground_math::compiledForAuditedPlatform())
+  {
+    REQUIRE(
+      map.vmfScene()->registeredTranslatedOriginalDisplacementGroundBinding(node, *top));
+    REQUIRE(result);
+    CHECK(result->position == vm::vec3d{32, 32, 72});
+  }
+  else
+    CHECK_FALSE(result);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  CHECK(map.modificationCount() == count);
+  CHECK(map.undoCommandName() == undo);
+  CHECK(readBinary(input) == source);
+}
+
+TEST_CASE(
+  "VmfMap world Z Ground actual dyadic native edge Fraction oracle",
+  "[vmf][SourcePropWorldZGround]")
+{
+  const auto power = GENERATE(size_t{2}, size_t{3}, size_t{4});
+  const auto lockUv = GENERATE(false, true);
+  const auto oldPlanes = std::array<std::string, 6>{
+    "(0 0 0) (0 64 0) (0 0 64)",
+    "(64 0 0) (64 0 64) (64 64 0)",
+    "(0 0 0) (0 0 64) (64 0 0)",
+    "(0 64 0) (64 64 0) (0 64 64)",
+    "(0 0 0) (64 0 0) (0 64 0)",
+    "(0 0 64) (0 64 64) (64 0 64)"};
+  const auto planes = std::array<std::string, 6>{
+    "(0 0 0) (0 80 0) (0 0 64)",
+    "(160 0 0) (160 0 64) (160 80 0)",
+    "(0 0 0) (0 0 64) (160 0 0)",
+    "(0 80 0) (160 80 0) (0 80 64)",
+    "(0 0 0) (160 0 0) (0 80 0)",
+    "(0 0 64) (0 80 64) (160 0 64)"};
+  auto source = test::displacementBrushFixture(power);
+  for (size_t i = 0; i < planes.size(); ++i)
+  {
+    const auto at = source.find(oldPlanes[i]);
+    REQUIRE(at != std::string::npos);
+    source.replace(at, oldPlanes[i].size(), planes[i]);
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "edge.vmf";
+  std::filesystem::create_directories(input.parent_path());
+  writeBinary(input, source);
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(
+    input,
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}});
+  map.setIsCommandCollationEnabled(false);
+  auto& node = creationBrush(map);
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto binding = node.brush().face(*top).lineNumber();
+  const auto size = (size_t{1} << power) + 1;
+  {
+    auto transaction = Transaction{map, "Paint independent edge native profile"};
+    selectBrushFaces(map, {BrushFaceHandle{node, *top}});
+    for (size_t y = 0; y < size; ++y)
+      for (size_t x = 0; x < size; ++x)
+        REQUIRE(setSourceDisplacementDistance(
+          map, y, x, y == size / 2 && x == size / 2 ? 32.125 : 0.125));
+    REQUIRE(transaction.commit());
+  }
+  // Public native rigid transform, not a synthetic kernel mesh or private field.
+  auto frame = vm::mat4x4d::identity();
+  frame[0][0] = frame[1][1] = 0.6;
+  frame[0][1] = 0.8;
+  frame[1][0] = -0.8;
+  frame[3][0] = 200;
+  frame[3][1] = 100;
+  auto candidate = node.brush();
+  REQUIRE(
+    candidate
+      .transform(map.worldBounds(), frame, lockUv, SourceTransformPolicy::ProperRotation)
+      .is_success());
+  node.setBrush(candidate);
+  const auto currentTop = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(currentTop);
+  REQUIRE(node.brush().face(*currentTop).lineNumber() == binding);
+  REQUIRE(
+    map.vmfScene()->registeredWorldZOriginalDisplacementGroundBinding(node, *currentTop));
+  const auto& mesh = *node.brush().face(*currentTop).sourceDisplacement();
+  // Check EVERY actual native sample before using the independent rational oracle.
+  for (size_t y = 0; y < size; ++y)
+    for (size_t x = 0; x < size; ++x)
+    {
+      const auto u = double(x) / double(size - 1);
+      const auto v = double(y) / double(size - 1);
+      const auto base = vm::vec3d{200 + 96 * u - 64 * v, 100 + 128 * u + 48 * v, 64};
+      REQUIRE(mesh.basePositions()[y * size + x] == base);
+      REQUIRE(
+        mesh.positions()[y * size + x]
+        == base + vm::vec3d{0, 0, y == size / 2 && x == size / 2 ? 32.125 : 0.125});
+    }
+  const auto bytes = map.vmfScene()->serialize(map.worldNode());
+  // Exercise the ORIGINAL exact [222,230]x[190,192] footprint at every power.
+  // In power3 the certified t=6/12 crossing now keeps its true y=190 equality.
+  const auto ray = vm::ray3d{{226, 191, 256}, {0, 0, -1}};
+  const auto bounds = vm::bbox3d{{-4, -1, -8}, {4, 1, 16}};
+  const auto result = sourcePropGroundSupport(map, ray, bounds);
+  if (!source_prop_ground_math::compiledForAuditedPlatform())
+  {
+    CHECK_FALSE(result);
+    return;
+  }
+  REQUIRE(result);
+  // Fraction enumeration over all native triangle/box-edge candidates, not
+  // Ground itself. Power2 max=(222,191,3653/40), true origin=3973/40.
+  // Power3 max=3461/40, origin=3781/40; same original target, no substitute B.
+  constexpr std::array originCeil = {
+    0x1.8d4cccccccccdp+6, 0x1.7a1999999999ap+6, 0x1.53b3333333334p+6};
+  constexpr std::array budgetFloor = {
+    0x1.8d4ccd0ccccccp+6, 0x1.7a1999d999999p+6, 0x1.53b3337333333p+6};
+  CHECK(result->position.x() == 226.0);
+  CHECK(result->position.y() == 191);
+  CHECK(result->position.z() >= originCeil[power - 2]);
+  CHECK(result->position.z() <= budgetFloor[power - 2]);
+  CHECK(result->position.z() < 104.125); // Not global-peak fallback.
+  if (power == 3)
+  {
+    // Keep the old nearby target as an EXTRA control with exact symmetric
+    // centering: rayX225.5 +/-3.5 gives [222,229], with the same true maximum.
+    const auto nearby = sourcePropGroundSupport(
+      map,
+      vm::ray3d{{225.5, 191, 256}, {0, 0, -1}},
+      vm::bbox3d{{-3.5, -1, -8}, {3.5, 1, 16}});
+    REQUIRE(nearby);
+    CHECK(nearby->position.x() == 225.5);
+    CHECK(nearby->position.y() == 191);
+    CHECK(nearby->position.z() >= originCeil[power - 2]);
+    CHECK(nearby->position.z() <= budgetFloor[power - 2]);
+    CHECK(nearby->position.z() < 104.125);
+  }
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+  CHECK(readBinary(input) == source);
+}
+namespace
+{
+std::string nativeCubeSolid(const size_t id, const int x0)
+{
+  const auto x1 = std::to_string(x0 + 64);
+  const auto x = std::to_string(x0);
+  const auto planes = std::array<std::string, 6>{
+    "(" + x + " 0 0) (" + x + " 64 0) (" + x + " 0 64)",
+    "(" + x1 + " 0 0) (" + x1 + " 0 64) (" + x1 + " 64 0)",
+    "(" + x + " 0 0) (" + x + " 0 64) (" + x1 + " 0 0)",
+    "(" + x + " 64 0) (" + x1 + " 64 0) (" + x + " 64 64)",
+    "(" + x + " 0 0) (" + x1 + " 0 0) (" + x + " 64 0)",
+    "(" + x + " 0 64) (" + x + " 64 64) (" + x1 + " 0 64)"};
+  auto bytes = "solid { \"id\" \"" + std::to_string(id) + "\"\r\n";
+  for (size_t i = 0; i < planes.size(); ++i)
+  {
+    bytes += "side { \"id\" \"" + std::to_string(id + 1 + i) + "\" \"plane\" \""
+             + planes[i]
+             + "\" \"material\" \"synthetic/detail\""
+               " \"uaxis\" \"[1 0 0 0] 0.25\" \"vaxis\" \"[0 -1 0 0] 0.25\""
+               " \"rotation\" \"0\" \"lightmapscale\" \"16\""
+               " \"smoothing_groups\" \"0\" }\r\n";
+  }
+  return bytes + "editor { \"color\" \"0 180 0\" } }\r\n";
+}
+
+// Authored world ramp plus a func_detail owning one or two plain solids.
+std::string nativeDetailMap(const bool twoSolids)
+{
+  auto bytes = nativeRamp(false);
+  bytes += "entity { \"id\" \"20\" \"classname\" \"func_detail\"\r\n"
+           + nativeCubeSolid(21, 128) + (twoSolids ? nativeCubeSolid(28, 256) : "")
+           + "editor { \"color\" \"0 180 0\" } }\r\n";
+  return bytes;
+}
+
+class StructuralCallback : public TagMatcherCallback
+{
+public:
+  size_t selectOption(const std::vector<std::string>&) override { return 0; }
+};
+
+BrushNode& brushWithSolidId(Map& map, const std::string& id)
+{
+  auto* found = static_cast<BrushNode*>(nullptr);
+  const auto visit = [&](const auto& self, Node& node) -> void {
+    if (
+      auto* brush = dynamic_cast<BrushNode*>(&node);
+      brush && map.vmfScene()->nativeId(*brush) == id)
+    {
+      found = brush;
+    }
+    for (auto* child : node.children())
+    {
+      self(self, *child);
+    }
+  };
+  visit(visit, map.worldNode());
+  REQUIRE(found);
+  return *found;
+}
+} // namespace
+
+TEST_CASE("VmfMap snap vertices edits native brushes", "[vmf]")
+{
+  using Case = std::tuple<std::string, double>;
+  const auto [shape, snapTo] =
+    GENERATE(Case{"fractional", 1.0}, Case{"twisted", 1.0}, Case{"twisted", 16.0});
+  CAPTURE(shape, snapTo);
+  auto original = nativeRamp(shape == "fractional");
+  if (shape == "twisted")
+  {
+    // Rounding these four top vertices leaves them non-coplanar at grid 1, so the
+    // snapped top face splits and the edit must allocate a fresh native side.
+    const auto from = std::string{"(0 0 32) (0 64 32) (64 0 64)"};
+    original.replace(
+      original.find(from), from.size(), "(0 0 40.4) (0 64 45.6) (64 0 50.6)");
+  }
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native snap input.vmf";
+  writeBinary(input, original);
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& node = ramp(map);
+  selectNodes(map, {&node});
+  REQUIRE(snapVertices(map, snapTo));
+  // The saved plane points are exact; vertices are re-derived from those planes.
+  const auto snapped = [&](const Brush& brush) {
+    const auto onGrid = [&](const vm::vec3d& p, const double tolerance) {
+      return vm::squared_length(p - snapTo * vm::round(p / snapTo))
+             <= tolerance * tolerance;
+    };
+    return std::ranges::all_of(
+             brush.faces(),
+             [&](const auto& face) {
+               return std::ranges::all_of(
+                 face.points(), [&](const auto& p) { return onGrid(p, 0.0); });
+             })
+           && std::ranges::all_of(
+             brush.vertexPositions(), [&](const auto& v) { return onGrid(v, 1e-9); });
+  };
+  CHECK(snapped(node.brush()));
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  REQUIRE(edited != original);
+  CHECK(nativeFragment(edited, "9") == nativeFragment(original, "9"));
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  const auto output = env.dir() / "native snap edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  CHECK(snapped(ramp(reopened).brush()));
+  CHECK(readBinary(input) == original);
+}
+
+TEST_CASE("VmfMap make structural returns brush entity solids to world", "[vmf]")
+{
+  const auto twoSolids = GENERATE(false, true);
+  CAPTURE(twoSolids);
+  const auto original = nativeDetailMap(twoSolids);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native structural input.vmf";
+  writeBinary(input, original);
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& detail = brushWithSolidId(map, "21");
+  REQUIRE(dynamic_cast<EntityNode*>(detail.parent()));
+  const auto before = detail.brush();
+  selectNodes(map, {&detail});
+  REQUIRE(canMakeStructural(map, map.selection().nodes));
+  auto callback = StructuralCallback{};
+  REQUIRE(makeStructural(map, map.selection().nodes, callback));
+  CHECK(detail.parent() == map.worldNode().defaultLayer());
+  CHECK(detail.brush() == before);
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  const auto document = VmfDocument::parse(edited);
+  // Same solid and side identities, now owned by world; the emptied owner is gone.
+  const auto moved = nativeFragment(edited, "21");
+  CHECK(moved.find("\"id\" \"22\"") != std::string::npos);
+  CHECK(moved.find("\"id\" \"27\"") != std::string::npos);
+  const auto world = nativeFragment(edited, "1");
+  CHECK(world.find(moved) != std::string::npos);
+  CHECK((edited.find("func_detail") != std::string::npos) == twoSolids);
+  if (twoSolids)
+  {
+    CHECK(nativeFragment(edited, "20").find("\"id\" \"28\"") != std::string::npos);
+    CHECK(nativeFragment(edited, "20").find("\"id\" \"21\"") == std::string::npos);
+  }
+  CHECK(nativeFragment(edited, "9") == nativeFragment(original, "9"));
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  const auto output = env.dir() / "native structural edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  auto& reloaded = brushWithSolidId(reopened, "21");
+  CHECK(reloaded.parent() == reopened.worldNode().defaultLayer());
+  selectNodes(reopened, {&reloaded});
+  REQUIRE(translateSelection(reopened, {1, 2, 3}));
+  CHECK(readBinary(input) == original);
+}
+TEST_CASE("VmfMap make structural keeps entity solid polygon caches", "[vmf]")
+{
+  const auto indexed = GENERATE(false, true);
+  const auto whole = GENERATE(false, true);
+  CAPTURE(indexed, whole);
+  const auto polygon =
+    indexed
+      ? std::
+          string{R"(point_data { numpts 4 point "2 64.00 64 64" point "0 0.00 0 64" point "3 64 0 64" point "1 0 64 64" })"}
+      : std::string{
+          R"(vertices_plus { v "64.00 64 64" v "64 0 64" v "0.00 0 64" v "0 64 64" })"};
+  const auto original = nativePolygonEntity(polygon);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "cached owner.vmf";
+  writeBinary(input, original);
+  const auto config =
+    MapFixtureConfig{.mapFormat = MapFormat::SourceVMF, .worldBounds = vm::bbox3d{4096}};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& owner = nativeNode(map, "10");
+  REQUIRE(owner.childCount() == 2);
+  const auto children = owner.children();
+  auto toMove = whole ? children : std::vector<Node*>{children.front()};
+  deselectAll(map);
+  selectNodes(map, toMove);
+  auto callback = StructuralCallback{};
+  REQUIRE(makeStructural(map, map.selection().nodes, callback));
+  for (const auto* node : toMove)
+  {
+    CHECK(node->parent() == map.worldNode().defaultLayer());
+  }
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  CHECK((edited.find("func_detail") == std::string::npos) == whole);
+  const auto cache = std::string{indexed ? "point_data" : "vertices_plus"};
+  const auto world = nativeFragment(edited, "1");
+  for (const auto* node : toMove)
+  {
+    const auto moved = nativeFragment(edited, map.vmfScene()->nativeId(*node));
+    CHECK(world.find(moved) != std::string::npos);
+    CHECK(moved.find(cache) != std::string::npos);
+  }
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  const auto output = env.dir() / "cached structural.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  deselectAll(reopened);
+  selectNodes(reopened, reopened.worldNode().defaultLayer()->children());
+  REQUIRE(translateSelection(reopened, {1, 2, 3}));
+  CHECK(readBinary(input) == original);
+}
+TEST_CASE(
+  "VmfMap make structural returns in-session brush entity solids to world", "[vmf]")
+{
+  const auto duplicated = GENERATE(false, true);
+  CAPTURE(duplicated);
+  const auto original = nativeDetailMap(false);
+  auto env = fs::TestEnvironment{};
+  const auto input = env.dir() / "native session structural input.vmf";
+  writeBinary(input, original);
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(input, config);
+  auto& detail = brushWithSolidId(map, "21");
+  auto* owner = detail.parent();
+  auto* session = static_cast<Node*>(nullptr);
+  if (duplicated)
+  {
+    // A duplicated child gets a fresh copy of its owner entity.
+    selectNodes(map, {&detail});
+    duplicateSelectedNodes(map);
+    session = map.selection().nodes.front();
+    REQUIRE(session->parent() != owner);
+  }
+  else
+  {
+    // As the Surf Ramp Builder does: a fresh brush added to the existing owner.
+    auto brush = detail.brush();
+    REQUIRE(
+      brush
+        .transform(map.worldBounds(), vm::translation_matrix(vm::vec3d{0, 128, 0}), false)
+        .is_success());
+    auto fresh = std::make_unique<BrushNode>(std::move(brush));
+    for (const auto& face : fresh->brush().faces())
+    {
+      face.setFilePosition(0, 0);
+    }
+    const auto added = addNodes(map, {{owner, {fresh.release()}}});
+    REQUIRE(added.size() == 1);
+    session = added.front();
+    REQUIRE(session->parent() == owner);
+  }
+  const auto withSession = map.vmfScene()->serialize(map.worldNode());
+  const auto sessionId = map.vmfScene()->nativeId(*session);
+  deselectAll(map);
+  selectNodes(map, {session});
+  auto callback = StructuralCallback{};
+  REQUIRE(makeStructural(map, map.selection().nodes, callback));
+  CHECK(session->parent() == map.worldNode().defaultLayer());
+  const auto edited = map.vmfScene()->serialize(map.worldNode());
+  const auto world = nativeFragment(edited, "1");
+  CHECK(world.find(nativeFragment(edited, sessionId)) != std::string::npos);
+  // The original func_detail keeps its own solid either way.
+  CHECK(nativeFragment(edited, "20").find("\"id\" \"21\"") != std::string::npos);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == withSession);
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
+  const auto output = env.dir() / "native session structural edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  CHECK(
+    brushWithSolidId(reopened, sessionId).parent()
+    == reopened.worldNode().defaultLayer());
+  CHECK(readBinary(input) == original);
+}
 } // namespace tb::mdl

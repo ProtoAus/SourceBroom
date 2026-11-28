@@ -26,6 +26,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QShortcut>
 #include <QSortFilterProxyModel>
 #include <QTableView>
@@ -35,6 +36,8 @@
 #include "base/Macros.h"
 #include "mdl/EntityNodeBase.h" // IWYU pragma: keep
 #include "mdl/Map.h"
+#include "mdl/CommandProcessor.h"
+#include "mdl/Map_SourceProps.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Groups.h"
 #include "mdl/Node.h"
@@ -46,6 +49,7 @@
 #include "ui/EntityPropertyModel.h"
 #include "ui/EntityPropertyTable.h"
 #include "ui/MapDocument.h"
+#include "ui/MapWindow.h"
 #include "ui/MiniToolBarLayout.h"
 #include "ui/ViewConstants.h"
 
@@ -230,9 +234,132 @@ protected:
   }
 };
 
+namespace
+{
+class ModelPropertyTable : public EntityPropertyTable
+{
+  std::function<bool(const QModelIndex&)> m_isModel;
+  std::function<void()> m_open;
+  std::function<void(bool)> m_choose;
+  bool m_skipRelease = false;
+
+public:
+  ModelPropertyTable(
+    std::function<bool(const QModelIndex&)> isModel,
+    std::function<void()> open,
+    std::function<void(bool)> choose)
+    : m_isModel{std::move(isModel)}
+    , m_open{std::move(open)}
+    , m_choose{std::move(choose)}
+  {
+  }
+
+protected:
+  void mousePressEvent(QMouseEvent* event) override
+  {
+    m_skipRelease = false;
+    EntityPropertyTable::mousePressEvent(event);
+    if (event->button() == Qt::LeftButton)
+    {
+      m_choose(indexAt(event->pos()).isValid());
+    }
+  }
+  void keyPressEvent(QKeyEvent* event) override
+  {
+    EntityPropertyTable::keyPressEvent(event);
+    switch (event->key())
+    {
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Home:
+    case Qt::Key_End:
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab:
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+      m_choose(true);
+      break;
+    case Qt::Key_Escape:
+      m_choose(false);
+      break;
+    default:
+      break;
+    }
+  }
+  void mouseDoubleClickEvent(QMouseEvent* event) override
+  {
+    if (
+      event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier
+      && m_isModel(indexAt(event->pos())))
+    {
+      m_skipRelease = true;
+      setCurrentIndex(indexAt(event->pos()));
+      m_open();
+      event->accept();
+      return;
+    }
+    EntityPropertyTable::mouseDoubleClickEvent(event);
+  }
+  void mouseReleaseEvent(QMouseEvent* event) override
+  {
+    if (m_skipRelease || m_isModel(indexAt(event->pos())))
+    {
+      m_skipRelease = false;
+      QTableView::mouseReleaseEvent(event); // Select, but do not start inline editing.
+      return;
+    }
+    EntityPropertyTable::mouseReleaseEvent(event);
+  }
+};
+} // namespace
+
 void EntityPropertyGrid::createGui()
 {
-  m_table = new EntityPropertyTable{};
+  m_table = new ModelPropertyTable{
+    [this](const QModelIndex& index) {
+      if (
+        !index.isValid() || index.column() == EntityPropertyModel::ColumnProtected
+        || !m_document.map().isCurrentDocumentStateObservable())
+      {
+        return false;
+      }
+      const auto source = m_proxyModel->mapToSource(index);
+      return m_model->propertyKey(source.row()) == "model"
+             && mdl::selectedSourceProp(m_document.map());
+    },
+    [this] {
+      const auto generation = m_document.mapGeneration();
+      const auto transaction =
+        m_document.map().commandProcessor().transactionGeneration();
+      const auto* target = mdl::selectedSourceProp(m_document.map());
+      QTimer::singleShot(0, this, [this, generation, transaction, target] {
+        if (
+          generation == m_document.mapGeneration() && selectedRowName() == "model"
+          && transaction == m_document.map().commandProcessor().transactionGeneration()
+          && target && target == mdl::selectedSourceProp(m_document.map()))
+        {
+          if (auto* owner = qobject_cast<MapWindow*>(window()))
+          {
+            owner->browseSourceProps();
+          }
+        }
+      });
+    },
+    [this](const bool arm) {
+      ++m_propertySelectionGeneration;
+      if (arm)
+      {
+        emit propertySelectionRequested();
+      }
+      else
+      {
+        m_document.setEntityDirectionProperty({});
+      }
+    }};
 
   m_model = new EntityPropertyModel{m_document, this};
 

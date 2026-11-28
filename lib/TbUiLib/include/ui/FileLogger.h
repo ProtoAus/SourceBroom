@@ -38,6 +38,10 @@ public:
   explicit FileLogger(const std::filesystem::path& filePath);
 
   static FileLogger& instance();
+  // Closes the log of instance(), if one was opened; later messages are dropped. For a
+  // process that must remove the log's directory before it exits: instance() lives
+  // until after main returns, and Windows cannot remove a directory with an open file.
+  static void closeInstance();
 
 private:
   void doLog(LogLevel level, std::string_view message) override;

@@ -112,6 +112,59 @@ TEST_CASE("VmfDocument preserves original bytes and raw token contents", "[vmf]"
   CHECK(document.tokenContents(*document.entries()[4].value).empty());
 }
 
+TEST_CASE("VmfDocument decoded key views retain immutable provenance", "[vmf]")
+{
+  const auto source = std::string{R"vmf(world {
+    "plain" "1"
+    "slash\\key" "2"
+    "quote\"key" "3"
+    "unknown\n\t\r" "4"
+    "" "5"
+    bare\key "6"
+    "OnTrigger" "first"
+    "OnTrigger" "second"
+  })vmf"};
+  auto document = VmfDocument::parse(source);
+  const auto expected = std::array<std::string, 9>{
+    "world",
+    "plain",
+    R"(slash\key)",
+    "quote\"key",
+    R"(unknown\n\t\r)",
+    "",
+    R"(bare\key)",
+    "OnTrigger",
+    "OnTrigger"};
+  const auto check = [&](const VmfDocument& d) {
+    REQUIRE(d.entries().size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+      CHECK(d.decodedKey(i) == expected[i]);
+      CHECK(d.decodedKey(i).data() == d.decodedKey(i).data());
+    }
+    CHECK(d.serialize() == source);
+    CHECK_THROWS_AS(d.decodedKey(d.entries().size()), std::out_of_range);
+  };
+  check(document);
+  // Ordinary names borrow the immutable source rather than allocating per lookup.
+  CHECK(
+    document.decodedKey(1).data()
+    == document.tokenContents(document.entries()[1].key).data());
+  auto copy = document;
+  document = VmfDocument::parse("other { key value }");
+  check(copy);
+  auto moved = std::move(copy);
+  check(moved);
+  auto assigned = VmfDocument::parse("old { \"other\\\\name\" value }");
+  assigned = std::move(moved);
+  check(assigned);
+  const auto rename =
+    std::array{VmfStructuralEdit{VmfStructuralEdit::Type::Key, 2, "\"new\\\"key\""}};
+  const auto saved = assigned.serialize({}, rename);
+  CHECK(VmfDocument::parse(saved).decodedKey(2) == "new\"key");
+  check(assigned);
+}
+
 TEST_CASE("VmfDocument edits only the selected value tokens", "[vmf]")
 {
   const auto source = std::string{R"vmf(// preserve formatting

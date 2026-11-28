@@ -604,6 +604,99 @@ double seamMean(std::vector<double> values)
 }
 } // namespace
 
+SourceDisplacement SourceDisplacement::create(
+  const std::vector<vm::vec3d>& corners,
+  const vm::vec3d& faceNormal,
+  const vm::bbox3d& worldBounds,
+  const size_t power)
+{
+  if (power < 2 || power > 4 || corners.size() != 4)
+  {
+    invalid(0, "creation requires a quad and power 2, 3 or 4");
+  }
+  for (size_t i = 0; i < 4; ++i)
+  {
+    const auto& point = corners[i];
+    for (size_t axis = 0; axis < 3; ++axis)
+    {
+      if (
+        !std::isfinite(worldBounds.min[axis]) || !std::isfinite(worldBounds.max[axis])
+        || !std::isfinite(point[axis]) || !std::isfinite(faceNormal[axis])
+        || point[axis] < worldBounds.min[axis] || point[axis] > worldBounds.max[axis])
+      {
+        invalid(0, "creation base outside finite world bounds");
+      }
+    }
+    const auto edge = corners[(i + 1) % 4] - point;
+    const auto next = corners[(i + 2) % 4] - corners[(i + 1) % 4];
+    if (
+      vm::dot(vm::cross(edge, next), faceNormal) <= 0
+      || std::abs(vm::dot(point - corners[0], faceNormal)) > TransformEpsilon)
+    {
+      invalid(0, "creation requires an oriented nondegenerate planar quad");
+    }
+  }
+  if (std::abs(vm::dot(faceNormal, faceNormal) - 1.0) > TransformEpsilon)
+  {
+    invalid(0, "creation requires a unit face normal");
+  }
+  const auto size = (size_t{1} << power) + 1;
+  auto text = std::ostringstream{};
+  text.imbue(std::locale::classic());
+  text << std::setprecision(std::numeric_limits<double>::max_digits10);
+  text << "side\n{\ndispinfo\n{\n\"power\" \"" << power << "\"\n\"startposition\" \"["
+       << corners[0].x() << ' ' << corners[0].y() << ' ' << corners[0].z()
+       << "]\"\n\"elevation\" \"0\"\n\"subdiv\" \"0\"\n";
+  const auto table = [&](
+                       const char* name,
+                       const size_t rows,
+                       const size_t columns,
+                       const std::string& sample) {
+    text << name << "\n{\n";
+    for (size_t y = 0; y < rows; ++y)
+    {
+      text << "\"row" << y << "\" \"";
+      for (size_t x = 0; x < columns; ++x)
+      {
+        if (x)
+          text << ' ';
+        text << sample;
+      }
+      text << "\"\n";
+    }
+    text << "}\n";
+  };
+  auto direction = std::ostringstream{};
+  direction.imbue(std::locale::classic());
+  direction << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << faceNormal.x() << ' ' << faceNormal.y() << ' ' << faceNormal.z();
+  table("normals", size, size, direction.str());
+  table("distances", size, size, "0");
+  table("alphas", size, size, "0");
+  table("offsets", size, size, "0 0 0");
+  table("offset_normals", size, size, "0 0 0");
+  table("triangle_tags", size - 1, 2 * (size - 1), "0");
+  text << "}\n}\n";
+  auto document = VmfDocument::parse(text.str());
+  auto result = *read(document, 0, corners, faceNormal, worldBounds);
+  auto baseline = std::make_shared<const SourceDisplacement>(result);
+  result.m_createdOrigin = std::make_shared<const CreatedOrigin>(
+    CreatedOrigin{std::move(document), std::move(baseline)});
+  return result;
+}
+
+std::string SourceDisplacement::createdText() const
+{
+  if (!m_createdOrigin)
+  {
+    invalid(m_entry, "not a session-created displacement");
+  }
+  auto structure = std::vector<VmfStructuralEdit>{};
+  const auto values = localEditsFrom(*m_createdOrigin->baseline, structure);
+  // Local IDs are used exclusively against their private immutable document.
+  return m_createdOrigin->document.serializeEntry(m_entry, values, structure) + "\n";
+}
+
 std::optional<SourceDisplacement> SourceDisplacement::read(
   const VmfDocument& document,
   const VmfEntryId side,
@@ -963,6 +1056,63 @@ bool SourceDisplacement::canEditOffsets() const
              return row.entry && row.spans.size() == 3 * m_size;
            });
 }
+bool SourceDisplacement::canPaintOffsets() const
+{
+  return canEditOffsets() && !m_offsetRowsInitialized && !m_offsetTableMissing;
+}
+bool SourceDisplacement::paintOffsets(
+  const vm::vec3d& center, const double radius, const vm::vec3d& vector)
+{
+  if (auto edited = paintedOffsets(center, radius, vector))
+  {
+    *this = std::move(*edited);
+    return true;
+  }
+  return false;
+}
+std::optional<SourceDisplacement> SourceDisplacement::paintedOffsets(
+  const vm::vec3d& center, const double radius, const vm::vec3d& vector) const
+{
+  if (
+    !canPaintOffsets() || !vm::is_finite(center) || !m_worldBounds.contains(center)
+    || !std::isfinite(radius) || radius <= 0 || radius > 1048576 || !vm::is_finite(vector)
+    || std::abs(vector[0]) > 1048576 || std::abs(vector[1]) > 1048576
+    || std::abs(vector[2]) > 1048576)
+  {
+    invalid(
+      m_entry, "offset brush requires original native rows and finite bounded settings");
+  }
+  auto edited = std::optional<SourceDisplacement>{};
+  if (!brushReaches(center, radius))
+  {
+    return edited;
+  }
+  for (size_t i = 0; i < m_positions.size(); ++i)
+  {
+    const auto distance = vm::length(m_positions[i] - center);
+    if (distance < radius)
+    {
+      const auto next = m_offsets[i] + vector * (1.0 - distance / radius);
+      if (!vm::is_finite(next))
+      {
+        invalid(m_entry, "painted native offset is not finite");
+      }
+      if (next != m_offsets[i])
+      {
+        if (!edited)
+        {
+          edited = *this;
+        }
+        edited->m_offsets[i] = next;
+      }
+    }
+  }
+  if (edited)
+  {
+    edited->rebuild();
+  }
+  return edited;
+}
 bool SourceDisplacement::hasUnboundAlphaRows() const
 {
   return m_size > 0 && m_alphaRows.size() == m_size && m_alphas.size() == m_size * m_size
@@ -1001,6 +1151,10 @@ bool SourceDisplacement::canEditAlphas() const
               return row.entry && row.spans.size() == m_size;
             });
 }
+bool SourceDisplacement::canPaintAlphas() const
+{
+  return canEditAlphas() && !m_alphaRowsInitialized && !m_alphaTableMissing;
+}
 bool SourceDisplacement::canEditDistances() const
 {
   return m_normalsBound
@@ -1016,10 +1170,39 @@ bool SourceDisplacement::canEditDistances() const
              return row.entry.has_value();
            });
 }
+bool SourceDisplacement::canSculptDistances() const
+{
+  if (
+    !m_normalsBound
+    || !std::all_of(m_distanceRows.begin(), m_distanceRows.end(), [](const auto& row) {
+         return row.entry.has_value();
+       }))
+  {
+    return false;
+  }
+  const auto faceLength2 = vm::dot(m_faceNormal, m_faceNormal);
+  const auto faceNormalUsable = std::isfinite(faceLength2) && faceLength2 > 1e-12;
+  for (size_t i = 0; i < m_directions.size(); ++i)
+  {
+    const auto length2 = vm::dot(m_directions[i], m_directions[i]);
+    if (!std::isfinite(length2))
+    {
+      return false;
+    }
+    // Only an exactly unset normal that moves nothing may take the face normal.
+    if (
+      length2 <= 1e-12
+      && !(m_directions[i] == vm::vec3d{} && m_distances[i] == 0 && faceNormalUsable))
+    {
+      return false;
+    }
+  }
+  return true;
+}
 void SourceDisplacement::setDistance(
   const size_t row, const size_t column, const double distance)
 {
-  if (!canEditDistances())
+  if (!canSculptDistances())
   {
     invalid(m_entry, "distance editing requires complete native normal/distance rows");
   }
@@ -1027,18 +1210,321 @@ void SourceDisplacement::setDistance(
   {
     invalid(m_entry, "non-finite distance edit");
   }
+  const auto index = row * m_size + column;
   const auto previous = this->distance(row, column);
-  m_distances[row * m_size + column] = distance;
+  const auto previousDirection = m_directions[index];
+  if (distance != previous && previousDirection == vm::vec3d{})
+  {
+    m_directions[index] = m_faceNormal;
+  }
+  m_distances[index] = distance;
   try
   {
     rebuild();
   }
   catch (...)
   {
-    m_distances[row * m_size + column] = previous;
+    m_distances[index] = previous;
+    m_directions[index] = previousDirection;
     rebuild();
     throw;
   }
+}
+bool SourceDisplacement::brushReaches(const vm::vec3d& center, const double radius) const
+{
+  // Distance from the centre to the bounds of the displaced samples.
+  auto squared = 0.0;
+  for (size_t axis = 0; axis < 3; ++axis)
+  {
+    const auto outside = std::max(
+      {m_bounds.min[axis] - center[axis], center[axis] - m_bounds.max[axis], 0.0});
+    squared += outside * outside;
+  }
+  return squared < radius * radius;
+}
+bool SourceDisplacement::paintDistances(
+  const vm::vec3d& center,
+  const double radius,
+  const double amount,
+  const SampleDirections& restDirections)
+{
+  if (auto edited = paintedDistances(center, radius, amount, restDirections))
+  {
+    *this = std::move(*edited);
+    return true;
+  }
+  return false;
+}
+std::optional<SourceDisplacement> SourceDisplacement::paintedDistances(
+  const vm::vec3d& center,
+  const double radius,
+  const double amount,
+  const SampleDirections& restDirections) const
+{
+  if (!std::isfinite(amount) || std::abs(amount) > 1048576)
+  {
+    invalid(m_entry, "distance brush requires bound rows and finite bounded settings");
+  }
+  return paintedDistancesBy(
+    center, radius, restDirections, [&](const double distance, const double weight) {
+      return distance + amount * weight;
+    });
+}
+bool SourceDisplacement::levelDistances(
+  const vm::vec3d& center,
+  const double radius,
+  const double level,
+  const double strength,
+  const SampleDirections& restDirections)
+{
+  if (auto edited = leveledDistances(center, radius, level, strength, restDirections))
+  {
+    *this = std::move(*edited);
+    return true;
+  }
+  return false;
+}
+std::optional<SourceDisplacement> SourceDisplacement::leveledDistances(
+  const vm::vec3d& center,
+  const double radius,
+  const double level,
+  const double strength,
+  const SampleDirections& restDirections) const
+{
+  if (
+    !std::isfinite(level) || std::abs(level) > 1048576 || !std::isfinite(strength)
+    || strength <= 0 || strength > 1048576)
+  {
+    invalid(m_entry, "level brush requires a finite level and a positive strength");
+  }
+  return paintedDistancesBy(
+    center, radius, restDirections, [&](const double distance, const double weight) {
+      const auto step = strength * weight;
+      return distance + std::clamp(level - distance, -step, step);
+    });
+}
+double SourceDisplacement::distanceNearest(const vm::vec3d& point) const
+{
+  auto nearest = size_t{0};
+  auto best = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < m_positions.size(); ++i)
+  {
+    if (const auto squared = vm::squared_length(m_positions[i] - point); squared < best)
+    {
+      best = squared;
+      nearest = i;
+    }
+  }
+  return m_distances.empty() ? 0.0 : m_distances[nearest];
+}
+std::optional<SourceDisplacement> SourceDisplacement::paintedDistancesBy(
+  const vm::vec3d& center,
+  const double radius,
+  const SampleDirections& restDirections,
+  const std::function<double(double, double)>& nextDistance) const
+{
+  if (
+    !canSculptDistances() || !vm::is_finite(center) || !std::isfinite(radius)
+    || radius <= 0 || radius > 1048576)
+  {
+    invalid(m_entry, "distance brush requires bound rows and finite bounded settings");
+  }
+  for (const auto& [index, direction] : restDirections)
+  {
+    const auto length2 = vm::dot(direction, direction);
+    if (index >= m_directions.size() || !(std::abs(length2 - 1.0) <= 1e-9))
+    {
+      invalid(m_entry, "rest direction requires a sample of this mesh and a unit vector");
+    }
+  }
+  auto edited = std::optional<SourceDisplacement>{};
+  if (!brushReaches(center, radius))
+  {
+    return edited;
+  }
+  for (size_t i = 0; i < m_positions.size(); ++i)
+  {
+    const auto distance = vm::length(m_positions[i] - center);
+    if (distance < radius)
+    {
+      const auto next = nextDistance(m_distances[i], 1.0 - distance / radius);
+      if (next != m_distances[i])
+      {
+        if (!edited)
+        {
+          edited = *this;
+        }
+        if (m_distances[i] == 0)
+        {
+          // The stored normal has moved nothing yet, so the sample may take another.
+          const auto given = std::ranges::find(
+            restDirections, i, [](const auto& entry) { return entry.first; });
+          if (given != restDirections.end())
+          {
+            edited->m_directions[i] = given->second;
+          }
+          else if (m_directions[i] == vm::vec3d{})
+          {
+            edited->m_directions[i] = m_faceNormal;
+          }
+        }
+        edited->m_distances[i] = next;
+      }
+    }
+  }
+  if (edited)
+  {
+    edited->rebuild();
+  }
+  return edited;
+}
+bool SourceDisplacement::smoothDistances(
+  const vm::vec3d& center, const double radius, const double strength)
+{
+  if (auto edited = smoothedDistances(center, radius, strength))
+  {
+    *this = std::move(*edited);
+    return true;
+  }
+  return false;
+}
+std::optional<SourceDisplacement> SourceDisplacement::smoothedDistances(
+  const vm::vec3d& center, const double radius, const double strength) const
+{
+  if (
+    !canSculptDistances() || !vm::is_finite(center) || !std::isfinite(radius)
+    || radius <= 0 || radius > 1048576 || !std::isfinite(strength) || strength < 0
+    || strength > 1)
+  {
+    invalid(m_entry, "smooth requires bound native rows, radius and strength in 0..1");
+  }
+  if (!brushReaches(center, radius))
+  {
+    return std::nullopt;
+  }
+  auto distances = m_distances;
+  auto adopted = std::vector<size_t>{};
+  auto changed = false;
+  for (size_t row = 1; row + 1 < m_size; ++row)
+  {
+    for (size_t column = 1; column + 1 < m_size; ++column)
+    {
+      const auto i = row * m_size + column;
+      const auto distance = vm::length(m_positions[i] - center);
+      if (!std::isfinite(distance))
+      {
+        invalid(m_entry, "nonfinite smooth brush distance");
+      }
+      if (distance >= radius)
+      {
+        continue;
+      }
+      const auto& current = m_positions[i];
+      const auto unset = m_directions[i] == vm::vec3d{};
+      const auto& direction = unset ? m_faceNormal : m_directions[i];
+      const auto length2 = vm::dot(direction, direction);
+      auto difference = vm::vec3d{};
+      auto roundoff = 0.0;
+      for (size_t axis = 0; axis < 3; ++axis)
+      {
+        auto scale = std::abs(current[axis]);
+        for (const auto neighbor : {i - m_size, i + m_size, i - 1, i + 1})
+        {
+          difference[axis] += (m_positions[neighbor][axis] - current[axis]) * 0.25;
+          scale = std::max(scale, std::abs(m_positions[neighbor][axis]));
+        }
+        roundoff += std::abs(direction[axis]) * scale;
+      }
+      const auto projected = vm::dot(difference, direction);
+      if (
+        !vm::is_finite(difference) || !std::isfinite(projected)
+        || !std::isfinite(roundoff) || !std::isfinite(length2) || length2 <= 1e-12)
+      {
+        invalid(m_entry, "nonfinite smooth projection or invalid native direction");
+      }
+      // Only suppress coordinate arithmetic roundoff, not a world-unit edit epsilon.
+      // This keeps mathematically flat transformed patches genuine history-free no-ops.
+      if (std::abs(projected) <= 8 * std::numeric_limits<double>::epsilon() * roundoff)
+      {
+        continue;
+      }
+      const auto next =
+        m_distances[i] + (projected / length2) * strength * (1.0 - distance / radius);
+      if (!std::isfinite(next))
+      {
+        invalid(m_entry, "nonfinite smoothed distance");
+      }
+      distances[i] = next;
+      if (next != m_distances[i])
+      {
+        changed = true;
+        if (unset)
+        {
+          adopted.push_back(i);
+        }
+      }
+    }
+  }
+  if (!changed)
+  {
+    return std::nullopt;
+  }
+  auto edited = std::optional{*this};
+  edited->m_distances = std::move(distances);
+  for (const auto i : adopted)
+  {
+    edited->m_directions[i] = m_faceNormal;
+  }
+  edited->rebuild();
+  return edited;
+}
+bool SourceDisplacement::paintAlphas(
+  const vm::vec3d& center, const double radius, const double amount)
+{
+  if (auto edited = paintedAlphas(center, radius, amount))
+  {
+    *this = std::move(*edited);
+    return true;
+  }
+  return false;
+}
+std::optional<SourceDisplacement> SourceDisplacement::paintedAlphas(
+  const vm::vec3d& center, const double radius, const double amount) const
+{
+  if (
+    !canPaintAlphas() || !vm::is_finite(center) || !std::isfinite(radius) || radius <= 0
+    || radius > 1048576 || !std::isfinite(amount) || std::abs(amount) > 255)
+  {
+    invalid(
+      m_entry, "alpha brush requires bound native rows and finite bounded settings");
+  }
+  auto edited = std::optional<SourceDisplacement>{};
+  if (!brushReaches(center, radius))
+  {
+    return edited;
+  }
+  for (size_t i = 0; i < m_positions.size(); ++i)
+  {
+    const auto distance = vm::length(m_positions[i] - center);
+    if (distance < radius)
+    {
+      const auto next =
+        std::clamp(m_alphas[i] + amount * (1.0 - distance / radius), 0.0, 255.0);
+      if (next != m_alphas[i])
+      {
+        if (!edited)
+        {
+          edited = *this;
+        }
+        edited->m_alphas[i] = next;
+      }
+    }
+  }
+  if (edited)
+  {
+    edited->rebuild();
+  }
+  return edited;
 }
 void SourceDisplacement::setAlpha(
   const size_t row, const size_t column, const double value)
@@ -1546,6 +2032,15 @@ std::vector<VmfValueEdit> SourceDisplacement::editsFrom(
 std::vector<VmfValueEdit> SourceDisplacement::editsFrom(
   const SourceDisplacement& before, std::vector<VmfStructuralEdit>& structure) const
 {
+  if (m_createdOrigin || before.m_createdOrigin)
+  {
+    invalid(m_entry, "created rows require the private native emitter");
+  }
+  return localEditsFrom(before, structure);
+}
+std::vector<VmfValueEdit> SourceDisplacement::localEditsFrom(
+  const SourceDisplacement& before, std::vector<VmfStructuralEdit>& structure) const
+{
   const auto transform = baseTransformFrom(before);
   if (
     !transform || m_entry != before.m_entry || m_power != before.m_power
@@ -1615,8 +2110,36 @@ std::vector<VmfValueEdit> SourceDisplacement::editsFrom(
       }
       return true;
     };
+  // Native normals follow the base frame. The one authored change is to a sample
+  // that had no distance: its normal moved nothing, so the first distance edit may
+  // give it another unit direction (the face normal for an unset one, or the
+  // direction faces share along a seam; see paintedDistances).
+  const auto directionsFollowFrame = [&] {
+    if (before.m_directions.size() != m_directions.size())
+    {
+      return false;
+    }
+    for (size_t i = 0; i < m_directions.size(); ++i)
+    {
+      const auto expected = rotation * before.m_directions[i];
+      if (!vm::is_finite(m_directions[i]) || !vm::is_finite(expected))
+      {
+        return false;
+      }
+      if (
+        !vm::is_equal(m_directions[i], expected, TransformEpsilon)
+        && !(
+          before.m_distances[i] == 0
+          && std::abs(vm::dot(m_directions[i], m_directions[i]) - 1.0)
+               <= TransformEpsilon))
+      {
+        return false;
+      }
+    }
+    return true;
+  };
   if (
-    !followsLinearFrame(before.m_directions, m_directions, rotation)
+    !directionsFollowFrame()
     || (!followsLinearFrame(before.m_offsets, m_offsets, linear)
         && !(canEditOffsets()
              && (before.canEditOffsets() || before.canInitializeOffsets())

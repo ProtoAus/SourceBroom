@@ -40,6 +40,7 @@
 #include <fmt/std.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
 
 namespace tb::mdl
@@ -57,68 +58,76 @@ Result<gl::Texture> loadTexture(
     constexpr auto MaxSourceMaterialBytes = size_t{256} * 1024 * 1024;
     const auto budget = std::min(
       vtfDecodedByteBudget.value_or(MaxSourceMaterialBytes), MaxSourceMaterialBytes);
-    return loadSourceMaterial(path, fs, SourceMaterialMode::TerrainBlendPreview)
-           | kdl::and_then([&](auto info) -> Result<gl::Texture> {
-               auto primary = loadTexture(info.baseTexture, name, fs, palette, budget);
-               if (primary.is_error())
+    auto material = loadSourceMaterial(path, fs, SourceMaterialMode::TerrainBlendPreview);
+    if (material.is_error())
+    {
+      material = loadSourceMaterial(path, fs, SourceMaterialMode::EditorPreview);
+    }
+    return std::move(material) | kdl::and_then([&](auto info) -> Result<gl::Texture> {
+             // Generic shaders without an image draw their $color (baked into the tile).
+             const auto solid = info.baseTexture.empty();
+             auto primary = solid ? Result<gl::Texture>{makeSourceSolidColorTexture(
+                                      info.colorModulation)}
+                                  : loadTexture(info.baseTexture, name, fs, palette, budget);
+             if (primary.is_error())
+             {
+               return std::get<Error>(primary.error());
+             }
+             auto texture = std::move(primary) | kdl::value();
+             // VTF alpha can be a shader mask, not transparency or terrain weight.
+             texture.setAlphaDomain(info.alphaDomain);
+             texture.setEmbeddedDefaults(
+               gl::SourceEmbeddedDefaults{
+                 info.noCull,
+                 info.alphaTestReference,
+                 info.opacity,
+                 solid ? std::array{1.0f, 1.0f, 1.0f} : info.colorModulation});
+             if (info.secondaryBaseTexture)
+             {
+               auto retained = size_t{0};
+               for (const auto& buffer : texture.buffersIfLoaded())
                {
-                 return std::get<Error>(primary.error());
+                 if (buffer.size() > budget - retained)
+                 {
+                   return Error{"Source material exceeds retained image budget"};
+                 }
+                 retained += buffer.size();
                }
-               auto texture = std::move(primary) | kdl::value();
-               // VTF alpha can be a shader mask, not transparency or terrain weight.
-               texture.setAlphaDomain(info.alphaDomain);
-               texture.setEmbeddedDefaults(
-                 gl::SourceEmbeddedDefaults{
-                   info.noCull,
-                   info.alphaTestReference,
-                   info.opacity,
-                   info.colorModulation});
-               if (info.secondaryBaseTexture)
+               auto second = loadTexture(
+                 *info.secondaryBaseTexture, name, fs, palette, budget - retained);
+               if (second.is_error())
                {
-                 auto retained = size_t{0};
-                 for (const auto& buffer : texture.buffersIfLoaded())
-                 {
-                   if (buffer.size() > budget - retained)
-                   {
-                     return Error{"Source material exceeds retained image budget"};
-                   }
-                   retained += buffer.size();
-                 }
-                 auto second = loadTexture(
-                   *info.secondaryBaseTexture, name, fs, palette, budget - retained);
-                 if (second.is_error())
-                 {
-                   return std::get<Error>(second.error());
-                 }
-                 auto secondary = std::move(second) | kdl::value();
-                 for (const auto& buffer : secondary.buffersIfLoaded())
-                 {
-                   if (buffer.size() > budget - retained)
-                   {
-                     return Error{"Source material exceeds retained image budget"};
-                   }
-                   retained += buffer.size();
-                 }
-                 texture.setSourceBlendTexture(std::move(secondary));
-                 if (info.blendModulateTexture)
-                 {
-                   auto mask = loadTexture(
-                     *info.blendModulateTexture, name, fs, palette, budget - retained);
-                   if (mask.is_error())
-                   {
-                     return std::get<Error>(mask.error());
-                   }
-                   texture.setSourceBlendMaskTexture(std::move(mask) | kdl::value());
-                 }
+                 return std::get<Error>(second.error());
                }
-               return texture;
-             });
+               auto secondary = std::move(second) | kdl::value();
+               for (const auto& buffer : secondary.buffersIfLoaded())
+               {
+                 if (buffer.size() > budget - retained)
+                 {
+                   return Error{"Source material exceeds retained image budget"};
+                 }
+                 retained += buffer.size();
+               }
+               texture.setSourceBlendTexture(std::move(secondary));
+               if (info.blendModulateTexture)
+               {
+                 auto mask = loadTexture(
+                   *info.blendModulateTexture, name, fs, palette, budget - retained);
+                 if (mask.is_error())
+                 {
+                   return std::get<Error>(mask.error());
+                 }
+                 texture.setSourceBlendMaskTexture(std::move(mask) | kdl::value());
+               }
+             }
+             return texture;
+           });
   }
   if (isVtfTexture(path))
   {
     return fs.openFile(path) | kdl::and_then([&](auto file) {
              auto reader = file->reader().buffer();
-             return loadVtfTexture(reader, vtfDecodedByteBudget);
+             return loadVtfTexture(reader, vtfDecodedByteBudget, true);
            });
   }
   if (isIdMipTexture(path))

@@ -70,4 +70,10 @@ void setPortable();
 void setPortable(bool newState);
 bool isPortable();
 
+/**
+ * Redirects userDataDirectory() (log, games, crash reports) when not portable. Test
+ * runners use this so they never write the owner's log or read their game configs.
+ */
+void setUserDataDirectoryOverride(std::optional<std::filesystem::path> path);
+
 } // namespace tb::ui::SystemPaths

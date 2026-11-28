@@ -145,6 +145,48 @@ TEST_CASE("Resource")
     CHECK(std::get<ResourceFailed>(resource.state()).error == expected);
   }
 
+  SECTION("a failed load is reported once to the handler for its loading policy")
+  {
+    using Reports = std::vector<std::string>;
+    auto eager = Reports{};
+    auto onDemand = Reports{};
+    const auto loader = [] { return Result<MockResource>{Error{"missing"}}; };
+    const auto fail = [&](ResourceT& resource, const ProcessContext& context) {
+      resource.requestLoading();
+      resource.process(taskRunner, context);
+      mockTaskRunner.resolveNextPromise();
+      REQUIRE(resource.process(taskRunner, context));
+      REQUIRE(std::holds_alternative<ResourceFailed>(resource.state()));
+      // Nothing more to report once failed.
+      CHECK_FALSE(resource.process(taskRunner, context));
+    };
+    const auto both = ProcessContext{
+      testGl,
+      [&](auto, const auto& error) { eager.push_back(error); },
+      {},
+      [&](auto, const auto& error) { onDemand.push_back(error); }};
+    const auto single =
+      ProcessContext{testGl, [&](auto, const auto& error) { eager.push_back(error); }};
+
+    auto eagerResource = ResourceT{loader};
+    fail(eagerResource, both);
+    CHECK(eager == Reports{"missing"});
+    CHECK(onDemand.empty());
+
+    auto onDemandResource = ResourceT{loader};
+    onDemandResource.setLoadingPolicy(ResourceLoadingPolicy::OnDemand);
+    fail(onDemandResource, both);
+    CHECK(eager == Reports{"missing"});
+    CHECK(onDemand == Reports{"missing"});
+
+    // Without a separate handler every failure keeps going to the one handler.
+    auto unrouted = ResourceT{loader};
+    unrouted.setLoadingPolicy(ResourceLoadingPolicy::OnDemand);
+    fail(unrouted, single);
+    CHECK(eager == Reports{"missing", "missing"});
+    CHECK(onDemand == Reports{"missing"});
+  }
+
   SECTION("Resource loading fails")
   {
     auto resource =

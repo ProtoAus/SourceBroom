@@ -1,0 +1,232 @@
+/*
+ Copyright (C) 2026 SourceBroom contributors
+ SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "ui/SourceBuildOutput.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLockFile>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QTemporaryFile>
+
+#include "ui/QPathUtils.h"
+#include "ui/SourceBuild.h"
+
+#include <filesystem>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#elif defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <io.h>
+#include <windows.h>
+#endif
+
+namespace tb::ui
+{
+QString sourceBuildResolvedOutput(const QString& path)
+{
+  auto ec = std::error_code{};
+  const auto parent = std::filesystem::weakly_canonical(
+    pathFromQString(QFileInfo{path}.absolutePath()), ec);
+  return ec ? QString{}
+            : QDir{pathAsQString(parent)}.filePath(QFileInfo{path}.fileName());
+}
+
+bool sourceBuildOutputSnapshot(
+  const QString& path, QByteArray& digest, QByteArray& identity)
+{
+  const auto info = QFileInfo{path};
+  if (info.isSymLink() || !info.isFile())
+  {
+    return false;
+  }
+  auto file = QFile{path};
+  if (!file.open(QIODevice::ReadOnly))
+  {
+    return false;
+  }
+#ifdef Q_OS_UNIX
+  struct stat stat{};
+  if (::fstat(file.handle(), &stat) != 0)
+  {
+    return false;
+  }
+  identity = QByteArray::number(qulonglong(stat.st_dev)) + ':'
+             + QByteArray::number(qulonglong(stat.st_ino));
+#elif defined(Q_OS_WIN)
+  const auto descriptor = file.handle();
+  if (descriptor < 0)
+  {
+    return false;
+  }
+  const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
+  auto nativeInfo = BY_HANDLE_FILE_INFORMATION{};
+  if (
+    handle == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(handle, &nativeInfo)
+    || (nativeInfo.nFileIndexHigh == 0 && nativeInfo.nFileIndexLow == 0))
+  {
+    return false;
+  }
+  identity = QByteArray::number(qulonglong(nativeInfo.dwVolumeSerialNumber)) + ':'
+             + QByteArray::number(qulonglong(nativeInfo.nFileIndexHigh)) + ':'
+             + QByteArray::number(qulonglong(nativeInfo.nFileIndexLow));
+#else
+  return false; // An unknown file identity cannot authorize replacement.
+#endif
+  auto hash = QCryptographicHash{QCryptographicHash::Sha256};
+  if (!hash.addData(&file))
+  {
+    return false;
+  }
+  digest = hash.result();
+  return !QFileInfo{path}.isSymLink();
+}
+
+bool publishSourceBuildBsp(
+  const QString& source,
+  const QString& destination,
+  const QByteArray& expectedDigest,
+  const QByteArray& expectedIdentity,
+  const bool existed,
+  QString& error)
+{
+  error.clear();
+  const auto reject = [&](const QString& reason) {
+    error = reason + ": " + destination;
+    return false;
+  };
+  const auto parent = QFileInfo{destination}.absolutePath();
+  if (
+    !QDir::isAbsolutePath(destination) || !QDir{}.mkpath(parent)
+    || sourceBuildResolvedOutput(destination) != destination)
+  {
+    return reject("Cannot prepare compiled output directory");
+  }
+  auto lock = QLockFile{destination + ".sourcebroom-publish.lock"};
+  if (!lock.tryLock(0))
+  {
+    return reject("Another build is publishing this map");
+  }
+  const auto unchanged = [&] {
+    const auto info = QFileInfo{destination};
+    if (info.isSymLink() || info.exists() != existed)
+    {
+      return false;
+    }
+    if (!existed)
+    {
+      return true;
+    }
+    auto digest = QByteArray{};
+    auto identity = QByteArray{};
+    return sourceBuildOutputSnapshot(destination, digest, identity)
+           && digest == expectedDigest && identity == expectedIdentity;
+  };
+  if (!unchanged())
+  {
+    return reject("Compiled destination changed since Build; refusing replacement");
+  }
+  if (QFileInfo{source}.isSymLink() || !QFileInfo{source}.isFile())
+  {
+    return reject("Staged BSP is not a regular file");
+  }
+  auto input = QFile{source};
+  if (!input.open(QIODevice::ReadOnly))
+  {
+    return reject("Cannot read staged BSP");
+  }
+  auto sibling = QTemporaryFile{parent + "/.sourcebroom-bsp-XXXXXX"};
+  if (!sibling.open())
+  {
+    return reject("Cannot create private output sibling");
+  }
+  const auto temporary = sibling.fileName();
+  sibling.close();
+  // Target only our exclusive sibling, never a user leaf (QSaveFile can resolve
+  // symlinks). No direct-write fallback or binary version-backup clutter.
+  auto output = QSaveFile{temporary};
+  output.setDirectWriteFallback(false);
+  if (!output.open(QIODevice::WriteOnly))
+  {
+    return reject("Cannot stage compiled output");
+  }
+  while (!input.atEnd())
+  {
+    const auto bytes = input.read(1024 * 1024);
+    if (bytes.isEmpty() || output.write(bytes) != bytes.size())
+    {
+      return reject("Cannot copy complete BSP; old output kept");
+    }
+  }
+  if (input.error() != QFile::NoError || !output.commit())
+  {
+    return reject("Cannot flush compiled BSP; old output kept");
+  }
+  if (!unchanged())
+  {
+    return reject("Compiled destination changed during copy; refusing replacement");
+  }
+  auto ec = std::error_code{};
+  if (existed)
+  {
+    std::filesystem::rename(pathFromQString(temporary), pathFromQString(destination), ec);
+  }
+  else
+  {
+    // No-replace even if another writer arrives after unchanged().
+    std::filesystem::create_hard_link(
+      pathFromQString(temporary), pathFromQString(destination), ec);
+  }
+  if (ec)
+  {
+    return reject("Could not publish BSP; validated staging was retained");
+  }
+  return true; // Only the private sibling name is removed; final link stays.
+}
+
+QString sourceBuildMapName(const QString& savedVmf)
+{
+  auto name = QFileInfo{savedVmf}.completeBaseName().toLower();
+  name.replace(QRegularExpression{"[^a-z0-9_]+"}, "_");
+  name = name.left(52);
+  if (!name.contains(QRegularExpression{"[a-z0-9]"}))
+  {
+    name = "map";
+  }
+  if (QRegularExpression{"^(con|prn|aux|nul|com[1-9]|lpt[1-9])$"}.match(name).hasMatch())
+  {
+    name += "_map";
+  }
+  return name;
+}
+QString sourceBuildOutputDirectory(const SourceBuildSettings& settings)
+{
+  return settings.outputDirectory.isEmpty()
+           ? (settings.gameDirectory.isEmpty()
+                ? QString{}
+                : QDir{settings.gameDirectory}.filePath("maps"))
+           : settings.outputDirectory;
+}
+QStringList sourceBuildOutputFiles(
+  const QString& savedVmf, const SourceBuildSettings& settings, const bool play)
+{
+  auto result = QStringList{QDir{sourceBuildOutputDirectory(settings)}.filePath(
+    sourceBuildMapName(savedVmf) + ".bsp")};
+  if (play)
+  {
+    const auto runtime =
+      QDir{settings.mapsDirectory}.filePath(sourceBuildMapName(savedVmf) + ".bsp");
+    if (sourceBuildResolvedOutput(runtime) != sourceBuildResolvedOutput(result.front()))
+    {
+      result.append(runtime);
+    }
+  }
+  return result;
+}
+} // namespace tb::ui

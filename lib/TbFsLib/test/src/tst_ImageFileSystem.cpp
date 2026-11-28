@@ -824,14 +824,46 @@ TEST_CASE("ImageFileSystem")
   SECTION("hierarchical")
   {
     const auto fsTestPath = getFixtureRoot() / "test/fs/";
-    const auto [name, fs] =
-      GENERATE_REF(values<std::tuple<std::string, std::shared_ptr<FileSystem>>>({
+    const auto [name, fs] = GENERATE_REF(
+      values<std::tuple<std::string, std::shared_ptr<FileSystem>>>({
         {"IdPakFileSystem", openFS<IdPakFileSystem>(fsTestPath / "Pak/idpak.pak")},
         {"DkPakFileSystem", openFS<DkPakFileSystem>(fsTestPath / "Pak/dkpak.pak")},
         {"ZipFileSystem", openFS<ZipFileSystem>(fsTestPath / "Zip/zip.zip")},
       }));
 
     CAPTURE(name);
+
+    SECTION("public explicit-token archive find cancellation and retry")
+    {
+      auto stop = std::stop_source{};
+      const auto expected = fs->find("PICS", TraversalMode::Recursive);
+      REQUIRE(expected.is_success());
+      REQUIRE((expected | kdl::value()).size() >= 2);
+      CHECK(
+        fs->find("PICS", TraversalMode::Recursive, matchAnyPath, stop.get_token())
+        == expected);
+      auto matched = size_t{0};
+      const auto cancelled = fs->find(
+        "PICS",
+        TraversalMode::Recursive,
+        [&](const auto&, const auto&) {
+          if (++matched == 2)
+          {
+            stop.request_stop();
+          }
+          return true;
+        },
+        stop.get_token());
+      REQUIRE(cancelled.is_error());
+      CHECK(
+        std::get<Error>(cancelled.error()).msg.find("cancelled") != std::string::npos);
+      CHECK(matched == 2);
+      CHECK(fs->find("PICS", TraversalMode::Recursive, matchAnyPath, stop.get_token())
+              .is_error());
+      CHECK(
+        fs->find("PICS", TraversalMode::Recursive, matchAnyPath, std::stop_token{})
+        == expected);
+    }
 
     SECTION("pathInfo")
     {
@@ -960,8 +992,8 @@ alias v90 "fov 90; sensitivity 13; bind mouse1 v30"
   SECTION("flat")
   {
     const auto fsTestPath = getFixtureRoot() / "test/fs/";
-    const auto [name, fs] =
-      GENERATE_REF(values<std::tuple<std::string, std::shared_ptr<FileSystem>>>({
+    const auto [name, fs] = GENERATE_REF(
+      values<std::tuple<std::string, std::shared_ptr<FileSystem>>>({
         {"WadFileSystem", openFS<WadFileSystem>(fsTestPath / "Wad/cr8_czg.wad")},
       }));
 

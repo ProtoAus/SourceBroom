@@ -61,9 +61,13 @@ private:
   {
   protected:
     const vm::vec3d& m_position;
+    const unsigned& m_axes;
+    const bool& m_centerVisible;
+    bool axisVisible(HitArea area) const;
 
   public:
-    explicit Handle(const vm::vec3d& position);
+    explicit Handle(
+      const vm::vec3d& position, const unsigned& axes, const bool& centerVisible);
     virtual ~Handle();
 
     virtual mdl::Hit pick(const vm::ray3d& pickRay, const gl::Camera& camera) const = 0;
@@ -130,6 +134,9 @@ private:
 
 private:
   vm::vec3d m_position;
+  unsigned m_axes =
+    unsigned(HitArea::XAxis) | unsigned(HitArea::YAxis) | unsigned(HitArea::ZAxis);
+  bool m_centerVisible = true;
   Handle2D m_handle2D;
   Handle3D m_handle3D;
 
@@ -138,6 +145,8 @@ public:
 
   const vm::vec3d& position() const;
   void setPosition(const vm::vec3d& position);
+  void setAxes(bool x, bool y, bool z);
+  void setCenterHandleVisible(bool visible);
 
   mdl::Hit pick2D(const vm::ray3d& pickRay, const gl::Camera& camera) const;
   mdl::Hit pick3D(const vm::ray3d& pickRay, const gl::Camera& camera) const;

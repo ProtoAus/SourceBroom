@@ -42,6 +42,7 @@
 #include "ui/Contracts.h"
 #include "ui/CrashReporter.h"
 #include "ui/FileEventFilter.h"
+#include "ui/GetVersion.h"
 #include "ui/MapWindowManager.h"
 #include "ui/QPathUtils.h"
 #include "ui/QPreferenceStore.h"
@@ -294,6 +295,10 @@ bool openFiles(AppController& appController, const QStringList& fileNames)
 bool parseCommandLineAndOpenFiles(AppController& appController)
 {
   auto parser = QCommandLineParser{};
+  parser.setApplicationDescription("SourceBroom Source 1 VMF map editor (alpha)");
+  parser.addHelpOption();
+  parser.addVersionOption();
+  parser.addPositionalArgument("maps", "Maps to open.", "[maps...]");
   parser.addOption(QCommandLineOption("portable"));
   parser.addOption(QCommandLineOption("enableDraftReleaseUpdates"));
   parser.process(*qApp);
@@ -375,6 +380,7 @@ int main(int argc, char* argv[])
 
   // Needs to be set before creating the preference manager
   QApplication::setApplicationName("SourceBroom");
+  QApplication::setApplicationVersion(getBuildVersion());
   // Needs to be "" otherwise Qt adds this to the paths returned by QStandardPaths
   // which would cause preferences to move from where they were with wx
   QApplication::setOrganizationName("");
@@ -383,6 +389,11 @@ int main(int argc, char* argv[])
   // QApplication must be created before QPreferenceStore because QPreferenceStore uses
   // QFileSystemWatcher, which requires a QApplication instance
   auto app = QApplication{argc, argv};
+#if defined(Q_OS_LINUX)
+  // Match the installed desktop file and the existing Linux development launcher;
+  // this does not change preference/portable paths or the executable name.
+  QApplication::setDesktopFileName("sourcebroom");
+#endif
 
   // PreferenceManager is destroyed by TrenchBroomApp::~TrenchBroomApp()
   PreferenceManager::createInstance(

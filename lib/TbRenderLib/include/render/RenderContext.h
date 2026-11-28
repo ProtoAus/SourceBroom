@@ -71,6 +71,7 @@ private:
   bool m_showFaces = true;
   bool m_showEdges = true;
   bool m_shadeFaces = true;
+  bool m_showSourceLightmapScale = false;
 
   bool m_showPointEntities = true;
   bool m_showPointEntityModels = true;
@@ -127,6 +128,8 @@ public:
 
   bool shadeFaces() const;
   void setShadeFaces(bool shadeFaces);
+  bool showSourceLightmapScale() const { return m_showSourceLightmapScale; }
+  void setShowSourceLightmapScale(bool show) { m_showSourceLightmapScale = show; }
 
   bool showPointEntities() const;
   void setShowPointEntities(bool showPointEntities);

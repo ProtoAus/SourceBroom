@@ -462,11 +462,21 @@ TEST_CASE("LaunchGameEngineDialog")
       const auto disableNativeDialogs = DisableNativeDialogs{};
 
       f.profileList->setCurrentRow(2);
+      // Native activation/focus and completion delivery need not finish in the
+      // fixture's first event pump. Keep both prerequisites explicit and bounded.
+      f.parameterText->setFocus();
+      REQUIRE(QTest::qWaitFor([&] { return f.parameterText->hasFocus(); }, 1000));
       QTest::keyClicks(f.parameterText, "${MAP_");
 
-      // while the completion popup is visible, it receives all key events
-      auto* popup = QApplication::activePopupWidget();
-      REQUIRE(popup != nullptr);
+      // While the actual completion popup is visible, it receives all key events.
+      QWidget* popup = nullptr;
+      REQUIRE(
+        QTest::qWaitFor(
+          [&] {
+            popup = QApplication::activePopupWidget();
+            return popup != nullptr && popup->isVisible();
+          },
+          1000));
 
       QTest::keyClick(popup, Qt::Key_Down);
       QTest::keyClick(popup, Qt::Key_Return);

@@ -23,12 +23,14 @@
 #include "base/Parser.h"
 #include "base/Tokenizer.h"
 #include "mdl/EntityDefinitionParser.h"
+#include "mdl/EntityHelper.h"
 
 #include "vm/bbox.h"
 
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tb
@@ -73,7 +75,7 @@ static const Type Eof = 1 << 12;         // end of file
 class FgdTokenizer : public Tokenizer<FgdToken::Type>
 {
 public:
-  explicit FgdTokenizer(std::string_view str);
+  explicit FgdTokenizer(std::string_view str, bool escapeQuotes = false);
 
 private:
   static const std::string WordDelims;
@@ -123,10 +125,17 @@ private:
   EntityDefinitionClassInfo parseClassInfo(
     ParserStatus& status, EntityDefinitionClassType classType);
   void skipMainClass();
+  void skipMetadataBlock();
+  std::vector<std::vector<std::string>> parseHelperArguments();
+  std::optional<EntityHelper> parseEntityHelper(
+    ParserStatus& status, std::string_view name, const FileLocation& location);
 
   std::vector<std::string> parseSuperClasses();
   ModelDefinition parseModel(
-    ParserStatus& status, bool allowEmptyExpression, bool sourceStudio);
+    ParserStatus& status,
+    bool allowEmptyExpression,
+    bool sourceStudio,
+    bool allowExtraArguments = false);
   DecalDefinition parseDecal();
   std::string parseNamedValue(ParserStatus& status, const std::string& name);
   void skipClassProperty(ParserStatus& status);
@@ -145,7 +154,8 @@ private:
     ParserStatus& status, std::string propertyKey);
   PropertyDefinition parseChoicesPropertyDefinition(
     ParserStatus& status, std::string propertyKey);
-  PropertyDefinition parseFlagsPropertyDefinition(std::string propertyKey);
+  PropertyDefinition parseFlagsPropertyDefinition(
+    ParserStatus& status, std::string propertyKey);
   PropertyDefinition parseOriginPropertyDefinition(
     ParserStatus& status, std::string propertyKey);
   PropertyDefinition parseInputPropertyDefinition(ParserStatus& status);

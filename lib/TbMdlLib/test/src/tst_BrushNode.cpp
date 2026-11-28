@@ -18,6 +18,8 @@
  */
 
 #include "TestParserStatus.h"
+#include "gl/Material.h"
+#include "gl/Texture.h"
 #include "mdl/BezierPatch.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
@@ -29,24 +31,334 @@
 #include "mdl/EntityNode.h"
 #include "mdl/Hit.h"
 #include "mdl/HitAdapter.h"
+#include "mdl/LayerNode.h"
 #include "mdl/MapFormat.h"
+#include "mdl/NodeContents.h"
 #include "mdl/NodeReader.h"
 #include "mdl/PatchNode.h"
 #include "mdl/PickResult.h"
+#include "mdl/SourceDisplacementFixture.h"
+#include "mdl/Tag.h"
 #include "mdl/TestUtils.h"
+#include "mdl/VmfScene.h"
+#include "mdl/WorldNode.h"
 
 #include "kd/result.h"
 
 #include "vm/approx.h"
 
+#include <chrono>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace tb::mdl
 {
+
+TEST_CASE("Brush candidate clone parity", "[SourceCandidateClone]")
+{
+  const auto kind = GENERATE(-1, 0, 1);
+  const auto selection = GENERATE(0, 1, 2, 3);
+  CAPTURE(kind, selection);
+  const auto bounds = vm::bbox3d{4096};
+  auto builder = BrushBuilder{MapFormat::Valve, bounds};
+  auto nodeTag = Tag{"source-node-only", {}};
+  nodeTag.setIndex(3);
+  auto faceTag = Tag{"candidate-face", {}};
+  faceTag.setIndex(5);
+  auto source = BrushNode{builder.createCube(64, "source") | kdl::value()};
+  source.setLinkId("native-candidate-source-link");
+  source.setFilePosition(123, 17);
+  source.setVisibilityState(VisibilityState::Hidden);
+  source.setNativeVisibility(NativeVisibility{true, false, true});
+  source.setLockState(LockState::Locked);
+  source.select();
+  source.selectFace(1);
+  source.addTag(nodeTag);
+  auto candidate = [&]() -> Brush {
+    if (kind < 0)
+    {
+      return builder.createBrush(
+               std::vector<vm::vec3d>{{0, 0, 0}, {64, 0, 0}, {0, 64, 0}, {0, 0, 64}},
+               "candidate")
+             | kdl::value();
+    }
+    if (kind == 0)
+    {
+      return builder.createCuboid(vm::bbox3d{{3, 5, 7}, {35, 69, 103}}, "candidate")
+             | kdl::value();
+    }
+    return builder.createCylinder(
+             vm::bbox3d{{-64, -64, 7}, {64, 64, 103}},
+             ScalableCircle{1},
+             vm::axis::z,
+             "candidate")
+           | kdl::value();
+  }();
+  for (auto i = size_t{0}; i < candidate.faceCount(); ++i)
+  {
+    auto& face = candidate.face(i);
+    face.setFilePosition(800 + i, 7);
+    face.addTag(faceTag);
+    face.setMarked(true);
+    if (
+      selection == 3 || (selection == 1 && i == 0)
+      || (selection == 2 && (i == 0 || i + 1 == candidate.faceCount())))
+    {
+      face.select();
+    }
+  }
+  const auto candidateBefore = candidate;
+  const auto sourceBefore = source.brush();
+  auto legacy = std::unique_ptr<BrushNode>{static_cast<BrushNode*>(source.clone(bounds))};
+  static_cast<void>(legacy->setBrush(candidate));
+  auto actual = source.cloneWithBrush(candidate);
+  REQUIRE(actual);
+  CHECK(actual->brush() == legacy->brush());
+  CHECK(actual->brush() == candidate);
+  CHECK(actual->parent() == nullptr);
+  CHECK_FALSE(actual->selected());
+  CHECK_FALSE(actual->hasAnyTag());
+  CHECK(actual->linkId() == "native-candidate-source-link");
+  CHECK(actual->lineNumber() == 123);
+  CHECK(actual->lineCount() == 17);
+  CHECK(actual->visibilityState() == VisibilityState::Hidden);
+  CHECK(actual->nativeVisibility() == NativeVisibility{true, false, true});
+  CHECK(actual->lockState() == LockState::Locked);
+  CHECK(actual->logicalBounds() == candidate.bounds());
+  CHECK(actual->physicalBounds() == candidate.bounds());
+  CHECK(actual->physicalBounds() == legacy->physicalBounds());
+  auto selected = size_t{0};
+  for (auto i = size_t{0}; i < candidate.faceCount(); ++i)
+  {
+    const auto& face = actual->brush().face(i);
+    const auto& expected = candidate.face(i);
+    CHECK(face.selected() == expected.selected());
+    CHECK(face.selected() == legacy->brush().face(i).selected());
+    CHECK(face.lineNumber() == 800 + i);
+    CHECK(face.tagMask() == expected.tagMask());
+    CHECK(face.hasTag(faceTag));
+    CHECK(face.preservesPlanePrecision() == expected.preservesPlanePrecision());
+    CHECK(face.points() == expected.points());
+    CHECK(face.uvAttributes() == expected.uvAttributes());
+    CHECK(face.surfaceAttributes() == expected.surfaceAttributes());
+    CHECK(face.material() == expected.material());
+    CHECK(face.geometry() != expected.geometry());
+    CHECK_FALSE(face.isMarked());
+    selected += face.selected() ? 1 : 0;
+  }
+  CHECK(actual->hasSelectedFaces() == (selected != 0));
+  for (auto i = size_t{0}; i < candidate.faceCount(); ++i)
+  {
+    if (candidate.face(i).selected())
+    {
+      REQUIRE(actual->hasSelectedFaces());
+      actual->deselectFace(i);
+      --selected;
+      CHECK(actual->hasSelectedFaces() == (selected != 0));
+    }
+  }
+  CHECK_FALSE(actual->hasSelectedFaces());
+  CHECK(source.brush() == sourceBefore);
+  CHECK(source.selected());
+  CHECK(source.brush().face(1).selected());
+  CHECK(source.hasTag(nodeTag));
+  CHECK(candidate == candidateBefore);
+  for (auto i = size_t{0}; i < candidate.faceCount(); ++i)
+  {
+    CHECK(candidate.face(i).selected() == candidateBefore.face(i).selected());
+  }
+  auto ordinary =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(source.clone(bounds))};
+  CHECK_FALSE(ordinary->hasSelectedFaces());
+  for (const auto& face : ordinary->brush().faces())
+  {
+    CHECK_FALSE(face.selected());
+  }
+}
+
+TEST_CASE("Brush candidate clone resources", "[SourceCandidateClone]")
+{
+  const auto bounds = vm::bbox3d{4096};
+  auto oldMaterial = gl::Material{"old", gl::createTextureResource(gl::Texture{1, 1})};
+  auto nextMaterial = gl::Material{"next", gl::createTextureResource(gl::Texture{1, 1})};
+  auto builder = BrushBuilder{MapFormat::Valve, bounds};
+  auto source = BrushNode{builder.createCube(64, "old") | kdl::value()};
+  source.setFaceMaterial(0, &oldMaterial);
+  auto candidate = builder.createCube(128, "next") | kdl::value();
+  candidate.face(0).setMaterial(&nextMaterial);
+  REQUIRE(oldMaterial.usageCount() == 1);
+  REQUIRE(nextMaterial.usageCount() == 1);
+  {
+    auto legacy =
+      std::unique_ptr<BrushNode>{static_cast<BrushNode*>(source.clone(bounds))};
+    static_cast<void>(legacy->setBrush(candidate));
+    auto actual = source.cloneWithBrush(candidate);
+    CHECK(oldMaterial.usageCount() == 1);
+    CHECK(nextMaterial.usageCount() == 3);
+    CHECK(actual->brush().face(0).material() == &nextMaterial);
+    CHECK(actual->brush().face(0).material() == legacy->brush().face(0).material());
+  }
+  CHECK(oldMaterial.usageCount() == 1);
+  CHECK(nextMaterial.usageCount() == 1);
+  const auto contents = NodeContents{candidate};
+  const auto& detached = std::get<Brush>(contents.get());
+  {
+    auto actual = source.cloneWithBrush(detached);
+    CHECK(actual->brush().face(0).material() == nullptr);
+    CHECK(oldMaterial.usageCount() == 1);
+    CHECK(nextMaterial.usageCount() == 1);
+  }
+  auto scene = VmfScene::read(test::displacementBrushFixture(2, true), bounds);
+  auto* terrain =
+    dynamic_cast<BrushNode*>(scene.world().defaultLayer()->children().front());
+  REQUIRE(terrain);
+  const auto top = terrain->brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  const auto mesh = terrain->brush().face(*top).sourceDisplacement();
+  REQUIRE(mesh);
+  REQUIRE(terrain->brush().bounds().max.z() == 64);
+  REQUIRE(mesh->bounds().max.z() == 80);
+  const auto before = *mesh;
+  auto actual = terrain->cloneWithBrush(terrain->brush());
+  auto legacy =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(terrain->clone(bounds))};
+  static_cast<void>(legacy->setBrush(terrain->brush()));
+  CHECK(actual->brush().face(*top).sourceDisplacement() == mesh);
+  CHECK(actual->brush().face(*top).preservesPlanePrecision());
+  CHECK(*mesh == before);
+  CHECK(actual->physicalBounds() == vm::merge(terrain->brush().bounds(), mesh->bounds()));
+  CHECK(actual->physicalBounds() == legacy->physicalBounds());
+  CHECK(actual->physicalBounds().max.z() == 80);
+  CHECK(actual->physicalBounds().max.z() > actual->brush().bounds().max.z());
+  CHECK(actual->logicalBounds() == legacy->logicalBounds());
+}
+
+TEST_CASE("Native candidate clone stays hypothetical", "[SourceCandidateClone]")
+{
+  const auto bounds = vm::bbox3d{4096};
+  const auto bytes = test::displacementBrushFixture();
+  auto scene = VmfScene::read(bytes, bounds);
+  auto* node = dynamic_cast<BrushNode*>(scene.world().defaultLayer()->children().front());
+  REQUIRE(node);
+  node->selectFace(0);
+  const auto original = node->brush();
+  auto candidate = original;
+  candidate.face(0).deselect();
+  candidate.face(1).select();
+  REQUIRE(candidate.transform(bounds, vm::translation_matrix(vm::vec3d{4, 8, 16}), true)
+            .is_success());
+  const auto contents = NodeContents{candidate};
+  REQUIRE_NOTHROW(scene.validateContents(*node, contents, bounds));
+  CHECK(node->brush() == original);
+  CHECK(node->brush().face(0).selected());
+  CHECK_FALSE(node->brush().face(1).selected());
+  CHECK(candidate.face(1).selected());
+  CHECK(scene.serialize(scene.world()) == bytes);
+  auto detached = node->cloneWithBrush(std::get<Brush>(contents.get()));
+  auto oldDetached =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(node->clone(bounds))};
+  static_cast<void>(oldDetached->setBrush(std::get<Brush>(contents.get())));
+  // This API checks hypothetical contents, not permission to edit a live owner.
+  CHECK_NOTHROW(scene.validateContents(*oldDetached, contents, bounds));
+  CHECK_NOTHROW(scene.validateContents(*detached, contents, bounds));
+  const auto top = node->brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  CHECK(scene.registeredBrushFaceEntry(*node, *top));
+  CHECK_FALSE(scene.registeredBrushFaceEntry(*oldDetached, *top));
+  CHECK_FALSE(scene.registeredBrushFaceEntry(*detached, *top));
+  CHECK_THROWS(scene.validateContents(
+    *node, NodeContents{Entity{{{"classname", "info_target"}}}}, bounds));
+  auto wrong = candidate;
+  wrong.face(1).setFilePosition(wrong.face(0).lineNumber(), 0);
+  CHECK_THROWS(scene.validateContents(*node, NodeContents{wrong}, bounds));
+  node->setNativeVisibility(NativeVisibility{false, true, false});
+  CHECK_THROWS(scene.validateContents(*node, contents, bounds));
+  node->setNativeVisibility(NativeVisibility{});
+  CHECK_NOTHROW(scene.validateContents(*node, contents, bounds));
+  CHECK(scene.serialize(scene.world()) == bytes);
+  CHECK(node->brush() == original);
+}
+
+TEST_CASE(
+  "Brush candidate construction profile", "[.][profiling][BrushCandidateConstruction]")
+{
+  const auto precision = GENERATE(-1, 1, 3);
+  const auto bounds = vm::bbox3d{4096};
+  auto builder = BrushBuilder{MapFormat::Valve, bounds};
+  const auto circle = precision < 0 ? CircleShape{EdgeAlignedCircle{4}}
+                                    : CircleShape{ScalableCircle{size_t(precision)}};
+  auto source = BrushNode{
+    builder.createCylinder(
+      vm::bbox3d{{-64, -64, 0}, {64, 64, 64}}, circle, vm::axis::z, "synthetic/missing")
+    | kdl::value()};
+  source.setLinkId("profile-clone-link");
+  source.setFilePosition(123, 17);
+  source.selectFace(0);
+  auto candidate = source.brush();
+  candidate.face(0).deselect();
+  candidate.face(candidate.faceCount() - 1).select();
+  REQUIRE(candidate.transform(bounds, vm::translation_matrix(vm::vec3d{1, 2, 4}), true)
+            .is_success());
+  auto legacyCheck =
+    std::unique_ptr<BrushNode>{static_cast<BrushNode*>(source.clone(bounds))};
+  static_cast<void>(legacyCheck->setBrush(candidate));
+  const auto directCheck = source.cloneWithBrush(candidate);
+  REQUIRE(directCheck->brush() == legacyCheck->brush());
+  REQUIRE(directCheck->brush().face(candidate.faceCount() - 1).selected());
+  REQUIRE_FALSE(directCheck->brush().face(0).selected());
+  constexpr auto iterations = size_t{2000};
+  for (auto round = 0; round < 5; ++round)
+  {
+    auto legacyMilliseconds = double{0};
+    auto directMilliseconds = double{0};
+    auto checksum = size_t{0};
+    const auto run = [&](const bool direct) {
+      const auto start = std::chrono::steady_clock::now();
+      for (auto i = size_t{0}; i < iterations; ++i)
+      {
+        auto copy = std::unique_ptr<BrushNode>{};
+        if (direct)
+        {
+          copy = source.cloneWithBrush(candidate);
+        }
+        else
+        {
+          copy.reset(static_cast<BrushNode*>(source.clone(bounds)));
+          static_cast<void>(copy->setBrush(candidate));
+        }
+        checksum += copy->brush().faceCount() + (copy->hasSelectedFaces() ? 1 : 0);
+      }
+      return std::chrono::duration<double, std::milli>{
+        std::chrono::steady_clock::now() - start}
+        .count();
+    };
+    if (round % 2 == 0)
+    {
+      legacyMilliseconds = run(false);
+      directMilliseconds = run(true);
+    }
+    else
+    {
+      directMilliseconds = run(true);
+      legacyMilliseconds = run(false);
+    }
+    CHECK(checksum == 2 * iterations * (candidate.faceCount() + 1));
+    CHECK(source.brush().face(0).selected());
+    CHECK_FALSE(candidate.face(0).selected());
+    CHECK(candidate.face(candidate.faceCount() - 1).selected());
+    std::cout << "A577_CANDIDATE_CONSTRUCTION faces=" << candidate.faceCount()
+              << " iterations=" << iterations << " round=" << round
+              << " legacy_first=" << (round % 2 == 0)
+              << " legacy_ms=" << legacyMilliseconds
+              << " direct_ms=" << directMilliseconds
+              << " equal_candidate_metadata_selection=1 no_native_admission_timed=1\n";
+  }
+}
 
 TEST_CASE("BrushNode")
 {

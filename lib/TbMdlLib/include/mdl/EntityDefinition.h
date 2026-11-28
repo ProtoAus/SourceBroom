@@ -21,6 +21,7 @@
 
 #include "base/Color.h"
 #include "mdl/DecalDefinition.h"
+#include "mdl/EntityHelper.h"
 #include "mdl/ModelDefinition.h"
 #include "mdl/PropertyDefinition.h"
 
@@ -42,8 +43,10 @@ struct PointEntityDefinition
   vm::bbox3d bounds;
   ModelDefinition modelDefinition;
   DecalDefinition decalDefinition;
+  std::vector<EntityHelper> helpers = {};
 
-  kdl_reflect_decl(PointEntityDefinition, bounds, modelDefinition, decalDefinition);
+  kdl_reflect_decl(
+    PointEntityDefinition, bounds, modelDefinition, decalDefinition, helpers);
 };
 
 struct EntityDefinition

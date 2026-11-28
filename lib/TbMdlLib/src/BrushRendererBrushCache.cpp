@@ -94,6 +94,20 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
   for (const auto& face : brush.faces())
   {
     auto indexOfFirstVertexRelativeToBrush = m_cachedVertices.size();
+    // Orthonormal world-space basis of the base face, independent of texture scale.
+    // Displacements retain this basis rather than rotating luxels with mesh normals.
+    const auto n = face.boundary().normal;
+    const auto cardinal =
+      std::abs(n.z()) > std::abs(n.x()) ? vm::vec3d{1, 0, 0} : vm::vec3d{0, 0, 1};
+    const auto u = vm::normalize(vm::cross(cardinal, n));
+    const auto v = vm::cross(n, u);
+    const auto lighting = [&](const vm::vec3d& p, const float alpha) {
+      return vm::vec4f{
+        alpha,
+        float(face.sourceLightmapScale().value_or(0)),
+        float(vm::dot(p, u)),
+        float(vm::dot(p, v))};
+    };
 
     // The boundary is in CCW order, but the renderer expects CW order:
     auto& boundary = face.geometry()->boundary();
@@ -114,7 +128,7 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
         vm::vec3f{position},
         vm::vec3f{face.boundary().normal},
         face.uvCoords(position),
-        vm::vec<float, 1>{0.0f});
+        lighting(position, 0.0f));
 
       currentHalfEdge = currentHalfEdge->previous();
     }
@@ -128,7 +142,9 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
           vm::vec3f{displacement->positions()[i]},
           vm::vec3f{displacement->normals()[i]},
           face.uvCoords(displacement->basePositions()[i]),
-          vm::vec<float, 1>{static_cast<float>(displacement->alphas()[i] / 255.0)});
+          lighting(
+            displacement->basePositions()[i],
+            static_cast<float>(displacement->alphas()[i] / 255.0)));
       }
     }
     // face cache
@@ -169,7 +185,8 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
         face1.sourceDisplacement() ? &face2 : &face1,
         face2.sourceDisplacement() ? &face1 : &face2,
         vertexIndex1RelativeToBrush,
-        vertexIndex2RelativeToBrush});
+        vertexIndex2RelativeToBrush,
+        false});
   }
 
   for (const auto& cached : m_cachedFacesSortedByMaterial)
@@ -177,14 +194,16 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
     if (const auto& displacement = cached.face->sourceDisplacement())
     {
       const auto side = displacement->size();
-      const auto edge = [&](const size_t a, const size_t b) {
+      const auto edge = [&](const size_t a, const size_t b, const bool interior) {
         m_cachedEdges.push_back(
           CachedEdge{
             cached.face,
             cached.face,
             static_cast<GLuint>(cached.indexOfFirstVertexRelativeToBrush + a),
-            static_cast<GLuint>(cached.indexOfFirstVertexRelativeToBrush + b)});
+            static_cast<GLuint>(cached.indexOfFirstVertexRelativeToBrush + b),
+            interior});
       };
+      const auto last = side - 1;
       for (size_t y = 0; y < side; ++y)
       {
         for (size_t x = 0; x < side; ++x)
@@ -192,21 +211,21 @@ void BrushRendererBrushCache::validateVertexCache(const mdl::BrushNode& brushNod
           const auto i = y * side + x;
           if (x + 1 < side)
           {
-            edge(i, i + 1);
+            edge(i, i + 1, y != 0 && y != last);
           }
           if (y + 1 < side)
           {
-            edge(i, i + side);
+            edge(i, i + side, x != 0 && x != last);
           }
           if (x + 1 < side && y + 1 < side)
           {
             if ((x + y) % 2)
             {
-              edge(i + 1, i + side);
+              edge(i + 1, i + side, true);
             }
             else
             {
-              edge(i, i + side + 1);
+              edge(i, i + side + 1, true);
             }
           }
         }

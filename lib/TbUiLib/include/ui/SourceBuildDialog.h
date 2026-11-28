@@ -18,7 +18,10 @@ class SourceBuild;
 // initialPlay selects the primary button; nothing compiles or launches until clicked.
 class SourceBuildDialog;
 SourceBuildDialog* showSourceBuildDialog(
-  QWidget* parent, const QString& savedVmf, bool initialPlay = false);
+  QWidget* parent,
+  const QString& savedVmf,
+  bool initialPlay = false,
+  const QString& gameDirectory = {});
 
 class SourceBuildDialog : public QDialog
 {
@@ -27,7 +30,11 @@ private:
   SourceBuild* m_build;
 
 public:
-  SourceBuildDialog(QWidget* parent, const QString& savedVmf, bool initialPlay);
+  SourceBuildDialog(
+    QWidget* parent,
+    const QString& savedVmf,
+    bool initialPlay,
+    const QString& gameDirectory = {});
   void reject() override;
 
 signals:

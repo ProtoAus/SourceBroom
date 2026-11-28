@@ -15,7 +15,12 @@
 #include "mdl/SourceModelReader.h"
 
 #include "kd/path_utils.h"
+#include "kd/string_compare.h"
+#include "kd/vector_utils.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <map>
 #include <stdexcept>
 
@@ -56,7 +61,7 @@ struct Materials
   gl::Material load(const std::string& name, const std::vector<std::string>& directories)
   {
     auto path = std::filesystem::path{};
-    for (const auto& directory : directories)
+    for (const auto& directory : name.empty() ? std::vector<std::string>{} : directories)
     {
       auto candidate = std::filesystem::path{"materials"} / directory / name;
       candidate.replace_extension(".vmt");
@@ -82,20 +87,42 @@ struct Materials
       {
         if (path.empty())
         {
-          throw std::runtime_error("material not found: " + name);
+          throw std::runtime_error(
+            name.empty() ? "unusable material name" : "material not found: " + name);
         }
         auto base = loadSourceMaterial(path, fs, SourceMaterialMode::BaseTexturePreview);
         if (base.is_error())
         {
-          throw std::runtime_error("unsupported or invalid VMT: " + key);
+          // Like the material browser, show the base image of shaders and effects
+          // this preview does not implement (phong, rim lights, teeth...) rather
+          // than the fallback tile.
+          base = loadSourceMaterial(path, fs, SourceMaterialMode::EditorPreview);
+        }
+        if (base.is_error())
+        {
+          throw std::runtime_error(
+            "unsupported or invalid VMT: " + key + " ("
+            + std::get<Error>(base.error()).msg + ")");
         }
         const auto info = std::move(base) | kdl::value();
+        if (info.baseTexture.empty())
+        {
+          // Untextured generic material: white modulated by $color.
+          auto pixels = makeSourceSolidColorTexture(info.colorModulation);
+          for (const auto& buffer : pixels.buffersIfLoaded())
+          {
+            remaining -= std::min(remaining, buffer.size());
+          }
+          return gl::createTextureResource(std::move(pixels));
+        }
         const auto bytes = readFile(fs, info.baseTexture, SourceModelMaxFileSize);
         auto reader = fs::Reader::from(bytes.data(), bytes.data() + bytes.size());
-        auto decoded = loadVtfTexture(reader, remaining);
+        auto decoded = loadVtfTexture(reader, remaining, true);
         if (decoded.is_error())
         {
-          throw std::runtime_error("unsupported or invalid VTF: " + key);
+          throw std::runtime_error(
+            "unsupported or invalid VTF: " + key + " ("
+            + std::get<Error>(decoded.error()).msg + ")");
         }
         auto pixels = std::move(decoded) | kdl::value();
         pixels.setAlphaDomain(info.alphaDomain);
@@ -156,8 +183,20 @@ Result<EntityModelData> loadSourceModel(
     vvdPath.replace_extension(".vvd");
     auto vtxPath = path;
     vtxPath.replace_extension(".dx90.vtx");
+    const auto mdl = readFile(fs, path, SourceModelMaxFileSize);
+    if (classifySourceModelGeometry(mdl) == SourceModelGeometryKind::Empty)
+    {
+      // Animation libraries have no drawable body variants and no VTX/VVD.
+      // They are valid metadata, not failed visible entity models.
+      auto data = EntityModelData{PitchType::Normal, Orientation::Oriented};
+      data.addFrame("empty", vm::bbox3f{0.0f});
+      // Match the existing valid blank-body representation: a successful empty
+      // renderer, not nullptr (which the manager reports as a renderer failure).
+      data.setBodyParts({EntityModelBodyPart{1, {{}}, "empty", {"empty"}}}, {});
+      return data;
+    }
     const auto geometry = readSourceModel(
-      readFile(fs, path, SourceModelMaxFileSize),
+      mdl,
       readFile(fs, vvdPath, SourceModelMaxFileSize),
       readFile(fs, vtxPath, SourceModelMaxFileSize));
     auto data = EntityModelData{PitchType::Normal, Orientation::Oriented};
@@ -175,7 +214,12 @@ Result<EntityModelData> loadSourceModel(
         }
         models.push_back(std::move(surfaces));
       }
-      bodyParts.push_back({part.base, std::move(models)});
+      auto names = std::vector<std::string>{};
+      for (const auto& model : part.models)
+      {
+        names.push_back(model.name);
+      }
+      bodyParts.push_back({part.base, std::move(models), part.name, std::move(names)});
     }
     auto surfaceFrames = std::vector<std::unique_ptr<EntityModelFrame>>{};
     if (decodedTextureBudget < Materials::FallbackBytes)
@@ -221,6 +265,100 @@ Result<EntityModelData> loadSourceModel(
     }
     data.setBodyParts(std::move(bodyParts), std::move(surfaceFrames));
     return data;
+  }
+  catch (const std::exception& e)
+  {
+    return Error{e.what()};
+  }
+}
+
+std::optional<std::filesystem::path> findSourceSpriteMaterial(
+  const std::filesystem::path& path, const fs::FileSystem& fs)
+{
+  const auto extension = kdl::path_to_lower(path.extension());
+  // "sprites/glow01.spr" is the GoldSrc spelling that FGD defaults and many maps still
+  // carry; the engine loads the material of that name.
+  const auto legacySprite = extension == ".spr";
+  if (path.empty() || (!extension.empty() && extension != ".vmt" && !legacySprite))
+  {
+    return std::nullopt;
+  }
+  auto candidate =
+    kdl::ci::str_is_equal(kdl::path_front(path).generic_string(), "materials")
+      ? path
+      : std::filesystem::path{"materials"} / path;
+  if (extension.empty())
+  {
+    candidate += ".vmt";
+  }
+  else if (legacySprite)
+  {
+    candidate.replace_extension(".vmt");
+  }
+  return fs.pathInfo(candidate) == fs::PathInfo::File ? std::optional{candidate}
+                                                       : std::nullopt;
+}
+
+Result<EntityModelData> loadSourceSpriteModel(
+  const std::filesystem::path& materialPath, const fs::FileSystem& fs)
+{
+  constexpr auto SpriteTextureBudget = size_t{16} * 1024 * 1024;
+  constexpr auto UnitsPerPixel = 0.25f;
+  try
+  {
+    return loadSourceMaterial(materialPath, fs, SourceMaterialMode::EditorPreview)
+           | kdl::and_then([&](auto info) -> Result<EntityModelData> {
+               if (info.baseTexture.empty())
+               {
+                 return Error{"Source sprite material has no image"};
+               }
+               const auto bytes = readFile(fs, info.baseTexture, SourceModelMaxFileSize);
+               auto reader = fs::Reader::from(bytes.data(), bytes.data() + bytes.size());
+               return loadVtfTexture(reader, SpriteTextureBudget, true)
+                      | kdl::transform([&](auto texture) {
+                          // Sprites blend by their texture's own alpha and face the
+                          // camera, so keep the VTF alpha domain and never cull.
+                          texture.setEmbeddedDefaults(gl::SourceEmbeddedDefaults{
+                            true, info.alphaTestReference, info.opacity});
+                          const auto w = float(texture.width()) * UnitsPerPixel;
+                          const auto h = float(texture.height()) * UnitsPerPixel;
+                          const auto origin =
+                            info.spriteOrigin.value_or(std::array{0.5f, 0.5f});
+                          // Texture v grows downward, view-plane y grows upward.
+                          const auto x1 = -origin[0] * w, x2 = x1 + w;
+                          const auto y2 = origin[1] * h, y1 = y2 - h;
+
+                          auto data =
+                            EntityModelData{PitchType::Normal, Orientation::ViewPlaneParallel};
+                          auto& surface =
+                            data.addSurface(materialPath.filename().string(), 1);
+                          auto material = gl::Material{
+                            materialPath.generic_string(),
+                            gl::createTextureResource(std::move(texture))};
+                          material.setRelativePath(materialPath);
+                          surface.setSkins(kdl::vec_from(std::move(material)));
+
+                          const auto extent = std::max(std::abs(x1), std::abs(x2));
+                          auto& frame = data.addFrame(
+                            "frame",
+                            vm::bbox3f{
+                              vm::vec3f{-extent, -extent, y1},
+                              vm::vec3f{extent, extent, y2}});
+                          auto vertices = std::vector<EntityModelVertex>{
+                            EntityModelVertex{{x1, y1, 0}, {0, 1}},
+                            EntityModelVertex{{x1, y2, 0}, {0, 0}},
+                            EntityModelVertex{{x2, y2, 0}, {1, 0}},
+                            EntityModelVertex{{x2, y2, 0}, {1, 0}},
+                            EntityModelVertex{{x2, y1, 0}, {1, 1}},
+                            EntityModelVertex{{x1, y1, 0}, {0, 1}},
+                          };
+                          surface.addMesh(
+                            frame,
+                            std::move(vertices),
+                            gl::IndexRangeMap{gl::PrimType::Triangles, 0, 6});
+                          return data;
+                        });
+             });
   }
   catch (const std::exception& e)
   {

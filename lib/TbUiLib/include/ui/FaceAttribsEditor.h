@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <tuple>
 
@@ -32,13 +33,14 @@ class QAbstractButton;
 class QLabel;
 class QLineEdit;
 class QGridLayout;
-class QSpinBox;
 class QDoubleSpinBox;
+class QScrollArea;
 
 namespace tb
 {
 namespace mdl
 {
+class BrushNode;
 enum class UvFitDirection;
 enum class UvJustifyDirection;
 } // namespace mdl
@@ -60,6 +62,7 @@ private:
   MapDocument& m_document;
 
   UvEditor* m_uvEditor = nullptr;
+  QScrollArea* m_sourceAttributesScroll = nullptr;
 
   QAbstractButton* m_alignButton = nullptr;
   QAbstractButton* m_justifyUpButton = nullptr;
@@ -96,32 +99,6 @@ private:
   QLineEdit* m_colorEditor = nullptr;
   QAbstractButton* m_colorUnsetButton = nullptr;
 
-  QWidget* m_displacementEditor = nullptr;
-  QSpinBox* m_displacementRow = nullptr;
-  QSpinBox* m_displacementColumn = nullptr;
-  QDoubleSpinBox* m_displacementDistance = nullptr;
-  QAbstractButton* m_applyDisplacement = nullptr;
-  QDoubleSpinBox* m_displacementAlpha = nullptr;
-  QAbstractButton* m_applyDisplacementAlpha = nullptr;
-  QAbstractButton* m_initializeDisplacementAlpha = nullptr;
-  QLabel* m_displacementAlphaStatus = nullptr;
-  std::array<QDoubleSpinBox*, 3> m_displacementOffset{};
-  QAbstractButton* m_applyDisplacementOffset = nullptr;
-  QAbstractButton* m_initializeDisplacementOffsets = nullptr;
-  QLabel* m_displacementOffsetStatus = nullptr;
-  QAbstractButton* m_sewDisplacements = nullptr;
-  std::optional<std::size_t> m_sewIntent;
-  struct DisplacementOffsetIntent
-  {
-    std::size_t generation;
-    bool initialize;
-    std::size_t row;
-    std::size_t column;
-    std::array<double, 3> value;
-  };
-  std::size_t m_displacementGeneration = 0;
-  bool m_displacementControlsCurrent = false;
-  std::optional<DisplacementOffsetIntent> m_displacementOffsetIntent;
   SignalDelayer* m_updateControlsSignalDelayer = nullptr;
 
   NotifierConnection m_notifierConnection;
@@ -152,10 +129,6 @@ private:
   void surfaceValueUnset();
   void colorValueUnset();
   void updateIncrements();
-  void updateDisplacementSample();
-  void invalidateDisplacementOffsetIntent();
-  void prepareDisplacementOffset(bool initialize);
-  void applyDisplacementOffset(bool initialize);
 
 private:
   void createGui(AppController& appController);

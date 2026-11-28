@@ -91,6 +91,15 @@ bool MapViewActivationTracker::eventFilter(QObject* object, QEvent* event)
     killFocusEvent(static_cast<QFocusEvent*>(event), widget);
     break;
   case QEvent::MouseButtonPress:
+    // Explicitly armed painters/property rings receive the activation click too.
+    if (
+      widget->property("sourceLightmapPainterActive").toBool()
+      || widget->property("sourceEntityDirectionActive").toBool())
+    {
+      activate();
+      widget->setFocus(Qt::MouseFocusReason);
+      break;
+    }
     if (mouseDownEvent(static_cast<QMouseEvent*>(event), widget))
     {
       return true;
@@ -217,7 +226,9 @@ void MapViewActivationTracker::setFocusCursor()
 
 void MapViewActivationTracker::setFocusCursor(MapViewBase* mapView)
 {
-  mapView->setCursor(Qt::PointingHandCursor);
+  mapView->setCursor(
+    mapView->property("sourceLightmapPainterActive").toBool() ? Qt::CrossCursor
+                                                              : Qt::PointingHandCursor);
 }
 
 void MapViewActivationTracker::clearFocusCursor()
@@ -230,7 +241,9 @@ void MapViewActivationTracker::clearFocusCursor()
 
 void MapViewActivationTracker::clearFocusCursor(MapViewBase* mapView)
 {
-  mapView->setCursor(Qt::ArrowCursor);
+  mapView->setCursor(
+    mapView->property("sourceLightmapPainterActive").toBool() ? Qt::CrossCursor
+                                                              : Qt::ArrowCursor);
 }
 
 } // namespace tb::ui

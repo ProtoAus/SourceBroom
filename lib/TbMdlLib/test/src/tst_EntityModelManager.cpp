@@ -27,6 +27,12 @@
 #include "mdl/GameInfo.h"
 #include "mdl/ModelSpecification.h"
 
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
 
@@ -34,6 +40,25 @@ namespace tb::mdl
 {
 namespace
 {
+
+// Keeps what would reach the console; debug lines do not in a release build.
+struct RecordingLogger : Logger
+{
+  std::vector<std::pair<LogLevel, std::string>> lines;
+
+  size_t count(const LogLevel level) const
+  {
+    return size_t(std::ranges::count_if(lines, [&](const auto& line) {
+      return line.first == level;
+    }));
+  }
+
+private:
+  void doLog(const LogLevel level, const std::string_view message) override
+  {
+    lines.emplace_back(level, std::string{message});
+  }
+};
 
 GameInfo makeTestGameInfo()
 {
@@ -87,14 +112,45 @@ TEST_CASE("EntityModelManager")
       CHECK(model1 == model2);
     }
 
-    SECTION("loads a model whose data is null if the underlying file does not exist")
+    SECTION("has no model for a file the content does not have")
     {
-      // model() always returns a non-null EntityModel; the load failure only surfaces
-      // once the (synchronously loaded) data resource is inspected.
-      const auto* model = manager.model("does_not_exist.mdl");
-      REQUIRE(model != nullptr);
-      CHECK(model->data() == nullptr);
+      CHECK_FALSE(manager.missing("does_not_exist.mdl"));
+      CHECK(manager.model("does_not_exist.mdl") == nullptr);
+      CHECK(manager.missing("does_not_exist.mdl"));
+      CHECK_FALSE(manager.missing("armor.mdl"));
     }
+  }
+
+  SECTION("a model the content lacks is not an error")
+  {
+    // A game's definitions name editor models and icons an install may not have.
+    // Browsing the entity list asks for every one of them.
+    auto recorder = RecordingLogger{};
+    auto quiet = EntityModelManager{
+      gameInfo,
+      fileSystem,
+      [](auto resourceLoader) {
+        return gl::createResourceSync(std::move(resourceLoader));
+      },
+      recorder};
+    CHECK(quiet.model("models/weapons/absent.mdl") == nullptr);
+    CHECK(quiet.frame({"models/weapons/absent.mdl", 0, 0}) == nullptr);
+    CHECK(quiet.renderer({"editor/absent.vmt", 0, 0}) == nullptr);
+    CHECK(recorder.count(LogLevel::Error) == 0);
+    CHECK(recorder.count(LogLevel::Warn) == 0);
+    CHECK(recorder.count(LogLevel::Info) == 0);
+
+    // A model an entity of the map names itself is worth one line, once.
+    quiet.warnMissing("models/weapons/absent.mdl");
+    quiet.warnMissing("models/weapons/absent.mdl");
+    REQUIRE(recorder.count(LogLevel::Warn) == 1);
+    CHECK(recorder.count(LogLevel::Error) == 0);
+
+    // New content may have it: nothing is remembered across clear().
+    quiet.clear();
+    CHECK_FALSE(quiet.missing("models/weapons/absent.mdl"));
+    quiet.warnMissing("models/weapons/absent.mdl");
+    CHECK(recorder.count(LogLevel::Warn) == 2);
   }
 
   SECTION("frame")
@@ -172,11 +228,15 @@ TEST_CASE("EntityModelManager")
     REQUIRE(modelBeforeClear != nullptr);
     REQUIRE(modelBeforeClear->data() != nullptr);
 
+    const auto revisionBeforeClear = manager.revision();
     manager.clear();
+    // Renderers and models handed out before are gone; borrowers compare revisions.
+    CHECK(manager.revision() != revisionBeforeClear);
 
     const auto* modelAfterClear = manager.model("armor.mdl");
     CHECK(modelAfterClear != nullptr);
     CHECK(modelAfterClear->data() != nullptr);
+    CHECK(manager.revision() != revisionBeforeClear);
   }
 
   SECTION("findEntityModelsByTextureResourceId")

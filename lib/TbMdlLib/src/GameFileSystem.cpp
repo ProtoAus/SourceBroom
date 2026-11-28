@@ -24,6 +24,7 @@
 #include "fs/DiskIO.h"
 #include "fs/DkPakFileSystem.h"
 #include "fs/IdPakFileSystem.h"
+#include "fs/LazyDiskFileSystem.h"
 #include "fs/PathInfo.h"
 #include "fs/TraversalMode.h"
 #include "fs/VpkFileSystem.h"
@@ -38,6 +39,8 @@
 #include "kd/string_compare.h"
 #include "kd/string_compare_natural.h"
 
+#include <fmt/format.h>
+
 #include <memory>
 #include <ranges>
 
@@ -49,19 +52,34 @@ void GameFileSystem::initialize(
   const GameConfig& gameConfig,
   const std::filesystem::path& gamePath,
   const std::vector<std::filesystem::path>& additionalSearchPaths,
-  Logger& logger)
+  Logger& logger,
+  std::stop_token stopToken)
 {
   unmountAll();
+  m_initialLoadFinished = std::make_shared<std::atomic_bool>(false);
+  if (stopToken.stop_requested())
+  {
+    return;
+  }
 
   if (kdl::ci::str_is_equal(gameConfig.fileSystemConfig.packageFormat.format, "vpk"))
   {
     addDefaultAssetPaths(environmentConfig, gameConfig, logger);
-    addSourceFileSystems(gamePath / gameConfig.fileSystemConfig.searchPath, logger)
-      | kdl::transform_error(
-        [&](auto e) { logger.error() << "Could not mount Source content: " << e.msg; });
+    addSourceFileSystems(
+      gamePath / gameConfig.fileSystemConfig.searchPath, logger, stopToken)
+      | kdl::transform_error([&](auto e) {
+          if (!stopToken.stop_requested())
+          {
+            logger.error() << "Could not mount Source content: " << e.msg;
+          }
+        });
     for (const auto& path : additionalSearchPaths)
     {
-      addSearchPath(gameConfig, gamePath, path, logger);
+      if (stopToken.stop_requested())
+      {
+        return;
+      }
+      addSearchPath(gameConfig, gamePath, path, logger, stopToken);
     }
     return;
   }
@@ -75,24 +93,66 @@ void GameFileSystem::initialize(
 }
 
 Result<void> GameFileSystem::initializeSource(
-  const std::filesystem::path& gameDirectory, Logger& logger)
+  const std::filesystem::path& gameDirectory, Logger& logger, std::stop_token stopToken)
+{
+  return initializeSourceLibraries({gameDirectory}, logger, stopToken);
+}
+
+Result<void> GameFileSystem::initializeSourceLibraries(
+  const std::vector<std::filesystem::path>& directories,
+  Logger& logger,
+  const std::stop_token stopToken)
 {
   unmountAll();
-  return addSourceFileSystems(gameDirectory, logger);
+  m_initialLoadFinished = std::make_shared<std::atomic_bool>(false);
+  for (auto it = directories.rbegin(); it != directories.rend(); ++it)
+  {
+    auto mounted = addSourceFileSystems(*it, logger, stopToken);
+    if (mounted.is_error())
+    {
+      unmountAll();
+      return mounted;
+    }
+  }
+  return stopToken.stop_requested()
+           ? Result<void>{Error{"Source content indexing cancelled"}}
+           : kdl::void_success;
 }
 
 Result<void> GameFileSystem::addSourceFileSystems(
-  const std::filesystem::path& gameDirectory, Logger& logger)
+  const std::filesystem::path& gameDirectory, Logger& logger, std::stop_token stopToken)
 {
+  if (stopToken.stop_requested())
+  {
+    return Error{"Source content indexing cancelled"};
+  }
   return fs::Disk::openFile(gameDirectory / "gameinfo.txt")
          | kdl::and_then([&](auto file) {
              auto reader = file->reader().buffer();
-             return sourceSearchPaths(reader.readString(reader.size()), gameDirectory);
+             return sourceSearchPaths(
+               reader.readString(reader.size()),
+               gameDirectory,
+               {},
+               m_disabledSourceMounts);
            })
          | kdl::and_then([&](auto paths) -> Result<void> {
+             const auto mountPackage = [&](const std::filesystem::path& path) {
+               return fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
+                        return fs::createImageFileSystem<fs::VpkFileSystem>(
+                          std::move(file), path, stopToken);
+                      })
+                      | kdl::transform([&](auto image) {
+                          image->setMetadata(fs::makeImageFileSystemMetadata(path));
+                          mount("", std::move(image));
+                        });
+             };
              // VirtualFileSystem searches the most recently mounted filesystem first.
              for (auto it = paths.rbegin(); it != paths.rend(); ++it)
              {
+               if (stopToken.stop_requested())
+               {
+                 return Error{"Source content indexing cancelled"};
+               }
                auto path = *it;
                if (kdl::ci::str_is_equal(path.extension().string(), ".vpk"))
                {
@@ -102,28 +162,54 @@ Result<void> GameFileSystem::addSourceFileSystems(
                  }
                  if (fs::Disk::pathInfo(path) != fs::PathInfo::File)
                  {
-                   logger.warn() << "Missing Source package " << path;
+                   // gameinfo.txt lists packages an install need not have, a
+                   // language pack for one; the engine skips them without a word.
+                   logger.info() << "Source package not installed: " << path;
                    continue;
                  }
-                 auto result = fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
-                                 return fs::createImageFileSystem<fs::VpkFileSystem>(
-                                   std::move(file), path);
-                               });
-                 if (result.is_error())
+                 if (auto mounted = mountPackage(path); mounted.is_error())
                  {
-                   return std::move(result) | kdl::transform([](auto) {});
+                   return mounted;
                  }
-                 auto image = std::move(result) | kdl::value();
-                 image->setMetadata(fs::makeImageFileSystemMetadata(path));
-                 mount("", std::move(image));
                }
                else if (fs::Disk::pathInfo(path) == fs::PathInfo::Directory)
                {
-                 addFileSystemPath(path, logger);
+                 // The Left 4 Dead, Portal 2 and CS:GO engine branches keep a search
+                 // path's content in pak01_dir.vpk, pak02_dir.vpk, ... inside the
+                 // directory and mount them without gameinfo.txt naming them. A higher
+                 // number overrides a lower one, and the loose files override them all.
+                 for (auto number = 1; number < 100; ++number)
+                 {
+                   if (stopToken.stop_requested())
+                   {
+                     return Error{"Source content indexing cancelled"};
+                   }
+                   const auto package = path / fmt::format("pak{:02}_dir.vpk", number);
+                   if (fs::Disk::pathInfo(package) != fs::PathInfo::File)
+                   {
+                     break;
+                   }
+                   if (auto mounted = mountPackage(package); mounted.is_error())
+                   {
+                     return mounted;
+                   }
+                 }
+                 // Only Source loose mounts are lazy. Snapshot root membership now;
+                 // index a top-level subtree on demand, with ordinary DiskFileSystem
+                 // case handling and explicit-reload freshness. Mount order is unchanged.
+                 mount(
+                   "",
+                   std::make_unique<fs::LazyDiskFileSystem>(
+                     path,
+                     [&logger](const Error& error) {
+                       logger.error() << "Could not index Source content: " << error.msg;
+                     },
+                     stopToken,
+                     m_initialLoadFinished));
                }
                else
                {
-                 logger.warn() << "Missing Source search path " << path;
+                 logger.info() << "Source search path not present: " << path;
                }
              }
              return kdl::void_success;
@@ -182,25 +268,40 @@ void GameFileSystem::addSearchPath(
   const GameConfig& config,
   const std::filesystem::path& gamePath,
   const std::filesystem::path& searchPath,
-  Logger& logger)
+  Logger& logger,
+  std::stop_token stopToken)
 {
   const auto fixedPath = fs::Disk::fixPath(gamePath / searchPath);
-  addFileSystemPath(fixedPath, logger);
-  addFileSystemPackages(config, fixedPath, logger);
+  addFileSystemPath(fixedPath, logger, stopToken);
+  if (!stopToken.stop_requested())
+  {
+    addFileSystemPackages(config, fixedPath, logger, stopToken);
+  }
 }
 
-void GameFileSystem::addFileSystemPath(const std::filesystem::path& path, Logger& logger)
+void GameFileSystem::addFileSystemPath(
+  const std::filesystem::path& path, Logger& logger, std::stop_token stopToken)
 {
   logger.info() << "Adding file system path " << path;
-  mount("", std::make_unique<fs::DiskFileSystem>(path, [&](const Error& error) {
+  mount(
+    "",
+    std::make_unique<fs::DiskFileSystem>(
+      path,
+      [&](const Error& error) {
+        if (!stopToken.stop_requested())
+        {
           logger.error() << "Could not index game file system: " << error.msg;
-        }));
+        }
+      },
+      stopToken));
 }
 
 namespace
 {
 Result<std::unique_ptr<fs::FileSystem>> createImageFileSystem(
-  const std::string& packageFormat, const std::filesystem::path& path)
+  const std::string& packageFormat,
+  const std::filesystem::path& path,
+  std::stop_token stopToken)
 {
   const auto setMetadataAndCast = [&](auto fs) {
     fs->setMetadata(fs::makeImageFileSystemMetadata(path));
@@ -210,7 +311,8 @@ Result<std::unique_ptr<fs::FileSystem>> createImageFileSystem(
   if (kdl::ci::str_is_equal(packageFormat, "vpk"))
   {
     return fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
-             return fs::createImageFileSystem<fs::VpkFileSystem>(std::move(file), path);
+             return fs::createImageFileSystem<fs::VpkFileSystem>(
+               std::move(file), path, stopToken);
            })
            | kdl::transform(setMetadataAndCast);
   }
@@ -240,7 +342,10 @@ Result<std::unique_ptr<fs::FileSystem>> createImageFileSystem(
 } // namespace
 
 void GameFileSystem::addFileSystemPackages(
-  const GameConfig& config, const std::filesystem::path& searchPath, Logger& logger)
+  const GameConfig& config,
+  const std::filesystem::path& searchPath,
+  Logger& logger,
+  std::stop_token stopToken)
 {
   const auto& fileSystemConfig = config.fileSystemConfig;
   const auto& packageFormatConfig = fileSystemConfig.packageFormat;
@@ -270,8 +375,13 @@ void GameFileSystem::addFileSystemPackages(
               return p.string();
             });
           return packagePaths | kdl::views::as_rvalue
-                 | std::views::transform([&](auto absPackagePath) {
-                     return createImageFileSystem(packageFormat, absPackagePath)
+                 | std::views::transform([&](auto absPackagePath) -> Result<void> {
+                     if (stopToken.stop_requested())
+                     {
+                       return Error{"Package indexing cancelled"};
+                     }
+                     return createImageFileSystem(
+                              packageFormat, absPackagePath, stopToken)
                             | kdl::transform([&](auto fs) {
                                 logger.info()
                                   << "Adding file system package "
@@ -282,7 +392,10 @@ void GameFileSystem::addFileSystemPackages(
                  | kdl::fold;
         })
       | kdl::transform_error([&](auto e) {
-          logger.error() << "Could not add file system packages: " << e.msg;
+          if (!stopToken.stop_requested())
+          {
+            logger.error() << "Could not add file system packages: " << e.msg;
+          }
         });
   }
 }

@@ -57,7 +57,8 @@ auto addNonAsciiDirs(const std::filesystem::path& rootPath)
 } // namespace
 
 TestEnvironment::TestEnvironment(const SetupFunction& setup)
-  : m_sandboxPath{makeSandboxPath(std::filesystem::current_path())}
+  : m_sandboxPath{
+      makeSandboxPath(std::filesystem::temp_directory_path() / "SourceBroom-tests")}
   , m_dir{addNonAsciiDirs(m_sandboxPath) / Catch::getResultCapture().getCurrentTestName()}
 {
   createTestEnvironment(setup);

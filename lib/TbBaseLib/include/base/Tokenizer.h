@@ -389,7 +389,11 @@ public:
 
   size_t length() const { return size_t(m_end - m_begin); }
 
-  std::string_view remainder() const { return std::string_view{curPos(), length()}; }
+  // From the cursor to the end of the input, not past it.
+  std::string_view remainder() const
+  {
+    return std::string_view{curPos(), size_t(m_end - curPos())};
+  }
 
 public:
   TokenizerState snapshot() const { return m_state; }

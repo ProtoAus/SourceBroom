@@ -30,8 +30,10 @@
 #include "vm/bbox.h"
 #include "vm/quat.h" // IWYU pragma: keep
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tb
@@ -95,9 +97,17 @@ private:
   vm::quatf m_rotation;
 
   bool m_group = false;
+  // Source maps: groups are kinds of entity in order of use (mdl::SourceEntityCategory)
+  // under a group of the classes placed most recently, not the name's first word.
+  bool m_groupByKind = false;
+  std::vector<std::string> m_recentClassnames;
   bool m_hideUnused = false;
   mdl::EntityDefinitionSortOrder m_sortOrder;
   std::string m_filterText;
+  // Definition and model revisions whose pointers the current layout cells borrow.
+  std::optional<std::pair<uint64_t, uint64_t>> m_layoutRevisions;
+
+  std::vector<std::string> m_groupTitles;
 
   NotifierConnection m_notifierConnection;
 
@@ -112,18 +122,26 @@ public:
 
   void setSortOrder(mdl::EntityDefinitionSortOrder sortOrder);
   void setGroup(bool group);
+  void setGroupByKind(bool groupByKind);
+  // Most recent first. Shown as the first group when grouping by kind.
+  void setRecentClassnames(std::vector<std::string> classnames);
+  // The headings of the last layout, in order; empty when not grouped.
+  const std::vector<std::string>& groupTitles() const { return m_groupTitles; }
   void setHideUnused(bool hideUnused);
   void setFilterText(const std::string& filterText);
 
 private:
   void doInitLayout(Layout& layout) override;
   void doReloadLayout(Layout& layout) override;
+  bool doLayoutIsCurrent() const override;
 
   bool dndEnabled() override;
   QString dndData(const Cell& cell) override;
 
   void resourcesWereProcessed(const std::vector<gl::ResourceId>& resources);
 
+  // Whether the Used and search filters let the definition through.
+  bool lists(const mdl::EntityDefinition& definition) const;
   void addEntitiesToLayout(
     Layout& layout,
     const std::vector<const mdl::EntityDefinition*>& definitions,

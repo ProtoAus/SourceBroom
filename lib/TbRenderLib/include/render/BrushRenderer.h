@@ -23,6 +23,7 @@
 #include "base/Macros.h"
 #include "gl/MiniGl.h"
 #include "mdl/BrushGeometry.h"
+#include "mdl/BrushRendererBrushCache.h"
 #include "render/AllocationTracker.h"
 #include "render/EdgeRenderer.h"
 #include "render/FaceRenderer.h"
@@ -122,6 +123,8 @@ public:
     bool visible(const mdl::BrushNode& brush) const;
     bool visible(const mdl::BrushNode& brush, const mdl::BrushFace& face) const;
     bool visible(const mdl::BrushNode& brush, const mdl::BrushEdge& edge) const;
+    bool hideDisplacementSide(
+      const mdl::BrushNode& brush, const mdl::BrushFace& face) const;
 
     bool editable(const mdl::BrushNode& brush) const;
     bool editable(const mdl::BrushNode& brush, const mdl::BrushFace& face) const;
@@ -130,6 +133,13 @@ public:
     bool selected(const mdl::BrushNode& brush, const mdl::BrushFace& face) const;
     bool selected(const mdl::BrushNode& brush, const mdl::BrushEdge& edge) const;
     bool hasSelectedFaces(const mdl::BrushNode& brush) const;
+  };
+
+  class SelectedFilter : public DefaultFilter
+  {
+  public:
+    explicit SelectedFilter(const mdl::EditorContext& context);
+    RenderSettings markFaces(const mdl::BrushNode& brush) const override;
   };
 
   class NoFilter : public Filter
@@ -201,6 +211,7 @@ private:
   float m_transparencyAlpha = 1.0f;
 
   bool m_showHiddenBrushes = false;
+  bool m_showDisplacementTriangles = true;
 
 public:
   template <typename FilterT>
@@ -304,6 +315,12 @@ public:
    */
   void setShowHiddenBrushes(bool showHiddenBrushes);
 
+  /**
+   * Whether a marked (selected) displacement face shows its triangles or only its
+   * outline. Displacements that are not marked never show their triangles.
+   */
+  void setShowDisplacementTriangles(bool showDisplacementTriangles);
+
 public: // rendering
   void render(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderOpaque(RenderContext& renderContext, RenderBatch& renderBatch);
@@ -356,6 +373,17 @@ private:
 
   deleteCopyAndMove(BrushRenderer);
 };
+
+/**
+ * Whether an edge of a brush's cached edges is drawn under the given policy. The inner
+ * triangle edges of a displacement are drawn only where a filter marks its face: the
+ * selection filter does for selected faces, so other displacements show only their
+ * outline.
+ */
+bool shouldRenderEdge(
+  const mdl::BrushRendererBrushCache::CachedEdge& edge,
+  BrushRenderer::Filter::EdgeRenderPolicy policy,
+  bool displacementTriangles = true);
 
 } // namespace render
 } // namespace tb

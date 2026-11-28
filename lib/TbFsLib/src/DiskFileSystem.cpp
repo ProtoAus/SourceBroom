@@ -57,8 +57,12 @@ std::filesystem::path cacheLookupKey(const std::filesystem::path& normalizedPath
 
 DiskFileSystem::DiskFileSystem(
   const std::filesystem::path& root,
-  const std::function<void(const Error&)>& logInitialError)
+  const std::function<void(const Error&)>& logInitialError,
+  std::stop_token initialStopToken,
+  const std::function<void()>& indexingProgress)
   : m_root{root.lexically_normal()}
+  , m_initialStopToken{std::move(initialStopToken)}
+  , m_indexingProgress{indexingProgress}
 {
   std::ignore = reload() | kdl::transform_error([&](const auto& error) {
                   if (logInitialError)
@@ -66,6 +70,9 @@ DiskFileSystem::DiskFileSystem(
                     logInitialError(error);
                   }
                 });
+  // Cancellation belongs to construction, not later explicit refreshes.
+  m_initialStopToken = {};
+  m_indexingProgress = {};
 }
 
 DiskFileSystem::~DiskFileSystem() = default;
@@ -89,6 +96,10 @@ Result<std::filesystem::path> DiskFileSystem::makeAbsolute(
 Result<void> DiskFileSystem::reload()
 {
   const auto lock = std::unique_lock{m_mutex};
+  if (m_initialStopToken.stop_requested())
+  {
+    return Error{"Disk indexing cancelled"};
+  }
 
   auto error = std::error_code{};
   auto it = std::filesystem::recursive_directory_iterator{
@@ -97,8 +108,15 @@ Result<void> DiskFileSystem::reload()
 
   if (error)
   {
-    m_cacheRoot = nullptr;
-    return kdl::void_success;
+    // Missing/removed roots retain the existing empty-mount behavior. Permission,
+    // I/O and symlink-loop failures must not publish an empty successful scan.
+    if (error == std::errc::no_such_file_or_directory
+        || error == std::errc::not_a_directory)
+    {
+      m_cacheRoot = nullptr;
+      return kdl::void_success;
+    }
+    return Error{fmt::format("Failed to reload {}: {}", m_root, error.message())};
   }
 
   // build into a local tree and only publish it below once the scan completes fully -
@@ -112,6 +130,14 @@ Result<void> DiskFileSystem::reload()
   {
     while (it != end)
     {
+      if (m_indexingProgress)
+      {
+        m_indexingProgress();
+      }
+      if (m_initialStopToken.stop_requested())
+      {
+        return Error{"Disk indexing cancelled"};
+      }
       const auto relativePath = it->path().lexically_relative(m_root);
       if (it->is_directory())
       {
@@ -135,6 +161,10 @@ Result<void> DiskFileSystem::reload()
     return Error{fmt::format("Failed to reload {}: {}", m_root, e.what())};
   }
 
+  if (m_initialStopToken.stop_requested())
+  {
+    return Error{"Disk indexing cancelled"};
+  }
   m_cacheRoot = std::move(newCacheRoot);
   return kdl::void_success;
 }
@@ -171,6 +201,14 @@ const FileSystemMetadata* DiskFileSystem::metadata(
 Result<std::vector<std::filesystem::path>> DiskFileSystem::doFind(
   const std::filesystem::path& path, const TraversalMode& traversalMode) const
 {
+  return doFind(path, traversalMode, {});
+}
+
+Result<std::vector<std::filesystem::path>> DiskFileSystem::doFind(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::stop_token stopToken) const
+{
   const auto lock = std::shared_lock{m_mutex};
 
   auto result = std::vector<std::filesystem::path>{};
@@ -183,8 +221,12 @@ Result<std::vector<std::filesystem::path>> DiskFileSystem::doFind(
       *m_cacheRoot,
       {},
       [&](const DiskEntry& entry, const std::filesystem::path& entryPath) {
-        collectCachedEntries(entry, entryPath, 0, traversalMode, result);
+        collectCachedEntries(entry, entryPath, 0, traversalMode, result, stopToken);
       });
+  }
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
   }
   return result;
 }

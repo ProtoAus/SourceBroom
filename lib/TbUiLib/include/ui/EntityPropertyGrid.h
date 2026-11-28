@@ -23,6 +23,7 @@
 
 #include "base/NotifierConnection.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,7 @@ private:
   QToolButton* m_setDefaultPropertiesButton;
   QCheckBox* m_showDefaultPropertiesCheckBox;
   std::vector<PropertyGridSelection> m_selectionBackup;
+  uint64_t m_propertySelectionGeneration = 0;
 
   NotifierConnection m_notifierConnection;
 
@@ -92,8 +94,11 @@ private:
 
 public:
   std::string selectedRowName() const;
+  uint64_t propertySelectionGeneration() const { return m_propertySelectionGeneration; }
 signals:
   void currentRowChanged();
+  // Explicit mouse/keyboard intent, never model reset/selection restoration.
+  void propertySelectionRequested();
 };
 
 } // namespace tb::ui

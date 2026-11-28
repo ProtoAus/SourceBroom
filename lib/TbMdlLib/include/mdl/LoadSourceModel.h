@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 namespace tb
 {
 class Logger;
@@ -27,5 +28,15 @@ Result<EntityModelData> loadSourceModel(
   const fs::FileSystem& fs,
   Logger& logger,
   size_t decodedTextureBudget = SourceModelTextureBudget);
+
+// Hammer editor sprites: FGD iconsprite("editor/x.vmt") and sprite("editor/x") name a
+// Sprite material relative to materials/, with or without the extension. Returns the
+// mounted material path, or nothing if the path is not such a sprite.
+std::optional<std::filesystem::path> findSourceSpriteMaterial(
+  const std::filesystem::path& path, const fs::FileSystem& fs);
+// A camera-facing quad at Hammer's quarter scale (64 px = 16 units), anchored by the
+// material's $spriteorigin. Animated sprites show their first frame.
+Result<EntityModelData> loadSourceSpriteModel(
+  const std::filesystem::path& materialPath, const fs::FileSystem& fs);
 } // namespace mdl
 } // namespace tb

@@ -38,7 +38,9 @@
 #include "kd/ranges/contains.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <string>
 #include <tuple>
 
@@ -47,6 +49,270 @@
 
 namespace tb::mdl
 {
+
+TEST_CASE("FgdParser keeps properties named like flags and nested helper arguments")
+{
+  // Neither shape is in an installed FGD; both used to stop the whole file loading.
+  const auto source = R"(
+    @PointClass line(255 255 0, targetname, (odd) target) sphere(radius) = fixture
+    [
+      bare(string)
+      report(string) : "Report"
+      readonly(integer) readonly : "Read only"
+      radius(float) : "Radius" : 64
+    ]
+    @PointClass = after [ ]
+  )";
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}, {}, true};
+  auto status = TestParserStatus{};
+  const auto result = parser.parseDefinitions(status);
+  REQUIRE(result.is_success());
+  const auto& definitions = result | kdl::value();
+  REQUIRE(definitions.size() == 2);
+  CHECK(definitions[1].name == "after");
+
+  const auto& entity = definitions[0];
+  REQUIRE(entity.propertyDefinitions.size() == 4);
+  const auto* bare = getPropertyDefinition(entity, "bare");
+  REQUIRE(bare);
+  CHECK_FALSE(bare->readOnly);
+  const auto* report = getPropertyDefinition(entity, "report");
+  REQUIRE(report);
+  CHECK(report->shortDescription == "Report");
+  const auto* readOnly = getPropertyDefinition(entity, "readonly");
+  REQUIRE(readOnly);
+  CHECK(readOnly->readOnly);
+  CHECK(readOnly->shortDescription == "Read only");
+  CHECK(getPropertyDefinition(entity, "radius"));
+}
+
+TEST_CASE("FgdParser accepts shipped game FGD syntax variants")
+{
+  // Shapes taken from installed Black Mesa, Portal 2, Source SDK 2013 and Momentum FGDs.
+  const auto source = R"(
+    @PointClass iconsprite("editor/probe.vmt") = plain_icon [ ]
+    @PointClass iconsprite ("editor/probe.vmt" , 16) = scaled_icon [ ]
+    @PointClass = report_fixture
+    [
+      model(studio) report : "World Model"
+      locked(string) readonly report : "Locked"
+      fadescale(float) : "Fade Scale" : 1 : "First part. " +
+        " Second part." +
+
+      spawnflags(flags) =
+      [
+        1 : "First" : 1
+      ]
+      gamemodes(flags) : "Game modes" =
+      [
+        1 : "Surf" : 0
+        2 : "Bhop" : 1
+      ]
+      quoted(string) : "Say \"hi\""
+      input RunScriptCode(script) : "Run code"
+    ]
+  )";
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}, {}, true};
+  auto status = TestParserStatus{};
+  const auto result = parser.parseDefinitions(status);
+  REQUIRE(result.is_success());
+  const auto& definitions = result | kdl::value();
+  REQUIRE(definitions.size() == 3);
+  CHECK(status.countStatus(LogLevel::Error) == 0);
+
+  REQUIRE(definitions[0].pointEntityDefinition);
+  REQUIRE(definitions[1].pointEntityDefinition);
+  CHECK(
+    definitions[1].pointEntityDefinition->modelDefinition
+    == definitions[0].pointEntityDefinition->modelDefinition);
+
+  const auto& entity = definitions[2];
+  CHECK(entity.propertyDefinitions.size() == 7);
+  const auto* model = getPropertyDefinition(entity, "model");
+  REQUIRE(model);
+  CHECK(model->shortDescription == "World Model");
+  CHECK_FALSE(model->readOnly);
+  const auto* locked = getPropertyDefinition(entity, "locked");
+  REQUIRE(locked);
+  CHECK(locked->readOnly);
+  const auto* fadescale = getPropertyDefinition(entity, "fadescale");
+  REQUIRE(fadescale);
+  CHECK(fadescale->longDescription == "First part.  Second part.");
+  const auto* spawnflags = getPropertyDefinition(entity, "spawnflags");
+  REQUIRE(spawnflags);
+  CHECK(spawnflags->shortDescription.empty());
+  CHECK(PropertyDefinition::defaultValue(*spawnflags) == "1");
+  const auto* gamemodes = getPropertyDefinition(entity, "gamemodes");
+  REQUIRE(gamemodes);
+  CHECK(gamemodes->shortDescription == "Game modes");
+  CHECK(PropertyDefinition::defaultValue(*gamemodes) == "2");
+  const auto* quoted = getPropertyDefinition(entity, "quoted");
+  REQUIRE(quoted);
+  CHECK(quoted->shortDescription == R"(Say "hi")");
+  const auto* script = getPropertyDefinition(entity, "RunScriptCode");
+  REQUIRE(script);
+  CHECK(
+    script->valueType
+    == PropertyValueType{
+      PropertyValueTypes::Input{PropertyValueTypes::IOParameterType::Script}});
+
+  // Quote escapes are Source-only; other FGDs keep a literal trailing backslash.
+  auto quakeParser = FgdParser{R"(@PointClass = q : "C:\dir\" [ ])", RgbaF{1, 1, 1, 1}};
+  auto quakeStatus = TestParserStatus{};
+  const auto quakeResult = quakeParser.parseDefinitions(quakeStatus);
+  REQUIRE(quakeResult.is_success());
+  REQUIRE((quakeResult | kdl::value()).size() == 1);
+  CHECK((quakeResult | kdl::value()).front().description == R"(C:\dir\)");
+}
+
+TEST_CASE("FgdParser reads Black Mesa's lightconenew as a cone of full angles")
+{
+  const auto source = R"(
+    @PointClass lightprop("models/editor/spot.mdl") iconsprite ("editor/light_new.vmt" , 16)
+      lightconenew (theta, phi, LightColor) sphere(range) = newLight_Spot []
+    @PointClass lightconenew() = default_keys []
+  )";
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}, {}, true};
+  auto status = TestParserStatus{};
+  const auto definitions = parser.parseDefinitions(status) | kdl::value();
+  REQUIRE(definitions.size() == 2);
+  REQUIRE(definitions[0].pointEntityDefinition);
+  const auto& helpers = definitions[0].pointEntityDefinition->helpers;
+  REQUIRE(helpers.size() == 2);
+  // Its keys hold full angles; Hammer's lightcone keys hold half angles.
+  CHECK(
+    helpers[0]
+    == EntityHelper{LightConeHelper{"theta", "phi", "LightColor", 1.0f, 0.5f}});
+  CHECK(helpers[1] == EntityHelper{SphereHelper{"range"}});
+  REQUIRE(definitions[1].pointEntityDefinition);
+  CHECK(
+    definitions[1].pointEntityDefinition->helpers
+    == std::vector<EntityHelper>{
+      EntityHelper{LightConeHelper{"theta", "phi", "LightColor", 1.0f, 0.5f}}});
+}
+
+TEST_CASE("FgdParser reads Hammer helpers into point definitions")
+{
+  const auto source = R"(
+    @BaseClass sphere(fademindist) sphere(fademaxdist) = Fade []
+    @BaseClass line(255 255 255, targetname, target) = Target []
+    @PointClass base(Fade, Target) halfgridsnap sidelist(sides) lightprop("x.mdl")
+      sphere() line(128 128 128, targetname, attach1, targetname, attach2)
+      lightcone() frustum(lightfov, nearz, farz, lightcolor, -1) = helper_probe []
+    @PointClass sphere(radius) sphere(a b) line(1 2, x, y) = malformed_probe []
+  )";
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}, {}, true};
+  auto status = TestParserStatus{};
+  const auto definitions = parser.parseDefinitions(status) | kdl::value();
+  REQUIRE(definitions.size() == 2);
+  REQUIRE(definitions[0].pointEntityDefinition);
+  const auto& helpers = definitions[0].pointEntityDefinition->helpers;
+  // Own helpers first, then inherited ones in base order.
+  REQUIRE(helpers.size() == 7);
+  CHECK(helpers[0] == EntityHelper{SphereHelper{"radius"}});
+  const auto* attach = std::get_if<LineHelper>(&helpers[1]);
+  REQUIRE(attach);
+  CHECK(attach->color.to<RgbB>() == RgbB{128, 128, 128});
+  CHECK(attach->otherKey == "targetname");
+  CHECK(attach->thisKey == "attach1");
+  CHECK(attach->endOtherKey == "targetname");
+  CHECK(attach->endThisKey == "attach2");
+  CHECK(helpers[2] == EntityHelper{LightConeHelper{}});
+  CHECK(
+    helpers[3] == EntityHelper{FrustumHelper{"lightfov", "nearz", "farz", "lightcolor", -1}});
+  CHECK(helpers[4] == EntityHelper{SphereHelper{"fademindist"}});
+  CHECK(helpers[5] == EntityHelper{SphereHelper{"fademaxdist"}});
+  const auto* target = std::get_if<LineHelper>(&helpers[6]);
+  REQUIRE(target);
+  CHECK(target->thisKey == "target");
+  CHECK_FALSE(target->endOtherKey.has_value());
+  // Malformed helpers warn and are dropped; Hammer-only helpers this editor does not
+  // draw are not warnings.
+  REQUIRE(definitions[1].pointEntityDefinition);
+  CHECK(
+    definitions[1].pointEntityDefinition->helpers
+    == std::vector<EntityHelper>{SphereHelper{"radius"}});
+  CHECK(status.countStatus(LogLevel::Warn) == 2);
+  CHECK(status.countStatus(LogLevel::Error) == 0);
+}
+
+TEST_CASE("FgdParser accepts Hammer metadata and Source point class variants")
+{
+  const auto source = R"(
+    @mapsize(-65536, 65536)
+    @MaterialExclusion [ "owned/excluded" ]
+    @AutoVisGroup = "Auto" [ "Owned" [ "Nested" [ "probe" ] ] ]
+    @NPCClass = npc_fixture [ ]
+    @MoveClass = move_fixture [ ]
+    @KeyFrameClass = key_fixture [ ]
+    @FilterClass = filter_fixture [ ]
+    @PointClass = point_fixture [ ]
+    @SolidClass = brush_fixture [ ]
+    @AutoVisGroup = "Auto" [ "Quoted brackets" [ "] [" ] ]
+    @mapsize(-1024, 1024)
+    @PointClass = after_metadata [ ]
+  )";
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}, {}, true};
+  auto status = TestParserStatus{};
+  const auto result = parser.parseDefinitions(status);
+  REQUIRE(result.is_success());
+  const auto& definitions = result | kdl::value();
+  REQUIRE(definitions.size() == 7);
+  for (size_t i = 0; i < definitions.size(); ++i)
+  {
+    CHECK(bool(definitions[i].pointEntityDefinition) == (i != 5));
+  }
+  CHECK(status.countStatus(LogLevel::Error) == 0);
+}
+
+TEST_CASE(
+  "FgdParser rejects malformed metadata and unknown classes without skipping entities")
+{
+  const auto* source = GENERATE(
+    "@mapsize(0)",
+    "@mapsize(0 10)",
+    "@mapsize(0, @PointClass = lost [])",
+    "@mapsize(0, 10",
+    "@AutoVisGroup = \"Auto\" [ \"Nested\" [ ]",
+    "@MaterialExclusion [ \"unterminated\"",
+    "@MadeUpClass = unknown []");
+  auto parser = FgdParser{source, RgbaF{1, 1, 1, 1}};
+  auto status = TestParserStatus{};
+  CHECK(parser.parseDefinitions(status).is_error());
+}
+
+TEST_CASE("Installed Source FGD full parse opt-in", "[.source-fgd-load]")
+{
+  const auto* filename = std::getenv("SOURCEBROOM_FGD_FILE");
+  REQUIRE(filename);
+  const auto file = fs::Disk::openFile(filename) | kdl::value();
+  const auto reader = file->reader().buffer();
+  auto parser = FgdParser{reader.stringView(), RgbaF{1, 1, 1, 1}, filename, true};
+  auto status = TestParserStatus{};
+  const auto result = parser.parseDefinitions(status);
+  if (result.is_error())
+  {
+    for (const auto& message : status.messages(LogLevel::Error))
+    {
+      std::cout << message << '\n';
+    }
+    std::ignore = result.if_error(
+      [](const auto& e) { std::cout << "FGD_PARSE_ERROR " << e.msg << '\n'; });
+  }
+  REQUIRE(result.is_success());
+  const auto& definitions = result | kdl::value();
+  CHECK_FALSE(definitions.empty());
+  CHECK(status.countStatus(LogLevel::Error) == 0);
+  if (std::getenv("SOURCEBROOM_FGD_VERBOSE"))
+  {
+    for (const auto& message : status.messages(LogLevel::Warn))
+    {
+      std::cout << "FGD_WARNING " << message << '\n';
+    }
+  }
+  std::cout << "SOURCE_FGD_LOAD_OK definitions=" << definitions.size()
+            << " warnings=" << status.countStatus(LogLevel::Warn) << '\n';
+}
 
 TEST_CASE("FgdParser")
 {
@@ -1376,6 +1642,9 @@ TEST_CASE("FgdParser")
          input boolInput(bool)
          input booleanInput(boolean)
          input ehandleInput(ehandle)
+         input vectorInput(vector)
+         input colorInput(color255)
+         input targetInput(target_destination)
 
          output voidOutput(void) : "An output property without parameters"
          output stringOutput(string)
@@ -1384,6 +1653,9 @@ TEST_CASE("FgdParser")
          output boolOutput(bool)
          output booleanOutput(boolean)
          output ehandleOutput(ehandle)
+         output vectorOutput(vector)
+         output colorOutput(color255)
+         output targetOutput(target_destination)
       ]
   )";
 
@@ -1426,6 +1698,18 @@ TEST_CASE("FgdParser")
                mdl::PropertyValueTypes::Input{IOParameterType::EHandle},
                "",
                ""},
+              {"vectorInput",
+               mdl::PropertyValueTypes::Input{IOParameterType::Vector},
+               "",
+               ""},
+              {"colorInput",
+               mdl::PropertyValueTypes::Input{IOParameterType::Color255},
+               "",
+               ""},
+              {"targetInput",
+               mdl::PropertyValueTypes::Input{IOParameterType::TargetDestination},
+               "",
+               ""},
 
               {"voidOutput",
                mdl::PropertyValueTypes::Output{IOParameterType::Void},
@@ -1453,6 +1737,18 @@ TEST_CASE("FgdParser")
                ""},
               {"ehandleOutput",
                mdl::PropertyValueTypes::Output{IOParameterType::EHandle},
+               "",
+               ""},
+              {"vectorOutput",
+               mdl::PropertyValueTypes::Output{IOParameterType::Vector},
+               "",
+               ""},
+              {"colorOutput",
+               mdl::PropertyValueTypes::Output{IOParameterType::Color255},
+               "",
+               ""},
+              {"targetOutput",
+               mdl::PropertyValueTypes::Output{IOParameterType::TargetDestination},
                "",
                ""},
             },

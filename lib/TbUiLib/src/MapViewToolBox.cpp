@@ -20,9 +20,11 @@
 #include "ui/MapViewToolBox.h"
 
 #include <QStackedLayout>
+#include <QTimer>
 #include <QWidget>
 
 #include "mdl/EditorContext.h"
+#include "mdl/CommandProcessor.h"
 #include "mdl/Map.h"
 #include "mdl/Selection.h"
 #include "ui/AssembleBrushTool.h"
@@ -39,9 +41,12 @@
 #include "ui/MoveObjectsTool.h"
 #include "ui/RotateTool.h"
 #include "ui/RotateToolPage.h"
+#include "ui/SourceEntityDirectionTool.h"
+#include "ui/SourceEntityDirectionToolPage.h"
 #include "ui/ScaleTool.h"
 #include "ui/ScaleToolPage.h"
 #include "ui/ShearTool.h"
+#include "ui/SurfRampTool.h"
 #include "ui/SweepTool.h"
 #include "ui/SweepToolPage.h"
 #include "ui/VertexTool.h"
@@ -55,9 +60,20 @@ namespace tb::ui
 
 MapViewToolBox::MapViewToolBox(MapDocument& document, QStackedLayout* bookCtrl)
   : m_document{document}
+  , m_entityDirectionSyncTimer{std::make_unique<QTimer>()}
 {
+  m_entityDirectionSyncTimer->setSingleShot(true);
+  QObject::connect(
+    m_entityDirectionSyncTimer.get(),
+    &QTimer::timeout,
+    m_entityDirectionSyncTimer.get(),
+    [this] { syncEntityDirectionTool(); });
   createTools(bookCtrl);
   connectObservers();
+  if (!m_document.entityDirectionProperty().empty())
+  {
+    queueEntityDirectionSync();
+  }
 }
 
 MapViewToolBox::~MapViewToolBox() = default;
@@ -125,6 +141,19 @@ const RotateTool& MapViewToolBox::rotateTool() const
 RotateTool& MapViewToolBox::rotateTool()
 {
   return KDL_CONST_OVERLOAD(rotateTool());
+}
+
+const SourceEntityDirectionTool& MapViewToolBox::entityDirectionTool() const
+{
+  return *m_entityDirectionTool;
+}
+SourceEntityDirectionTool& MapViewToolBox::entityDirectionTool()
+{
+  return *m_entityDirectionTool;
+}
+bool MapViewToolBox::entityDirectionToolActive() const
+{
+  return m_entityDirectionTool->active();
 }
 
 const SweepTool& MapViewToolBox::sweepTool() const
@@ -310,6 +339,26 @@ bool MapViewToolBox::canToggleSweepTool() const
   return sweepToolActive() || map.selection().hasBrushFaces();
 }
 
+const SurfRampTool& MapViewToolBox::surfRampTool() const
+{
+  return *m_surfRampTool;
+}
+SurfRampTool& MapViewToolBox::surfRampTool()
+{
+  return *m_surfRampTool;
+}
+bool MapViewToolBox::surfRampToolActive() const
+{
+  return m_surfRampTool->active();
+}
+void MapViewToolBox::toggleSurfRampTool()
+{
+  if (surfRampToolActive() || surfRampTool().canStart())
+  {
+    toggleTool(surfRampTool());
+  }
+}
+
 void MapViewToolBox::toggleSweepTool()
 {
   if (canToggleSweepTool())
@@ -468,7 +517,8 @@ bool MapViewToolBox::controlPointToolActive() const
 
 bool MapViewToolBox::anyModalToolActive() const
 {
-  return rotateToolActive() || sweepToolActive() || scaleToolActive() || shearToolActive()
+  return entityDirectionToolActive() || surfRampToolActive() || rotateToolActive()
+         || sweepToolActive() || scaleToolActive() || shearToolActive()
          || anyNodeHandleToolActive();
 }
 
@@ -505,7 +555,9 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
   m_moveObjectsTool = std::make_unique<MoveObjectsTool>(m_document);
   m_extrudeTool = std::make_unique<ExtrudeTool>(m_document);
   m_rotateTool = std::make_unique<RotateTool>(m_document);
+  m_entityDirectionTool = std::make_unique<SourceEntityDirectionTool>(m_document);
   m_sweepTool = std::make_unique<SweepTool>(m_document);
+  m_surfRampTool = std::make_unique<SurfRampTool>(m_document);
   m_scaleTool = std::make_unique<ScaleTool>(m_document);
   m_shearTool = std::make_unique<ShearTool>(m_document);
   m_vertexTool = std::make_unique<VertexTool>(m_document);
@@ -514,6 +566,8 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
   m_controlPointTool = std::make_unique<ControlPointTool>(m_document);
 
   addExclusiveToolGroup(
+    entityDirectionTool(),
+    surfRampTool(),
     assembleBrushTool(),
     rotateTool(),
     sweepTool(),
@@ -525,6 +579,8 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
     clipTool());
 
   addExclusiveToolGroup(
+    entityDirectionTool(),
+    surfRampTool(),
     assembleBrushTool(),
     vertexTool(),
     edgeTool(),
@@ -535,7 +591,15 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
   suppressWhileActive(
     assembleBrushTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(rotateTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
+  suppressWhileActive(
+    entityDirectionTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(sweepTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
+  suppressWhileActive(
+    surfRampTool(),
+    moveObjectsTool(),
+    extrudeTool(),
+    drawShapeTool(),
+    createEntityTool());
   suppressWhileActive(scaleTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(shearTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(vertexTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
@@ -547,7 +611,9 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
 
   addTool(moveObjectsTool());
   addTool(rotateTool());
+  addTool(entityDirectionTool());
   addTool(sweepTool());
+  addTool(surfRampTool());
   addTool(scaleTool());
   addTool(shearTool());
   addTool(extrudeTool());
@@ -567,6 +633,10 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
 
   m_rotateToolPage = new RotateToolPage{m_document, rotateTool(), parent};
   bookCtrl->addWidget(m_rotateToolPage);
+
+  m_entityDirectionToolPage =
+    new SourceEntityDirectionToolPage{m_document, entityDirectionTool(), parent};
+  bookCtrl->addWidget(m_entityDirectionToolPage);
 
   m_sweepToolPage = new SweepToolPage{sweepTool(), parent};
   bookCtrl->addWidget(m_sweepToolPage);
@@ -589,6 +659,15 @@ void MapViewToolBox::createTools(QStackedLayout* bookCtrl)
 
 void MapViewToolBox::connectObservers()
 {
+  m_notifierConnection += m_document.entityDirectionPropertyDidChangeNotifier.connect(
+    [this] { queueEntityDirectionSync(); });
+  m_notifierConnection += m_document.documentWillChangeMapNotifier.connect(
+    [this] { m_entityDirectionSyncTimer->stop(); });
+  m_notifierConnection += m_document.lightmapBrushDidChangeNotifier.connect([this] {
+    if (m_document.lightmapPainterActive())
+      deactivateAllTools();
+    updateEditorContext();
+  });
   m_notifierConnection +=
     toolActivatedNotifier.connect(this, &MapViewToolBox::toolActivated);
   m_notifierConnection +=
@@ -601,14 +680,23 @@ void MapViewToolBox::connectObservers()
     this, &MapViewToolBox::selectionDidChange);
 }
 
-void MapViewToolBox::toolActivated(Tool&)
+void MapViewToolBox::toolActivated(Tool& tool)
 {
+  if (&tool != m_entityDirectionTool.get() && !m_syncingEntityDirection)
+  {
+    m_document.setEntityDirectionProperty({});
+  }
+  m_document.setLightmapPainterActive(false);
   updateEditorContext();
   updateToolPage();
 }
 
-void MapViewToolBox::toolDeactivated(Tool&)
+void MapViewToolBox::toolDeactivated(Tool& tool)
 {
+  if (&tool == m_entityDirectionTool.get() && !m_syncingEntityDirection)
+  {
+    m_document.setEntityDirectionProperty({});
+  }
   updateEditorContext();
   updateToolPage();
 }
@@ -616,7 +704,9 @@ void MapViewToolBox::toolDeactivated(Tool&)
 void MapViewToolBox::updateEditorContext()
 {
   auto& editorContext = m_document.map().editorContext();
-  editorContext.setBlockSelection(assembleBrushToolActive());
+  editorContext.setBlockSelection(
+    assembleBrushToolActive() || surfRampToolActive()
+    || m_document.lightmapPainterActive());
 }
 
 void MapViewToolBox::documentWasLoaded()
@@ -626,18 +716,71 @@ void MapViewToolBox::documentWasLoaded()
 
 void MapViewToolBox::selectionDidChange(const mdl::SelectionChange&)
 {
+  m_document.setEntityDirectionProperty({});
+  updateToolPage();
+}
+
+void MapViewToolBox::queueEntityDirectionSync()
+{
+  if (m_syncingEntityDirection)
+  {
+    return;
+  }
+  m_entityDirectionSyncMapGeneration = m_document.mapGeneration();
+  m_entityDirectionSyncTransactionGeneration =
+    m_document.map().commandProcessor().transactionGeneration();
+  m_entityDirectionSyncTimer->start(0);
+}
+
+void MapViewToolBox::syncEntityDirectionTool()
+{
+  if (m_syncingEntityDirection)
+  {
+    return;
+  }
+  m_syncingEntityDirection = true;
+  // A rejection clears the published intent. Do this after the originating
+  // notification unwinds: Notifier deliberately prohibits recursive notify().
+  const auto stale = m_entityDirectionSyncMapGeneration != m_document.mapGeneration()
+                     || m_entityDirectionSyncTransactionGeneration
+                          != m_document.map().commandProcessor().transactionGeneration();
+  if (
+    !m_document.entityDirectionProperty().empty()
+    && (stale || !entityDirectionTool().canEdit()))
+  {
+    m_document.setEntityDirectionProperty({});
+  }
+  const auto wanted = !m_document.entityDirectionProperty().empty();
+  if (wanted != entityDirectionToolActive())
+  {
+    toggleTool(entityDirectionTool());
+  }
+  if (wanted && !entityDirectionToolActive())
+  {
+    m_document.setEntityDirectionProperty({});
+  }
+  m_syncingEntityDirection = false;
+  updateEditorContext();
   updateToolPage();
 }
 
 void MapViewToolBox::updateToolPage()
 {
-  if (rotateToolActive())
+  if (entityDirectionToolActive())
+  {
+    m_bookCtrl->setCurrentWidget(m_entityDirectionToolPage);
+  }
+  else if (rotateToolActive())
   {
     m_bookCtrl->setCurrentWidget(m_rotateToolPage);
   }
   else if (sweepToolActive())
   {
     m_bookCtrl->setCurrentWidget(m_sweepToolPage);
+  }
+  else if (surfRampToolActive())
+  {
+    m_bookCtrl->setCurrentWidget(m_emptyToolPage);
   }
   else if (scaleToolActive())
   {

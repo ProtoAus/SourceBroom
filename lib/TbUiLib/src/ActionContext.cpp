@@ -131,6 +131,10 @@ std::string actionContextName(const ActionContext::Type actionContext)
     {
       actionContexts.emplace_back("sweep tool");
     }
+    if (actionContext & ActionContext::SurfRampTool)
+    {
+      actionContexts.emplace_back("surf ramp tool");
+    }
   }
 
   return kdl::str_join(actionContexts, ", ");

@@ -24,6 +24,7 @@
 #include "mdl/BrushFace.h" // IWYU pragma: keep
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
+#include "mdl/EntityDefinitionManager.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
@@ -31,11 +32,15 @@
 #include "mdl/Map_Assets.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/TestUtils.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 
 #include "kd/path_utils.h"
+#include "kd/string_compare_natural.h"
 
 #include <algorithm>
+#include <chrono>
+#include <iostream>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -47,6 +52,57 @@
 namespace tb::mdl
 {
 using namespace Catch::Matchers;
+
+TEST_CASE(
+  "Source map defaults use installed profile FGD but preserve explicit map overrides")
+{
+  auto env = fs::TestEnvironment{};
+  env.createDirectory("momentum");
+  env.createFile(
+    "momentum/gameinfo.txt",
+    "GameInfo { FileSystem { SearchPaths { Game |gameinfo_path|. } } }");
+  env.createFile(
+    "momentum/base.fgd", "@PointClass = included_fixture : \"Owned include\" [ ]\n");
+  env.createFile(
+    "momentum/momentum.fgd",
+    "@mapsize(-65536, 65536)\n@include \"base.fgd\"\n"
+    "@AutoVisGroup = \"Auto\" [ \"Owned\" [ \"momentum_fixture\" ] ]\n"
+    "@PointClass = momentum_fixture : \"Owned default\" [ ]\n");
+  env.createFile("manual.fgd", "@PointClass = manual_fixture : \"Owned override\" [ ]\n");
+  const auto source = std::string{
+    "world { \"id\" \"1\" \"classname\" \"worldspawn\" "
+    "opaque_payload { \"raw\" \"keep exactly\" } }\n"};
+  env.createFile("testmap.vmf", source);
+  auto config = MapFixtureConfig{};
+  config.mapFormat = MapFormat::SourceVMF;
+  config.gameInfo.gameConfig.name = "Momentum Mod";
+  config.gameInfo.gameConfig.fileSystemConfig.packageFormat.format = "vpk";
+  config.gameInfo.gameConfig.entityConfig.setDefaultProperties = false;
+  config.gameInfo.gamePathPreference.defaultValue = env.dir() / "momentum";
+  auto fixture = MapFixture{};
+  auto& map = fixture.load(env.dir() / "testmap.vmf", config);
+  CHECK(
+    entityDefinitionFile(map)
+    == EntityDefinitionFileSpec::makeExternal(env.dir() / "momentum/momentum.fgd"));
+  REQUIRE(map.entityDefinitionManager().definition("momentum_fixture"));
+  REQUIRE(map.entityDefinitionManager().definition("included_fixture"));
+  REQUIRE(map.vmfScene());
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  const auto manual = EntityDefinitionFileSpec::makeExternal(env.dir() / "manual.fgd");
+  setEntityDefinitionFile(map, manual);
+  CHECK(entityDefinitionFile(map) == manual);
+  CHECK(map.entityDefinitionManager().definition("manual_fixture"));
+  CHECK_FALSE(map.entityDefinitionManager().definition("momentum_fixture"));
+  const auto saved = map.vmfScene()->serialize(map.worldNode());
+  CHECK(saved.find("opaque_payload { \"raw\" \"keep exactly\" }") != std::string::npos);
+  CHECK(saved.find("_tb_def") != std::string::npos);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  CHECK(map.entityDefinitionManager().definition("momentum_fixture"));
+  map.redoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == saved);
+  CHECK(entityDefinitionFile(map) == manual);
+}
 
 TEST_CASE("Map_Assets")
 {
@@ -76,7 +132,7 @@ TEST_CASE("Map_Assets")
         "Quake.def",
         "ad.fgd",
         "Quoth.fgd",
-      };
+    };
 
     auto& map = fixture.create(fixtureConfig);
 
@@ -114,7 +170,7 @@ TEST_CASE("Map_Assets")
         "Quake.def",
         "ad.fgd",
         "Quoth.fgd",
-      };
+    };
 
     auto& map = fixture.create(fixtureConfig);
 
@@ -361,6 +417,73 @@ TEST_CASE("Map_Assets")
     }
   }
 
+  SECTION("Collection ordering retains exact names and current catalogue state")
+  {
+    auto& map = fixture.create();
+    auto names = std::vector<std::string>{
+      "textures/base10",
+      "textures/base2",
+      "textures/Base1",
+      "textures/base1",
+      "textures/base01",
+      "textures/base 1",
+      "textures/base1/nested10",
+      "textures/base1/nested2"};
+    const auto replaceCatalogue = [&](const std::vector<std::string>& paths) {
+      auto collections = std::vector<gl::MaterialCollection>{};
+      for (const auto& path : paths)
+      {
+        collections.emplace_back(path, std::vector<gl::Material>{});
+      }
+      map.materialManager().clear();
+      map.materialManager().setMaterialCollections(std::move(collections));
+    };
+    replaceCatalogue(names);
+    std::ranges::sort(names, kdl::ci::string_less_natural{});
+    const auto paths = [](const std::vector<std::string>& strings) {
+      return strings | std::views::transform([](const auto& str) {
+               return std::filesystem::path{str};
+             })
+             | kdl::ranges::to<std::vector>();
+    };
+    CHECK(enabledMaterialCollections(map) == paths(names));
+    CHECK(disabledMaterialCollections(map).empty());
+
+    const auto selected = std::vector<std::filesystem::path>{
+      "textures/base1", "textures/Base1", "textures/base1", "textures/unknown"};
+    setEnabledMaterialCollections(map, selected);
+    const auto expectedProperty =
+      std::string{"textures/Base1;textures/base1;textures/unknown"};
+    REQUIRE(map.worldNode().entity().property(
+      EntityPropertyKeys::TbEnabledMaterialCollections));
+    CHECK(
+      *map.worldNode().entity().property(EntityPropertyKeys::TbEnabledMaterialCollections)
+      == expectedProperty);
+    CHECK(
+      enabledMaterialCollections(map)
+      == std::vector<std::filesystem::path>{
+        "textures/Base1", "textures/base1", "textures/unknown"});
+    auto disabledNames = names;
+    std::erase(disabledNames, "textures/Base1");
+    std::erase(disabledNames, "textures/base1");
+    CHECK(disabledMaterialCollections(map) == paths(disabledNames));
+
+    replaceCatalogue({"textures/new10", "textures/new2"});
+    CHECK(
+      disabledMaterialCollections(map)
+      == std::vector<std::filesystem::path>{"textures/new2", "textures/new10"});
+    setEnabledMaterialCollections(map, {});
+    CHECK(enabledMaterialCollections(map).empty());
+    CHECK(disabledMaterialCollections(map).size() == 2);
+    setEnabledMaterialCollections(map, {"textures/new10", "textures/new2"});
+    CHECK_FALSE(map.worldNode().entity().property(
+      EntityPropertyKeys::TbEnabledMaterialCollections));
+    CHECK(disabledMaterialCollections(map).empty());
+    replaceCatalogue({});
+    CHECK(enabledMaterialCollections(map).empty());
+    CHECK(disabledMaterialCollections(map).empty());
+  }
+
   SECTION("setting wad property reloads collections from wad paths")
   {
     using T = std::tuple<std::string, std::vector<std::filesystem::path>>;
@@ -483,6 +606,35 @@ TEST_CASE("Map_Assets")
     CHECK(entityDefinitionsWillChange.notifications == std::vector<std::tuple<>>{{}});
     CHECK(entityDefinitionsDidChange.notifications == std::vector<std::tuple<>>{{}});
   }
+}
+
+// Synthetic, opt-in timing control; no game assets, decoding or timing assertions.
+TEST_CASE("Material collection selection profiling", "[.][profiling]")
+{
+  auto fixture = MapFixture{};
+  auto& map = fixture.create();
+  auto collections = std::vector<gl::MaterialCollection>{};
+  for (auto i = 8192; i > 0; --i)
+  {
+    collections.emplace_back(
+      "materials/folder" + std::to_string(i), std::vector<gl::Material>{});
+  }
+  map.materialManager().clear();
+  map.materialManager().setMaterialCollections(std::move(collections));
+  const auto start = std::chrono::steady_clock::now();
+  for (auto i = 0; i < 8; ++i)
+  {
+    const auto enabled = enabledMaterialCollections(map);
+    CHECK(enabled.size() == 8192);
+    CHECK(enabled.front() == std::filesystem::path{"materials/folder1"});
+    CHECK(enabled.back() == std::filesystem::path{"materials/folder8192"});
+    CHECK(disabledMaterialCollections(map).empty());
+  }
+  std::cout << "COLLECTION_SELECTION all_enabled_ms="
+            << std::chrono::duration<double, std::milli>(
+                 std::chrono::steady_clock::now() - start)
+                 .count()
+            << '\n';
 }
 
 } // namespace tb::mdl

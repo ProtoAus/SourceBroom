@@ -30,6 +30,7 @@ class GlQt : public gl::Gl
 {
 private:
   QOpenGLFunctions_2_1& m_gl;
+  GLfloat m_maxTextureAnisotropy = 0.0f;
 
 public:
   explicit GlQt(QOpenGLFunctions_2_1& gl);
@@ -199,6 +200,7 @@ public:
     GLsizei imageSize,
     const GLvoid* data) override;
 
+  GLfloat maxTextureAnisotropy() override;
   void texParameterf(GLenum target, GLenum pname, GLfloat param) override;
   void texParameteri(GLenum target, GLenum pname, GLint param) override;
 

@@ -24,7 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QSpinBox>
+#include <QScrollArea>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QtGlobal>
@@ -33,6 +33,7 @@
 #include "gl/Texture.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
+#include "mdl/BrushNode.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Grid.h"
@@ -41,6 +42,7 @@
 #include "mdl/Map_Brushes.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/UvAlignment.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/BitmapButton.h"
 #include "ui/BorderLine.h"
@@ -381,9 +383,30 @@ void FaceAttribsEditor::createGui(AppController& appController)
   auto* outerLayout = new QVBoxLayout{};
   outerLayout->setContentsMargins(0, 0, 0, 0);
   outerLayout->setSpacing(0);
-  outerLayout->addWidget(m_uvEditor, 1);
-  outerLayout->addWidget(new BorderLine{});
-  outerLayout->addLayout(innerLayout);
+  if (m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    // Keep the visual UV editor present, with no draggable divider above offsets.
+    // GL views have no useful minimum size hint: reserve an actual preview area so
+    // the inspector/browser layout cannot collapse it to just its button strip.
+    m_uvEditor->setMinimumHeight(200);
+    auto* attributes = new QWidget{};
+    attributes->setLayout(innerLayout);
+    m_sourceAttributesScroll = new QScrollArea{};
+    m_sourceAttributesScroll->setObjectName("sourceFaceAttributesScroll");
+    m_sourceAttributesScroll->setWidgetResizable(true);
+    m_sourceAttributesScroll->setFrameShape(QFrame::NoFrame);
+    m_sourceAttributesScroll->setMinimumHeight(128);
+    m_sourceAttributesScroll->setWidget(attributes);
+    outerLayout->addWidget(m_uvEditor, 1);
+    outerLayout->addWidget(new BorderLine{});
+    outerLayout->addWidget(m_sourceAttributesScroll, 0);
+  }
+  else
+  {
+    outerLayout->addWidget(m_uvEditor, 1);
+    outerLayout->addWidget(new BorderLine{});
+    outerLayout->addLayout(innerLayout);
+  }
 
   setLayout(outerLayout);
 }
@@ -613,137 +636,29 @@ QWidget* FaceAttribsEditor::createAttribsWidget()
   ++r;
   c = 0;
 
-  m_displacementEditor = new QWidget{};
-  auto* displacementLayout = new QGridLayout{m_displacementEditor};
-  displacementLayout->setContentsMargins(0, 0, 0, 0);
-  displacementLayout->addWidget(new QLabel{tr("Displacement vertex")}, 0, 0, 1, 4);
-  m_displacementRow = new QSpinBox{};
-  m_displacementRow->setObjectName("sourceDisplacementRow");
-  m_displacementColumn = new QSpinBox{};
-  m_displacementColumn->setObjectName("sourceDisplacementColumn");
-  m_displacementDistance = new QDoubleSpinBox{};
-  m_displacementDistance->setObjectName("sourceDisplacementDistance");
-  m_displacementDistance->setRange(-1048576.0, 1048576.0);
-  m_displacementDistance->setDecimals(6);
-  m_applyDisplacement = new QPushButton{tr("Apply distance")};
-  m_applyDisplacement->setObjectName("sourceDisplacementApply");
-  m_displacementAlpha = new QDoubleSpinBox{};
-  m_displacementAlpha->setObjectName("sourceDisplacementAlpha");
-  m_displacementAlpha->setRange(0, 255);
-  m_displacementAlpha->setDecimals(6);
-  m_applyDisplacementAlpha = new QPushButton{tr("Apply alpha")};
-  m_applyDisplacementAlpha->setObjectName("sourceDisplacementAlphaApply");
-  m_initializeDisplacementAlpha = new QPushButton{tr("Initialize zero alpha rows")};
-  m_initializeDisplacementAlpha->setObjectName("sourceDisplacementAlphaInitialize");
-  m_displacementAlphaStatus = new QLabel{};
-  m_displacementAlphaStatus->setObjectName("sourceDisplacementAlphaStatus");
-  m_displacementAlphaStatus->setWordWrap(true);
-  displacementLayout->addWidget(new QLabel{tr("Row")}, 1, 0);
-  displacementLayout->addWidget(m_displacementRow, 1, 1);
-  displacementLayout->addWidget(new QLabel{tr("Column")}, 1, 2);
-  displacementLayout->addWidget(m_displacementColumn, 1, 3);
-  displacementLayout->addWidget(new QLabel{tr("Distance")}, 2, 0);
-  displacementLayout->addWidget(m_displacementDistance, 2, 1, 1, 2);
-  displacementLayout->addWidget(m_applyDisplacement, 2, 3);
-  displacementLayout->addWidget(new QLabel{tr("Alpha (0..255)")}, 3, 0);
-  displacementLayout->addWidget(m_displacementAlpha, 3, 1, 1, 2);
-  displacementLayout->addWidget(m_applyDisplacementAlpha, 3, 3);
-  displacementLayout->addWidget(m_initializeDisplacementAlpha, 4, 0, 1, 4);
-  displacementLayout->addWidget(m_displacementAlphaStatus, 5, 0, 1, 4);
-  const auto offsetLabels = std::array{tr("Offset X"), tr("Offset Y"), tr("Offset Z")};
-  const auto offsetNames = std::array{
-    "sourceDisplacementOffsetX",
-    "sourceDisplacementOffsetY",
-    "sourceDisplacementOffsetZ"};
-  for (size_t component = 0; component < m_displacementOffset.size(); ++component)
-  {
-    auto* box = new QDoubleSpinBox{};
-    box->setObjectName(offsetNames[component]);
-    box->setRange(-1048576.0, 1048576.0);
-    box->setDecimals(6);
-    box->setToolTip(tr("Stored displacement offset in native VMF world axes."));
-    m_displacementOffset[component] = box;
-    displacementLayout->addWidget(
-      new QLabel{offsetLabels[component]}, 6 + int(component), 0);
-    displacementLayout->addWidget(box, 6 + int(component), 1, 1, 2);
-  }
-  m_applyDisplacementOffset = new QPushButton{tr("Apply XYZ offset")};
-  m_applyDisplacementOffset->setObjectName("sourceDisplacementOffsetApply");
-  m_initializeDisplacementOffsets = new QPushButton{tr("Initialize zero offset rows")};
-  m_initializeDisplacementOffsets->setObjectName("sourceDisplacementOffsetInitialize");
-  m_displacementOffsetStatus = new QLabel{};
-  m_displacementOffsetStatus->setObjectName("sourceDisplacementOffsetStatus");
-  m_displacementOffsetStatus->setWordWrap(true);
-  displacementLayout->addWidget(m_applyDisplacementOffset, 8, 3);
-  displacementLayout->addWidget(m_initializeDisplacementOffsets, 9, 0, 1, 4);
-  displacementLayout->addWidget(m_displacementOffsetStatus, 10, 0, 1, 4);
-  faceAttribsLayout->addWidget(m_displacementEditor, r, 0, 1, 4);
-  m_sewDisplacements = new QPushButton{tr("Sew selected displacement position seams")};
-  m_sewDisplacements->setObjectName("sourceDisplacementSew");
-  m_sewDisplacements->setEnabled(false); // Fail closed until the first deferred refresh.
-  m_sewDisplacements->setToolTip(tr(
-    "A connected set of 2 to 64 native meshes with full shared base edges. "
-    "Shared samples average original positions; mixed powers move finer-only edge "
-    "samples onto the solved coarse edge. Explicit Sew may initialize absent offset "
-    "rows. Does not weld normals, change power, generate neighbors or repair partial "
-    "data."));
-  faceAttribsLayout->addWidget(m_sewDisplacements, r + 1, 0, 1, 4);
-  connect(m_sewDisplacements, &QAbstractButton::pressed, this, [this] {
-    m_sewIntent = m_sewDisplacements->isEnabled()
-                    ? std::optional<std::size_t>{m_displacementGeneration}
-                    : std::nullopt;
-  });
-  connect(m_sewDisplacements, &QAbstractButton::clicked, this, [this] {
-    const auto generation = std::exchange(m_sewIntent, std::nullopt);
-    if (
-      !generation || !m_sewDisplacements->isEnabled()
-      || *generation != m_displacementGeneration)
-    {
-      return;
-    }
-    mdl::sewSourceDisplacements(m_document.map());
-    updateControls();
-  });
-  connect(m_displacementRow, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
-    updateDisplacementSample();
-  });
-  connect(m_displacementColumn, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
-    updateDisplacementSample();
-  });
-  connect(m_applyDisplacement, &QAbstractButton::clicked, this, [this] {
-    mdl::setSourceDisplacementDistance(
-      m_document.map(),
-      static_cast<size_t>(m_displacementRow->value()),
-      static_cast<size_t>(m_displacementColumn->value()),
-      m_displacementDistance->value());
-    updateControls();
-  });
-  connect(m_applyDisplacementAlpha, &QAbstractButton::clicked, this, [this] {
-    mdl::setSourceDisplacementAlpha(
-      m_document.map(),
-      static_cast<size_t>(m_displacementRow->value()),
-      static_cast<size_t>(m_displacementColumn->value()),
-      m_displacementAlpha->value());
-    updateControls();
-  });
-  connect(m_initializeDisplacementAlpha, &QAbstractButton::clicked, this, [this] {
-    mdl::initializeSourceDisplacementAlphas(m_document.map());
-    updateControls();
-  });
-  connect(m_applyDisplacementOffset, &QAbstractButton::pressed, this, [this] {
-    prepareDisplacementOffset(false);
-  });
-  connect(m_applyDisplacementOffset, &QAbstractButton::clicked, this, [this] {
-    applyDisplacementOffset(false);
-  });
-  connect(m_initializeDisplacementOffsets, &QAbstractButton::pressed, this, [this] {
-    prepareDisplacementOffset(true);
-  });
-  connect(m_initializeDisplacementOffsets, &QAbstractButton::clicked, this, [this] {
-    applyDisplacementOffset(true);
-  });
   faceAttribsLayout->setColumnStretch(1, 1);
   faceAttribsLayout->setColumnStretch(3, 1);
+  if (m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    // Leave both X/Y fields visible in the ordinary narrow inspector. Spin boxes
+    // can scroll their text while editing; their large default size hints and long
+    // material names must not push the second column outside the panel.
+    faceAttribsLayout->setHorizontalSpacing(LayoutConstants::NarrowHMargin);
+    faceAttribsLayout->setRowStretch(r, 1);
+    for (auto* editor :
+         {m_xOffsetEditor,
+          m_yOffsetEditor,
+          m_xScaleEditor,
+          m_yScaleEditor,
+          m_rotationEditor,
+          m_surfaceValueEditor})
+    {
+      editor->setMinimumWidth(48);
+      editor->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    m_materialName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_textureSize->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  }
 
   auto* container = new QWidget{};
   container->setLayout(faceAttribsLayout);
@@ -856,20 +771,24 @@ void FaceAttribsEditor::connectObservers()
     m_document.selectionDidChangeNotifier.connect([&](const auto&) { refresh(); });
   m_notifierConnection +=
     m_document.gridDidChangeNotifier.connect(this, &FaceAttribsEditor::updateIncrements);
+  m_notifierConnection +=
+    m_document.displacementBrushDidChangeNotifier.connect([&] { updateControls(); });
+  m_notifierConnection +=
+    m_document.documentWillChangeMapNotifier.connect([&] { refresh(); });
+  m_notifierConnection +=
+    m_document.editorContextDidChangeNotifier.connect([&] { refresh(); });
+  m_notifierConnection +=
+    m_document.nodeVisibilityDidChangeNotifier.connect([&](const auto&) { refresh(); });
+  m_notifierConnection +=
+    m_document.nodeLockingDidChangeNotifier.connect([&](const auto&) { refresh(); });
+  m_notifierConnection += m_document.commandDoNotifier.connect([&](auto&) { refresh(); });
+  m_notifierConnection +=
+    m_document.commandUndoNotifier.connect([&](auto&) { refresh(); });
 }
 
 void FaceAttribsEditor::refresh()
 {
   // Selection/backend notifications are synchronous; widget refresh is deferred.
-  m_displacementControlsCurrent = false;
-  invalidateDisplacementOffsetIntent();
-  m_applyDisplacementOffset->setEnabled(false);
-  m_initializeDisplacementOffsets->setEnabled(false);
-  m_sewDisplacements->setEnabled(false);
-  for (auto* box : m_displacementOffset)
-  {
-    box->setEnabled(false);
-  }
   updateControlsDelayed();
 }
 
@@ -894,86 +813,8 @@ static void setValueOrMulti(QDoubleSpinBox* box, const bool multi, const double 
   }
 }
 
-void FaceAttribsEditor::invalidateDisplacementOffsetIntent()
-{
-  ++m_displacementGeneration;
-  m_displacementOffsetIntent.reset();
-  m_sewIntent.reset();
-}
-
-void FaceAttribsEditor::prepareDisplacementOffset(const bool initialize)
-{
-  m_displacementOffsetIntent.reset();
-  const auto* button =
-    initialize ? m_initializeDisplacementOffsets : m_applyDisplacementOffset;
-  if (!m_displacementControlsCurrent || !button->isEnabled())
-  {
-    return;
-  }
-  m_displacementOffsetIntent = DisplacementOffsetIntent{
-    m_displacementGeneration,
-    initialize,
-    static_cast<size_t>(m_displacementRow->value()),
-    static_cast<size_t>(m_displacementColumn->value()),
-    {m_displacementOffset[0]->value(),
-     m_displacementOffset[1]->value(),
-     m_displacementOffset[2]->value()}};
-}
-
-void FaceAttribsEditor::applyDisplacementOffset(const bool initialize)
-{
-  const auto intent = std::exchange(m_displacementOffsetIntent, std::nullopt);
-  const auto* button =
-    initialize ? m_initializeDisplacementOffsets : m_applyDisplacementOffset;
-  if (
-    !intent || !m_displacementControlsCurrent || !button->isEnabled()
-    || intent->generation != m_displacementGeneration || intent->initialize != initialize)
-  {
-    return;
-  }
-  if (initialize)
-  {
-    mdl::initializeSourceDisplacementOffsets(m_document.map());
-  }
-  else
-  {
-    mdl::setSourceDisplacementOffset(
-      m_document.map(),
-      intent->row,
-      intent->column,
-      vm::vec3d{intent->value[0], intent->value[1], intent->value[2]});
-  }
-  updateControls();
-}
-
-void FaceAttribsEditor::updateDisplacementSample()
-{
-  invalidateDisplacementOffsetIntent();
-  const auto faces = m_document.map().selection().allBrushFaces();
-  if (faces.size() != 1 || !faces[0].face().sourceDisplacement())
-  {
-    return;
-  }
-  const auto& displacement = *faces[0].face().sourceDisplacement();
-  const auto row = static_cast<size_t>(m_displacementRow->value());
-  const auto column = static_cast<size_t>(m_displacementColumn->value());
-  // Selection updates are deferred; the controls may still describe a larger grid.
-  if (row >= displacement.size() || column >= displacement.size())
-  {
-    return;
-  }
-  m_displacementDistance->setValue(displacement.distance(row, column));
-  m_displacementAlpha->setValue(displacement.alpha(row, column));
-  const auto offset = displacement.offset(row, column);
-  for (size_t component = 0; component < m_displacementOffset.size(); ++component)
-  {
-    m_displacementOffset[component]->setValue(offset[component]);
-  }
-}
-
 void FaceAttribsEditor::updateControls()
 {
-  invalidateDisplacementOffsetIntent();
   // block signals emitted when updating the editor values
   const auto blockXOffsetEditor = QSignalBlocker{m_xOffsetEditor};
   const auto blockYOffsetEditor = QSignalBlocker{m_yOffsetEditor};
@@ -1002,59 +843,6 @@ void FaceAttribsEditor::updateControls()
   setColorAttribEditorVisible(hasColorAttribs());
 
   const auto faceHandles = m_document.map().selection().allBrushFaces();
-  const auto displacement =
-    faceHandles.size() == 1 ? faceHandles[0].face().sourceDisplacement() : nullptr;
-  m_sewDisplacements->setVisible(bool(m_document.map().vmfScene()));
-  m_sewDisplacements->setEnabled(mdl::canSewSourceDisplacements(m_document.map()));
-  m_displacementEditor->setVisible(bool(displacement));
-  const auto writable = displacement && !m_document.map().isReadOnlyVmfPreview();
-  const auto distanceEditable = writable && displacement->canEditDistances();
-  const auto alphaRows = displacement && displacement->canEditAlphas();
-  const auto alphaEditable = writable && alphaRows;
-  m_displacementEditor->setEnabled(writable);
-  m_displacementControlsCurrent = writable;
-  const auto offsetRows = displacement && displacement->canEditOffsets();
-  const auto canInitializeOffsets = displacement && displacement->canInitializeOffsets();
-  for (auto* box : m_displacementOffset)
-  {
-    box->setEnabled(writable && offsetRows);
-  }
-  m_applyDisplacementOffset->setEnabled(writable && offsetRows);
-  m_initializeDisplacementOffsets->setVisible(canInitializeOffsets);
-  m_initializeDisplacementOffsets->setEnabled(writable && canInitializeOffsets);
-  m_displacementOffsetStatus->setText(
-    !displacement ? tr("No native displacement selected.")
-    : !writable   ? tr("Read-only native preview; XYZ offsets are preserved.")
-    : canInitializeOffsets
-      ? tr("No offset table. Initialize zero rows before editing XYZ.")
-    : !offsetRows
-      ? tr("Incomplete offset rows are preserved; other tools are independent.")
-      : tr(
-          "Stored per-vertex XYZ offset; distance and alpha are independent. No "
-          "general sculpting."));
-  m_displacementDistance->setEnabled(distanceEditable);
-  m_applyDisplacement->setEnabled(distanceEditable);
-  m_displacementAlpha->setEnabled(alphaEditable);
-  m_applyDisplacementAlpha->setEnabled(alphaEditable);
-  const auto canInitialize = displacement && displacement->canInitializeAlphas();
-  m_initializeDisplacementAlpha->setVisible(canInitialize);
-  m_initializeDisplacementAlpha->setEnabled(writable && canInitialize);
-  m_displacementAlphaStatus->setText(
-    !displacement   ? tr("No native displacement selected.")
-    : !writable     ? tr("Read-only native preview; alpha weights are preserved.")
-    : canInitialize ? tr("No alpha table. Initialize zero rows to edit blend weights.")
-    : !alphaRows
-      ? tr("Incomplete alpha rows are preserved; distance editing is independent.")
-      : tr("Stored blend weight. Basic WorldVertexTransition preview; no paint tools."));
-  if (displacement)
-  {
-    const auto blockRow = QSignalBlocker{m_displacementRow};
-    const auto blockColumn = QSignalBlocker{m_displacementColumn};
-    const auto maximum = static_cast<int>(displacement->size() - 1);
-    m_displacementRow->setRange(0, maximum);
-    m_displacementColumn->setRange(0, maximum);
-    updateDisplacementSample();
-  }
   if (!faceHandles.empty())
   {
     auto materialMulti = false;
@@ -1227,6 +1015,7 @@ void FaceAttribsEditor::updateControls()
     m_contentFlagsUnsetButton->setEnabled(false);
     m_colorUnsetButton->setEnabled(false);
   }
+  m_materialName->setToolTip(m_materialName->text());
 }
 
 void FaceAttribsEditor::updateControlsDelayed()

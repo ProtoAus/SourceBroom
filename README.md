@@ -5,7 +5,319 @@ for **native Source 1 VMF editing across Source games**. Counter-Strike: Source
 and Momentum Mod are the first game profiles; generic Source 1 paths are editable.
 FTESurf is an additional compile/play verification target, not an editor dependency.
 
-**Status:** Windows A5.39 editing of imprecise Strata/Hammer++ cached brushes:
+**Start here:** [automatic setup and first compile](docs/sourcebroom/QUICKSTART.md).
+Installed CSS/Momentum content is detected; Compile uses the current document's
+game directory, discovers its matching tools/runtime and reports missing setup.
+Games/SDKs must already be installed; no game assets or compilers are bundled.
+
+**Status: Windows A5.61 — Offset XYZ brush / demand-backed prop folders.**
+The existing displacement brush adds explicit world-axis XYZ offset painting,
+requiring complete original native offset rows. Linear spherical falloff adds the
+captured vector per dab; Shift reverses it. One undo/Escape scope, finite/world
+bounds and native save guards remain. No automatic row repair, sewing, normals,
+base/power/topology edits or engine suitability is inferred.
+
+Prop folders now use one demand-backed list model over worker-prepared values,
+not one Qt item/conversion per folder on publication. Native inspector observations
+reuse only successful entity-root polygon ownership within the same call; this is
+not persistent admission caching. Public VPK/WAD controls now interrupt inside the
+cached traversal, not only filtering.
+
+Eight full suites pass **656 cases /452688 assertions**,18 inspector CTest cases;
+20 selected native Windows case executions/3078 assertions. Four offset-painted
+power2/4 sealed-room SourceBuild pipelines pass: CSS BSP20 and Momentum BSP25.
+Both power6 controls refuse before any compiler child. Actual mouse/Hammer/engine/
+custom-asset acceptance and large-map60FPS remain open; GUI filtering/layout/cleanup
+and OS/lock/sort cancellation boundaries remain costs. The whole plan is incomplete:
+[PLAN_STATUS.md](docs/sourcebroom/PLAN_STATUS.md). No commits/pushes or binary backups.
+
+## Retained A5.60 joined catalogue / preview placement bounds
+
+**Windows A5.60 — joined background prop catalogue / opt-in preview bounds.**
+Source model discovery and path/folder preparation now run on one cancellable
+worker. Refresh bursts coalesce, partial/cancelled/stale results never publish,
+and actions stay disabled until a complete current catalogue is ready. Filesystem
+and document changes synchronously stop/join the borrower before releasing mounts
+or loggers. Legacy filesystem search behavior is preserved.
+
+New placement can explicitly use the selected body's frame-zero rendered bounds;
+the default remains the current FGD box. This is not collision, physics, animation
+bounds or automatic ground/surface alignment. Reentry and native-history guards
+remain independent. Eight full suites pass **649 cases /441826 assertions**, plus
+18 inspector CTest cases and selected native Windows controls9/581. Local8195-name
+control: constructor2ms, background catalogue ready67ms,24 filters39ms. Final GUI
+publication/filtering, OS calls/locks/sorts and whole-editor latency remain costs;
+no bounded cancellation-time,60FPS or arbitrary-model/operator/engine claim.
+
+The **whole plan is not complete**: see [PLAN_STATUS.md](docs/sourcebroom/PLAN_STATUS.md).
+Exact installed-source/binary/checker/startup evidence is recorded separately in
+the normal receipts. One in-place normal installation, no commits/pushes, rollback
+folders, binary backups or release archives.
+
+## Retained A5.59 named bodyparts / distance and alpha brush candidate
+
+**Windows A5.59 — named bodyparts / distance and alpha brush candidate.**
+Named part/choice staging synchronizes with packed prop body without Cartesian
+variants or changing other digits; explicit apply/place retain native guards.
+The opt-in3D displacement brush now offers Distance or Alpha, captured strength,
+Ctrl+Alt+left gesture/Shift subtraction, whole-stroke cancellation and separate
+rapid-stroke undo. Alpha needs complete existing native rows, no geometry/row repair.
+Loaded material-folder preparation yields/cancels and publishes only complete
+catalogues; it does not solve upstream filesystem indexing or all publication cost.
+
+Seven full suites **611 cases /440556 assertions**,18 inspector CTest cases and
+selected native authoring/freshness executions10/2625 pass. Eight normal SDK room
+pipelines pass distance/alpha-painted powers2/4(CSS20/Momentum25); four power6
+controls safely refuse before children. Extended real-map edits66–69ms and drags
+~29ms still miss60FPS; exact undo/unchanged originals hold, no claimed speedup.
+
+The **whole plan is not complete**: [PLAN_STATUS.md](docs/sourcebroom/PLAN_STATUS.md).
+Remaining terrain/placement/scan/latency and operator/custom-asset/Hammer/engine
+work stays explicit. Source-only isolated parallel workers and independent review
+were used; one normal install in place, no commits/pushes or rollback/binary backups.
+
+## Retained A5.58 bounded Source authoring / SDK-admission candidate
+
+**Windows A5.58 — bounded Source authoring / SDK-admission candidate.**
+The Source Prop Browser now explicitly reads/stages/applies skin and packed body;
+placement includes appearance in one undo, while model replacement stays model-only.
+The Face inspector adds an opt-in3D distance brush on one selected native terrain
+face: Ctrl+Alt+left click/drag, Shift at stroke start lowers, Escape cancels, one
+undo restores. No alpha/offset/base/power/topology/neighbors or native guards change.
+
+Normal Build now requires quoted scalar tokens and one displacement power2..4,
+independent of BSP target/editor preview. Both installed SDKs crash on the power6
+control; it now refuses before any child without repair. Four actual normal
+pipelines pass owned painted power2/4 controls(CSS BSP20/Momentum BSP25). Editor
+powers5/6 remain experimental, not compiler support.
+
+Seven full suites pass **604 cases /434903 assertions**, selected native Windows
+controls6/812 and18 parallel inspector CTest cases. Both real-map extended controls
+retain exact undo/unchanged originals; visible edits~69–71ms still miss60FPS.
+Decoded immutable-key views, allocation-free face comparisons and per-call side
+reuse reduce work without caching live admission. Slow/failed controls are retained.
+
+The **whole plan is not complete**: see [PLAN_STATUS.md](docs/sourcebroom/PLAN_STATUS.md)
+for remaining terrain/prop work, huge scans, responsiveness and actual operator/
+custom-asset/Hammer/engine gates. Edit copies and Save As. One normal installation,
+no rollback/version/binary-backup trees or release archives.
+
+## Retained A5.56 native content/index-work candidate
+
+**Windows A5.56 — native content/index-work candidate.**
+Ordinary native brush/point admission and six related structural paths now reuse
+the existing immutable original-node index rather than rebuilding it per call.
+Visibility inspection reuses the fresh tree from its own context validation and
+checks reciprocal handle/address identity, without retaining live authority.
+
+With 16,384 unrelated points, a local control improves 24 brush admissions from
+80.17ms to 11.68ms and 24 point admissions from73.69ms to6.73ms, unchanged native
+bytes. These are admission CPU timings, not whole-editor speed or viewport FPS.
+Seven full suites pass: **591 cases / 433,246 assertions**, UI93/4671,
+Model370/163906. Both extended real-map controls again pass60 edits/undos and901
+painted drag steps, over1080 frames and exact native undo. Visible-inspector edits
+still take88–98ms in short controls; refresh/transform work remains substantial.
+
+## Retained A5.55 native member search / snapshot work
+
+**Windows A5.55 — native member search and snapshot-work candidate.**
+The native visibility/member inspector now has **Find native members**: all search
+terms match native ID, owner ID or direct visgroup reference, with live result
+counts. Filtering is list-only, keeps surviving highlights, cancels pressed intent
+and never resurrects hidden selections. Highlighted-member buttons disable when
+nothing is selected. Show/Hide and other native actions keep their full closures.
+
+Snapshot work removes a redundant authored-state copy and validates ownership with
+temporary indexed arrays and a bounded graph walk, not per-member ordered sets.
+No persistent admission cache or relaxed native guards are introduced. In local
+8,192-member controls, 12 admission snapshots improve from 276ms to 200–248ms;
+24 list-only filter changes take 3–5ms. This is not a painted FPS claim.
+
+Seven full suites pass offscreen: **590 cases / 432,938 assertions**, UI93/4671.
+Both owned real-map sustained controls pass 60 edit/undo cycles and 901 painted
+drag steps, over 1,080 frames each, exact native undo and unchanged input. Visible
+edits remain roughly 89–102ms to a frame; transform/snapshot work, huge-tree scans,
+operator/Hammer/engine acceptance and the planned authoring tools remain open.
+
+## Retained A5.54 demand-rendered member inspector
+
+**Windows A5.54 — demand-rendered native member inspector candidate.**
+The native visgroup member inspector now formats requested cells instead of
+formatting/updating every Qt item after each edit. It shares immutable observations
+with action bindings, restores selection by opaque member identity, and preserves
+scrolled position across edits/undo. Highlight changes invalidate pressed actions.
+The backend still independently checks native edit admission; display is not authority.
+
+Local offscreen 8,192-member controls reduce 12 refreshes from 1,176ms to 307–502ms;
+this is inspector CPU work, not viewport FPS. Seven full suites pass offscreen:
+**587 cases / 432,221 assertions**, UI92/4606. Native scrolled-row and real-map
+painted edit/undo/drag controls pass. Visible-inspector single edits still take about
+86–102ms to a frame across these bounded runs; snapshot/transform costs and sustained
+painted sessions remain open. Installed status and scope are in VALIDATION.md.
+
+## Retained A5.53 responsive prop catalogue
+
+**Windows A5.53 — responsive Source prop catalogue candidate.**
+The prop browser now retains catalogue strings and filters row indices instead of
+rebuilding thousands of Qt list items for every keystroke. A local offscreen
+8,195-path control improves 24 search changes from 6,394ms to 33ms with identical
+counts; this is not viewport FPS or a whole-loading benchmark. Keyboard selection
+is synchronized, filtering retains a surviving preview's orbit, and every filter
+change invalidates pending actions. Hidden candidates cannot be staged.
+Seven complete suites pass offscreen: **584 cases /431,948 assertions**, UI89/4333;
+a native synthetic preview control passes48 assertions. Huge-tree indexing,
+long-session/painted responsiveness and operator/engine acceptance remain open.
+
+## Retained A5.52 prop workflow
+
+**Windows A5.52 — Source Prop Browser candidate.**
+Open **View > Source Prop Browser…** or **Browse Source props…** in the Entity
+inspector. Browse mounted MDL paths (including VPK content), filter folders/search,
+orbit/zoom a demand-loaded model preview, replace one selected prop's model, or
+place a new prop using an explicit current-FGD class and active viewport/grid.
+Replacement preserves class, transform, skin/body and other native keys. Placement
+is one undoable command. No Quake model-file dialog or guessed `prop_static` default.
+Seven complete suites pass offscreen: **583 cases /431,810 assertions**, including
+UI88/4195; one native synthetic preview control passes26 assertions and observes
+presented frames/non-background geometry. Skin controls are preview-only; animation,
+physics, full custom-asset fidelity and operator acceptance remain separate gates.
+See [Source-first UX](docs/sourcebroom/SOURCE_UX_PLAN.md) for remaining work.
+
+## Retained A5.51 material workflow
+
+**Windows A5.51 — Source-first material workflow candidate.**
+The owner has approved replacing Quake-oriented conventions with native Source UI.
+The first slice is a dedicated, modeless **Source Material Browser**, available from
+**View** or **Browse Source materials…** in the Face inspector: folder navigation,
+lazy thumbnails, full VMT paths and all-term search. Browsing does not edit the map;
+explicit Apply paints selected faces, while Use for new brushes only sets the
+current material. Choosing the same Source material twice no longer clears it.
+The three Source profiles now default new brush UV scale to **0.25**; existing
+faces are not reset. Final seven complete suites pass, including offscreen
+UI **85 cases / 4,107 assertions**; the earlier native Windows UI84/4098 also passed. Prop selection and focused displacement tools
+are next, not implemented by this picker. See the
+[Source-first UX plan](docs/sourcebroom/SOURCE_UX_PLAN.md).
+
+## Retained A5.50 status
+
+**Windows A5.50 candidate** extends joined, cancellable initial loading to
+native VMF reading/parsing and suitable private editor-scene construction. Ordinary
+callers keep the inline path; native refusal and content/cancellation failures stay
+separate. Failed/cancelled loads never publish partial maps or assets.
+
+All seven complete suites pass: **575 cases / 431,600 assertions**, including native
+Windows and offscreen UI80/3985. Local full-content loads retain all55,861 names and
+their exact signature. Real OpenGL-window controls now cover painted edits, undo,
+transactional moves and401-step bounded strokes, preserving both originals and exact
+native undo bytes. A hidden member inspector defers row work without granting stale
+actions; flat member rows reuse storage while rebinding fresh snapshot data. Game
+picker rows now expose full accessible names instead of blank list items.
+
+**Not a60FPS or human-acceptance pass:** the latest local painted controls take
+roughly34–38ms per transactional step; discrete edits with the native member pane
+visible still take99–114ms. An earlier extended run stopped presenting frames;
+its failed log is retained, with added state diagnostics and successful final
+controls, not silently erased. See [validation](docs/sourcebroom/VALIDATION.md), the
+[roadmap](docs/sourcebroom/ROADMAP.md) and the installed receipt for exact evidence,
+remaining gates and installation identity. No rollback packages are produced.
+
+## Retained A5.49 status
+
+**Windows A5.49 candidate** adds background initial Source content
+indexing, entity-definition parsing and material catalogue construction, with a
+responsive progress dialog and cooperative Cancel/Escape/window-close. Workers join
+before returning; incomplete maps/resources never replace the current document.
+Texture decoding/upload is not moved into that worker. All55,861 material names and
+exact signature are retained on both supplied forms; originals remain unchanged.
+
+Seven complete suites pass, including native Windows and offscreen UI77/3940.
+A native Windows visgroup cross-button stale-action bug and missing test graphics
+resources are fixed. Final background-loading controls take5.68s/5.58s, with658–666
+UI heartbeats; cancellation returns38ms after its request. Native parsing still
+causes0.40–0.48s UI gaps: **this is not smooth-loading,60FPS or human acceptance**.
+See [validation](docs/sourcebroom/VALIDATION.md) and the installed receipt for exact
+build/install status. Painted interaction, longer sessions, remaining authoring and
+independent Hammer/gameplay acceptance stay open. Fix forward in the existing normal
+installation; do not create rollback/version folders, binary backups or release ZIPs.
+Source/build and original maps are retained. The normal installation passes both
+native strict/probe checks and owned GUI launches; actual loading-dialog close
+cancels cleanly to the welcome window without an error or partial document.
+
+**Retained Windows A5.47** addresses the reported interactive stalls. A native
+visgroup inspector was rebuilding whole-map cache proofs on each edit and drag
+step. It now reuses exact immutable-source proofs and defers inspection during
+active transactions, freezing stale actions until commit/cancel. Sampled full-
+MapWindow CPU single edits drop from937–998ms to90–97ms; drag steps are24–26ms.
+These are unpainted UI/model timings, **not** rendered FPS or full visual acceptance.
+Allocation-heavy archive-path traversal is also removed: local unsampled normal
+map-window opening goes from14.72s to8.86s (other form8.00s). Loading is still
+seconds and needs further work. Current Model362/UI69/FS20/App50/GL21/Render28
+pass; both retained CSG maps compile through the current normal Build path to
+BSP25. Original inputs are unchanged. See [validation](docs/sourcebroom/VALIDATION.md).
+No native-data guard is relaxed; this remains experimental, not full Hammer parity.
+
+**Retained Windows A5.46** enables the normal **Convex Merge, Subtract,
+Intersect and Hollow** tools for admitted ordinary Source brushes, with native
+IDs, lighting, known polygon caches, group/entity ownership and one undoable
+history step. Both supplied map forms pass retained hollow/merge/save/reopen
+checks; both edited copies compile through the normal **Build** button and all
+three installed Momentum tools to validated BSP25. Original maps are unchanged.
+A5.45 removes measured native validation/indexing bottlenecks; full, unsegmented
+vertex/edge/face streams cover all 2,434 ordinary brushes in both forms. Five
+terrain brushes remain protected from those topology tools. Model362/App50/GL21/
+Render28 pass; UI67/68 retains the known Windows preference-rename failure, while
+all eight new CSG UI variants pass. See [validation](docs/sourcebroom/VALIDATION.md).
+Unknown/reference data, terrain CSG/topology/creation, custom-asset completeness,
+independent Hammer comparison and full-map playthrough remain open. This is a
+usable ordinary-brush milestone, not complete Source/Hammer parity. The normal
+installation is updated in place; no custom launcher or conversion is required.
+
+**Retained Windows A5.44** adds whole-world-brush displacement duplicate/delete
+through the normal commands. Mesh samples, stored alpha/offset edits, native
+metadata and independent object/side IDs survive preserving save/reopen and exact
+undo/redo. Classic ten-word 32-bit and Strata five-word 64-bit terrain masks are
+validated losslessly and preserved verbatim. Both supplied map forms pass all
+five terrain owners through clone/move/delete/save/reopen/history (542 assertions
+each); copies retaining all five moved duplicates compile through installed
+Momentum VBSP/VVIS/VRAD to validated BSP25. Originals are unchanged.
+Model348/App50/GL21/Render28 and offscreen UI67 pass. An extra Windows-platform
+UI run retains two unrelated failures; see [validation](docs/sourcebroom/VALIDATION.md).
+Terrain topology, mirror/nonuniform scaling, creation, group/entity ownership,
+unknown attachments, arbitrary CSG, missing assets and independent Hammer/visual
+acceptance remain open. The current executable is updated in place; no per-map
+launcher or extra release package is needed.
+
+Retained Windows **A5.43** extends the ordinary editing and compile/play loop.
+Both supplied map forms pass all2,434 ordinary brushes through vertex/edge/face,
+clip, mirror/scale, duplicate/delete and motion audits, not just samples. Complete
+known redundant polygon caches can be rebuilt for intentional geometry edits;
+cached native groups now use the same closed ownership checks as plain brushes.
+Retained edits, native save/reopen, further edits and undo/redo pass. A new detail
+platform in a production-saved real-map copy compiles through the normal
+**Build & Play** button to BSP25, loads in Momentum Surf mode and supports the
+player in a runtime spot-check. Unique build names retain safe map-mode prefixes.
+Its five displacement ownership refusals are superseded by A5.44 above;
+unsupported terrain, unknown data, arbitrary CSG, missing custom assets and full visual/Hammer
+acceptance are not solved. Model344/App50/GL21/Render28 pass; UI66/67 retains one
+known unrelated preference rename failure. See [validation](docs/sourcebroom/VALIDATION.md).
+
+Retained Windows A5.42 fixes the reported cached-brush refusal, transient
+startup windows and a Windows atomic-save path-length bug; adds an explicit
+Hammer++ / Tools++ compiler choice and scrollable build settings. All 2,439
+brushes in both supplied forms of the operator map pass movement/material
+admission; a whole-map move saves and undoes/redoes, and the reported brush also
+passes vertex/clip/save/reopen checks. Moves carry known cache coordinates without
+guessing vertices; shape edits can use a complete shared-face incidence proof.
+Unknown/malformed data remains guarded. Tools++ is external and defaults to CPU
+VRAD; it does not replace Momentum's VBSP25 requirement. Large-map opening still
+takes seconds. Retains A5.41 native vertex/edge/face editing and large-map compile
+preflight and A5.40 automatic setup. Normal handle tools can now split,
+add and remove facets with native IDs/caches, stable save/reopen and undo/redo.
+Repeated extension warnings are summarized with counts instead of blocking large
+maps at the diagnostic limit. An edited real Strata map compiled to BSP25 through
+all three installed Momentum tools. This is not unrestricted CSG/terrain authoring.
+
+Retained A5.39 cached-brush editing:
 native VMF opening, starter/new plain-brush and point-entity creation,
 supported duplication/deletion and brush-entity ownership, base-texture and
 bounded static-prop preview, existing-brush/entity edits,
@@ -39,7 +351,8 @@ No material-wide scan or persistent include cache is added. Unsupported nested,
 proxy, deletion or ambiguous operations still refuse; file/chain limits and final
 shader/alpha validation remain explicit.
 
-A5.39 makes brushes with imprecise Strata/Hammer++ caches editable. About 17%
+Historical A5.39 (cache limits superseded by A5.41/A5.42) made brushes with
+imprecise Strata/Hammer++ caches editable. About 17%
 of the owner's brushes (6,993 of 41,245) store cached vertices 0.0001 to over
 1 unit from the vertices their planes imply (Strata writes each plane through
 a face's first three cached points; later points can sit off it), and every

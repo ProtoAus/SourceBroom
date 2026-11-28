@@ -22,9 +22,11 @@
 #include "base/Notifier.h"
 #include "base/NotifierConnection.h"
 #include "base/Result.h"
+#include "gl/MaterialCollection.h"
 #include "gl/ResourceId.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/ExportOptions.h"
+#include "mdl/MapLoadContext.h"
 #include "mdl/NodeHandleManager.h"
 #include "mdl/NodeIndex.h"
 #include "mdl/Selection.h"
@@ -32,6 +34,7 @@
 #include "vm/bbox.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -84,6 +87,7 @@ class TagManager;
 class UndoableCommand;
 class WorldNode;
 class VmfScene;
+struct PreparedSourceMaterialPaths;
 
 enum class VisualEffect;
 
@@ -101,15 +105,31 @@ private:
   const EnvironmentConfig& m_environmentConfig;
   const GameInfo& m_gameInfo;
   std::filesystem::path m_gamePath;
+  // Editor content selection only: no VMF/profile/entity-definition mutation.
+  std::optional<std::vector<std::filesystem::path>> m_sourceMaterialLibraries;
+  // Steam app IDs of gameinfo.txt mounts left out of the content, sorted.
+  std::vector<std::string> m_sourceDisabledMounts;
   std::shared_ptr<GameFileSystem> m_gameFileSystem;
 
   kdl::task_manager& m_taskManager;
   gl::ResourceManager& m_resourceManager;
   Logger& m_logger;
 
+  // A new Map is not published while its asset work pumps the UI event loop.
+  // Keep ALL initial resources private until those jobs succeed (models too).
+  bool m_stagingAssetResources = true;
+  std::vector<std::function<void()>> m_pendingAssetResources;
+
   std::unique_ptr<EntityDefinitionManager> m_entityDefinitionManager;
   std::unique_ptr<EntityModelManager> m_entityModelManager;
   std::unique_ptr<gl::MaterialManager> m_materialManager;
+  // Only populated inside commitSourceMaterialCatalogue's synchronous notification.
+  std::optional<std::vector<gl::MaterialCollection>> m_preparedMaterialCollections;
+  std::optional<uint64_t> m_preparedSourceMaterialEpoch;
+  uint64_t m_sourceMaterialRefreshEpoch = 0;
+  // Retained materials after a failed refresh are not a discovery certificate.
+  // Keep provenance on the Map so replacing a tool cannot restore authority.
+  bool m_sourceMaterialCatalogueCurrent = true;
   std::unique_ptr<TagManager> m_tagManager;
 
   std::unique_ptr<EditorContext> m_editorContext;
@@ -143,12 +163,16 @@ private:
   size_t m_lastSaveModificationCount = 0;
   size_t m_modificationCount = 0;
 
+  bool m_notifyingScopeClose = false;
+  void notifyTransactionScopeDidClose();
   Selection m_selection;
   mutable std::optional<vm::bbox3d> m_cachedSelectionBounds;
   std::optional<vm::bbox3d> m_lastSelectionBounds;
 
 public: // notification
   Notifier<> mapWasSavedNotifier;
+  // After both command and repeat stacks have closed a scope, including empty scopes.
+  Notifier<> transactionScopeDidCloseNotifier;
 
   Notifier<> modificationStateDidChangeNotifier;
 
@@ -179,6 +203,10 @@ public: // notification
   Notifier<> entityDefinitionsWillChangeNotifier;
   Notifier<> entityDefinitionsDidChangeNotifier;
 
+  // Synchronous barriers: borrowed filesystem queries must stop/join in Will,
+  // before mounts/caches or their deferred logger callbacks can be invalidated.
+  Notifier<> gameFileSystemWillChangeNotifier;
+  Notifier<> gameFileSystemDidChangeNotifier;
   Notifier<> modsWillChangeNotifier;
   Notifier<> modsDidChangeNotifier;
 
@@ -196,7 +224,8 @@ public: // misc
     const vm::bbox3d& worldBounds,
     kdl::task_manager& taskManager,
     gl::ResourceManager& resourceManager,
-    Logger& logger);
+    Logger& logger,
+    const MapLoadContext& loadContext = {});
 
   Map(
     const EnvironmentConfig& environmentConfig,
@@ -207,7 +236,8 @@ public: // misc
     std::filesystem::path path,
     kdl::task_manager& taskManager,
     gl::ResourceManager& resourceManager,
-    Logger& logger);
+    Logger& logger,
+    const MapLoadContext& loadContext = {});
 
   ~Map();
 
@@ -219,7 +249,8 @@ public: // misc
     const vm::bbox3d& worldBounds,
     kdl::task_manager& taskManager,
     gl::ResourceManager& resourceManager,
-    Logger& logger);
+    Logger& logger,
+    const MapLoadContext& loadContext = {});
 
   static Result<std::unique_ptr<Map>> loadMap(
     const EnvironmentConfig& environmentConfig,
@@ -231,7 +262,8 @@ public: // misc
     kdl::task_manager& taskManager,
     gl::ResourceManager& resourceManager,
     Logger& logger,
-    bool readOnlyVmfPreview = false);
+    bool readOnlyVmfPreview = false,
+    const MapLoadContext& loadContext = {});
 
   Logger& logger();
 
@@ -258,6 +290,7 @@ public: // misc
   Grid& grid();
   const Grid& grid() const;
 
+  const GameFileSystem& gameFileSystem() const;
   const EnvironmentConfig& environmentConfig() const;
 
   const GameInfo& gameInfo() const;
@@ -295,6 +328,17 @@ public: // game path
   // This is updated whenever the game path is changed via the preferences
   const std::filesystem::path& gamePath() const;
   void setGamePath(std::filesystem::path gamePath);
+  std::vector<std::filesystem::path> sourceMaterialLibraries() const;
+  Result<void> setSourceMaterialLibraries(std::vector<std::filesystem::path> directories);
+  // Games that a library's gameinfo.txt mounts by Steam app ID (Momentum Mod mounts
+  // Team Fortress 2, Counter-Strike and Portal 2) can be left out one by one. Like
+  // the libraries this selects editor content only; nothing of the map changes.
+  const std::vector<std::string>& sourceDisabledMounts() const;
+  Result<void> setSourceDisabledMounts(std::vector<std::string> appIds);
+  // Both at once, with one rebuild of the content. No libraries: the game's own.
+  Result<void> setSourceContent(
+    std::optional<std::vector<std::filesystem::path>> libraries,
+    std::vector<std::string> disabledMounts);
 
 public: // persistence
   Result<std::unique_ptr<Map>> reload();
@@ -349,15 +393,27 @@ private: // validation
 public:
   void setIssueHidden(const Issue& issue, bool hidden);
 
+  // GUI-only. Reload snapshots first, then let a joined borrower discover paths.
+  // Root/mount reload itself is synchronous and cannot be cancelled.
+  bool sourceMaterialCatalogueCurrent() const;
+  // Accept refresh intent without filesystem IO, even inside lifetime barriers.
+  void invalidateSourceMaterialCatalogue();
+  Result<void> prepareSourceMaterialRefresh();
+  Result<void> commitSourceMaterialCatalogue(
+    const PreparedSourceMaterialPaths& prepared, uint64_t expectedRevision);
+
 private: // Asset management
-  void loadAssets();
+  void loadAssets(const MapLoadContext& loadContext = {});
+  void registerAssetResource(std::function<void()> registration);
+  void publishAssetResources();
   void clearAssets();
 
   void loadEntityDefinitions();
   void clearEntityDefinitions();
 
   void reloadMaterials();
-  void loadMaterials(bool rescanFileSystems = true);
+  void loadMaterials(
+    bool rescanFileSystems = true, const MapLoadContext& loadContext = {});
   void clearMaterials();
 
   void setMaterials();

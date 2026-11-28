@@ -23,8 +23,11 @@
 #include <QStringBuilder>
 #include <QTextEdit>
 #include <QTextStream>
+#include <QTimer>
 #include <QVBoxLayout>
 
+#include "mdl/CommandProcessor.h"
+#include "mdl/Selection.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityNodeBase.h"
 #include "mdl/Map.h"
@@ -275,6 +278,33 @@ void EntityPropertyEditor::createGui()
     &EntityPropertyGrid::currentRowChanged,
     this,
     &EntityPropertyEditor::OnCurrentRowChanged);
+  connect(m_propertyGrid, &EntityPropertyGrid::propertySelectionRequested, this, [this] {
+    const auto generation = m_document.mapGeneration();
+    const auto transaction = m_document.map().commandProcessor().transactionGeneration();
+    const auto intent = m_propertyGrid->propertySelectionGeneration();
+    const auto key = m_propertyGrid->selectedRowName();
+    const auto entities = m_document.map().selection().allEntities();
+    // Activation changes tool pages: keep widget/layout work outside paintGL and
+    // don't let a stale click arm another document, selection, key or transaction.
+    QTimer::singleShot(0, this, [this, generation, transaction, intent, key, entities] {
+      if (generation != m_document.mapGeneration())
+      {
+        return;
+      }
+      auto& map = m_document.map();
+      if (
+        transaction != map.commandProcessor().transactionGeneration()
+        || map.commandProcessor().isTransactionActive()
+        || !map.isCurrentDocumentStateObservable()
+        || intent != m_propertyGrid->propertySelectionGeneration()
+        || key != m_propertyGrid->selectedRowName()
+        || entities != map.selection().allEntities())
+      {
+        return;
+      }
+      m_document.setEntityDirectionProperty(key);
+    });
+  });
 }
 
 void EntityPropertyEditor::updateMinimumSize()

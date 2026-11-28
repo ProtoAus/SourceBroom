@@ -43,7 +43,7 @@ public:
     gl::VertexAttributeTypes::P3,
     gl::VertexAttributeTypes::N,
     gl::VertexAttributeTypes::Uv02,
-    gl::VertexAttributeTypes::Uv11>;
+    gl::VertexAttributeTypes::Uv14>;
   using Vertex = VertexSpec::Vertex;
 
   struct CachedFace
@@ -64,6 +64,9 @@ public:
     const BrushFace* face2;
     size_t vertexIndex1RelativeToBrush;
     size_t vertexIndex2RelativeToBrush;
+    // An edge of a displacement's triangles inside its outline. Drawn only for a
+    // selected displacement; the triangles of every other one are visual noise.
+    bool displacementInterior = false;
   };
 
 private:

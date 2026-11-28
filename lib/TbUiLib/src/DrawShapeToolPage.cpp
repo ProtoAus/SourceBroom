@@ -26,11 +26,15 @@
 #include <QToolButton>
 
 #include "base/PreferenceManager.h"
+#include "mdl/Map.h"
+#include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
 #include "ui/BitmapButton.h"
 #include "ui/DrawShapeToolExtensionManager.h"
 #include "ui/DrawShapeToolExtensionPages.h"
 #include "ui/ImageUtils.h"
+#include "ui/MapDocument.h"
+#include "ui/SourceDisplacementPaintBar.h"
 #include "ui/ViewConstants.h"
 
 #include "kd/ranges/enumerate_view.h"
@@ -53,7 +57,9 @@ DrawShapeToolPage::DrawShapeToolPage(
 
 void DrawShapeToolPage::createGui()
 {
+  setObjectName("drawShapeToolPage");
   auto* label = new QLabel{tr("Shape")};
+  label->setObjectName("drawShapeLabel");
   m_extensionButton = createBitmapButton(
     m_extensionManager.currentExtension().iconPath(), tr("Click to select a shape"));
   m_extensionButton->setObjectName("toolButton_withBorder");
@@ -75,7 +81,7 @@ void DrawShapeToolPage::createGui()
 
   m_extensionPages = new QStackedLayout{};
   for (auto* extensionPage : createDrawShapeToolExtensionPages(
-         m_extensionManager.document(), m_extensionManager.parameters()))
+         m_extensionManager.document(), m_extensionManager.parameters(), this))
   {
     m_notifierConnection += extensionPage->applyParametersNotifier.connect(
       m_extensionManager.applyParametersNotifier);
@@ -97,10 +103,27 @@ void DrawShapeToolPage::createGui()
   layout->addWidget(label, 0, Qt::AlignVCenter);
   layout->addWidget(m_extensionButton, 0, Qt::AlignVCenter);
   layout->addWidget(m_groupButton, 0, Qt::AlignVCenter);
+  auto& document = m_extensionManager.document();
+  if (document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    auto* displacementBar = new SourceDisplacementPaintBar{document, this};
+    layout->addWidget(displacementBar, 1);
+    connect(
+      displacementBar,
+      &SourceDisplacementPaintBar::wantedChanged,
+      this,
+      [this](const auto) {
+        currentExtensionDidChange(size_t(m_extensionPages->currentIndex()));
+      });
+  }
   layout->addLayout(m_extensionPages);
-  layout->addStretch(2);
+  if (document.map().worldNode().mapFormat() != mdl::MapFormat::SourceVMF)
+  {
+    layout->addStretch(2);
+  }
 
   setLayout(layout);
+  currentExtensionDidChange(size_t(m_extensionPages->currentIndex()));
 }
 
 void DrawShapeToolPage::currentExtensionDidChange(const size_t index)
@@ -108,6 +131,25 @@ void DrawShapeToolPage::currentExtensionDidChange(const size_t index)
   auto icon = loadSVGIcon(m_extensionManager.currentExtension().iconPath());
   m_extensionButton->setIcon(icon);
   m_extensionPages->setCurrentIndex(int(index));
+  if (
+    m_extensionManager.document().map().worldNode().mapFormat()
+    == mdl::MapFormat::SourceVMF)
+  {
+    // Shape parameters are for drawing, not displacement editing. Only the active
+    // page contributes a width, and gives up its place while displacement controls
+    // are shown. Otherwise hidden (often very wide) pages squeeze the shared row.
+    const auto* bar = findChild<SourceDisplacementPaintBar*>();
+    const auto showParameters = !bar || !bar->wanted();
+    for (auto i = 0; i < m_extensionPages->count(); ++i)
+    {
+      auto* page = m_extensionPages->widget(i);
+      auto policy = page->sizePolicy();
+      const auto active = showParameters && i == m_extensionPages->currentIndex();
+      policy.setHorizontalPolicy(active ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+      page->setSizePolicy(policy);
+      page->setVisible(active);
+    }
+  }
 }
 
 void DrawShapeToolPage::preferenceDidChange(const std::filesystem::path& path)

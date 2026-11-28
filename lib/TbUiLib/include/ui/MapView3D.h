@@ -26,6 +26,7 @@
 #include <vector>
 
 class QKeyEvent;
+class QEvent;
 
 namespace tb
 {
@@ -45,6 +46,7 @@ private:
   std::unique_ptr<gl::PerspectiveCamera> m_camera;
   std::unique_ptr<FlyModeHelper> m_flyModeHelper;
   bool m_ignoreCameraChangeEvents = false;
+  std::optional<vm::vec2f> m_lastGroundViewportPosition;
 
   NotifierConnection m_notifierConnection;
 
@@ -116,6 +118,9 @@ private: // implement MapViewBase interface
 
   vm::vec3d moveDirection(vm::direction direction) const override;
   size_t flipAxis(vm::direction direction) const override;
+  bool event(QEvent* event) override;
+  std::optional<SourcePropGroundPlacement> querySourcePropGround(
+    const vm::bbox3d& bounds) const override;
   vm::vec3d computePointEntityPosition(const vm::bbox3d& bounds) const override;
 
   ActionContext::Type viewActionContext() const override;

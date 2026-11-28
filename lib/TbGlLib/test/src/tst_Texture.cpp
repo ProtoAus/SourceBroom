@@ -17,7 +17,9 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "gl/GlDebug.h"
 #include "gl/MockGl.h"
+#include "gl/TestGl.h"
 #include "gl/TestUtils.h"
 #include "gl/Texture.h"
 
@@ -362,7 +364,7 @@ TEST_CASE("Texture")
         filterParams
         == std::vector<TexParam>{
           {GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR},
-          {GL_TEXTURE_MAG_FILTER, GL_NEAREST_MIPMAP_NEAREST}});
+          {GL_TEXTURE_MAG_FILTER, GL_NEAREST}});
     }
 
     SECTION("falls back to the non-mipmap filter for a single-level texture")
@@ -400,6 +402,50 @@ TEST_CASE("Texture")
     }
   }
 
+  SECTION("Source cutouts retain authored mipmaps and honor smooth filtering")
+  {
+    auto gl = MockGl{};
+    installTextureUploadSupport(gl);
+    auto levels = std::vector<GLint>{};
+    gl.onTexImage2D = [&](
+                        GLenum,
+                        GLint level,
+                        GLint,
+                        GLsizei,
+                        GLsizei,
+                        GLint,
+                        GLenum,
+                        GLenum,
+                        const GLvoid*) { levels.push_back(level); };
+    auto mipmaps = TextureBufferList{};
+    setMipBufferSize(mipmaps, 2, 4, 4, GL_RGBA);
+    auto texture =
+      Texture{4, 4, RgbaF{}, GL_RGBA, SourceEmbeddedDefaults{}, std::move(mipmaps)};
+    texture.setAlphaDomain(img::ImageAlphaDomain::Binary);
+    texture.upload(gl);
+    CHECK(levels == std::vector<GLint>{0, 1});
+    auto parameters = std::vector<TexParam>{};
+    gl.onTexParameteri = [&](GLenum, GLenum name, GLint value) {
+      if (name == GL_TEXTURE_MIN_FILTER || name == GL_TEXTURE_MAG_FILTER)
+      {
+        parameters.emplace_back(name, value);
+      }
+    };
+    REQUIRE(texture.activate(gl, GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR));
+    CHECK(
+      parameters
+      == std::vector<TexParam>{
+        {GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR},
+        {GL_TEXTURE_MAG_FILTER, GL_LINEAR}});
+    parameters.clear();
+    REQUIRE(texture.activate(gl, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST));
+    CHECK(
+      parameters
+      == std::vector<TexParam>{
+        {GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST},
+        {GL_TEXTURE_MAG_FILTER, GL_NEAREST}});
+  }
+
   SECTION("upload of a compressed texture")
   {
     auto compressedBuffers = TextureBufferList{};
@@ -433,6 +479,151 @@ TEST_CASE("Texture")
   }
 
   // NOLINTEND(bugprone-use-after-move)
+}
+
+TEST_CASE("Texture memory diagnostics retain payload estimates across upload and drop")
+{
+  auto gl = TestGl{};
+  SECTION("padded RGB buffers report CPU allocation, actual transfer and RGBA estimate")
+  {
+    auto texture =
+      Texture{4, 4, RgbaF{}, GL_RGB, NoEmbeddedDefaults{}, TextureBuffer{68}};
+    CHECK(texture.memoryUsage().known);
+    CHECK(texture.memoryUsage().cpuBufferBytes == 68);
+    CHECK(texture.memoryUsage().pendingUploadBytes == 48);
+    CHECK(texture.memoryUsage().residentBytesEstimate == 0);
+    texture.upload(gl);
+    CHECK(texture.memoryUsage().cpuBufferBytes == 0);
+    CHECK(texture.memoryUsage().pendingUploadBytes == 0);
+    CHECK(texture.memoryUsage().residentBytesEstimate == 64);
+    auto moved = std::move(texture);
+    moved.upload(gl);
+    CHECK(moved.memoryUsage().residentBytesEstimate == 64);
+    moved.drop(gl);
+    CHECK(moved.memoryUsage().residentBytesEstimate == 0);
+  }
+  SECTION("Source layers and mask include authored mips while legacy cutouts use base")
+  {
+    const auto image = [](const bool source) {
+      auto pixels = TextureBufferList{};
+      setMipBufferSize(pixels, 3, 4, 4, GL_RGBA);
+      auto texture =
+        Texture{4, 4, RgbaF{}, GL_RGBA, NoEmbeddedDefaults{}, std::move(pixels)};
+      if (source)
+      {
+        texture.setEmbeddedDefaults(SourceEmbeddedDefaults{});
+      }
+      texture.setAlphaDomain(img::ImageAlphaDomain::Binary);
+      return texture;
+    };
+    auto legacy = image(false);
+    CHECK(legacy.memoryUsage().cpuBufferBytes == 84);
+    CHECK(legacy.memoryUsage().pendingUploadBytes == 64);
+    legacy.upload(gl);
+    CHECK(legacy.memoryUsage().residentBytesEstimate == 64);
+    auto source = image(true);
+    source.setSourceBlendTexture(image(true));
+    source.setSourceBlendMaskTexture(image(true));
+    CHECK(source.memoryUsage().cpuBufferBytes == 252);
+    CHECK(source.memoryUsage().pendingUploadBytes == 252);
+    source.upload(gl);
+    CHECK(source.memoryUsage().cpuBufferBytes == 0);
+    CHECK(source.memoryUsage().pendingUploadBytes == 0);
+    CHECK(source.memoryUsage().residentBytesEstimate == 252);
+    source.drop(gl);
+    CHECK(source.memoryUsage().residentBytesEstimate == 0);
+  }
+  SECTION("compressed authored levels retain submitted payload size")
+  {
+    auto pixels = TextureBufferList{};
+    setMipBufferSize(pixels, 3, 4, 4, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT);
+    auto texture = Texture{
+      4,
+      4,
+      RgbaF{},
+      GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
+      NoEmbeddedDefaults{},
+      std::move(pixels)};
+    CHECK(texture.memoryUsage().cpuBufferBytes == 24);
+    CHECK(texture.memoryUsage().pendingUploadBytes == 24);
+    texture.upload(gl);
+    CHECK(texture.memoryUsage().residentBytesEstimate == 24);
+    texture.drop(gl);
+    CHECK(texture.memoryUsage().residentBytesEstimate == 0);
+  }
+  SECTION("synthetic images without pixel buffers do not invent allocated bytes")
+  {
+    auto texture = Texture{8, 4};
+    CHECK(texture.memoryUsage().cpuBufferBytes == 0);
+    CHECK(texture.memoryUsage().pendingUploadBytes == 0);
+    texture.upload(gl);
+    CHECK(texture.memoryUsage().residentBytesEstimate == 0);
+  }
+}
+
+TEST_CASE("Texture anisotropy is bounded and respects mip and pixel-art modes")
+{
+  struct AnisotropicGl : MockGl
+  {
+    GLfloat maximum = 1.0f;
+    GLfloat maxTextureAnisotropy() override { return maximum; }
+  };
+  for (const auto maximum : {1.0f, 2.0f, 8.0f, 16.0f, 64.0f})
+  {
+    for (const auto source : {false, true})
+    {
+      for (const auto binary : {false, true})
+      {
+        for (const auto levels : {size_t{1}, size_t{3}})
+        {
+          auto gl = AnisotropicGl{};
+          gl.maximum = maximum;
+          installTextureUploadSupport(gl);
+          auto debug = GlDebug{gl};
+          CHECK(debug.maxTextureAnisotropy() == maximum);
+          auto buffers = TextureBufferList{};
+          setMipBufferSize(buffers, levels, 4, 4, GL_RGBA);
+          auto texture =
+            Texture{4, 4, RgbaF{}, GL_RGBA, NoEmbeddedDefaults{}, std::move(buffers)};
+          if (source)
+          {
+            texture.setEmbeddedDefaults(SourceEmbeddedDefaults{});
+          }
+          if (binary)
+          {
+            texture.setAlphaDomain(img::ImageAlphaDomain::Binary);
+          }
+          texture.upload(gl);
+          auto values = std::vector<GLfloat>{};
+          gl.onTexParameterf = [&](GLenum target, GLenum name, GLfloat value) {
+            CHECK(target == GL_TEXTURE_2D);
+            CHECK(name == 0x84FE);
+            values.push_back(value);
+          };
+          for (const auto filter :
+               {GL_LINEAR_MIPMAP_LINEAR,
+                GL_NEAREST_MIPMAP_NEAREST,
+                GL_LINEAR_MIPMAP_NEAREST})
+          {
+            values.clear();
+            REQUIRE(texture.activate(gl, filter, GL_LINEAR));
+            if (maximum == 1.0f)
+            {
+              CHECK(values.empty()); // Unsupported backends receive no extension enums.
+            }
+            else
+            {
+              const auto smooth = filter != GL_NEAREST_MIPMAP_NEAREST;
+              const auto expected = levels > 1 && smooth && (!binary || source)
+                                      ? (maximum > 16.0f ? 16.0f : maximum)
+                                      : 1.0f;
+              CHECK(values == std::vector<GLfloat>{expected});
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 } // namespace tb::gl

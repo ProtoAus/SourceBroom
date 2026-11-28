@@ -28,6 +28,7 @@
 #include "ui/ToolBoxConnector.h"
 
 #include <filesystem>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -70,6 +71,7 @@ enum class RenderMode;
 
 namespace ui
 {
+struct SourcePropGroundPlacement;
 class Action;
 class AnimationManager;
 class AppController;
@@ -262,6 +264,8 @@ public: // reparenting objects
 
   void createPointEntity();
   void createBrushEntity();
+  virtual std::optional<SourcePropGroundPlacement> querySourcePropGround(
+    const vm::bbox3d& bounds) const;
   virtual vm::vec3d computePointEntityPosition(const vm::bbox3d& bounds) const = 0;
 
   void createPointEntity(const mdl::EntityDefinition& definition);

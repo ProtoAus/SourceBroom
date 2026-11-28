@@ -279,7 +279,9 @@ TEST_CASE(
   selectNodes(map, {&second});
   REQUIRE(removeSelectedNodes(map));
   const auto removed = bytes(map);
-  REQUIRE(map.saveAs(env.dir() / "removed.vmf").is_success());
+  const auto save = map.saveAs(env.dir() / "removed.vmf");
+  INFO((save.is_success() ? std::string{} : std::get<Error>(save.error()).msg));
+  REQUIRE(save.is_success());
   map.undoCommand();
   CHECK(bytes(map) == shown);
   CHECK(map.editorContext().visible(second));

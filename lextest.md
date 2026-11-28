@@ -1,5 +1,230 @@
 # Human acceptance — SourceBroom alpha candidates
 
+## Make Structural, Snap Vertices and ramp seams — 2026-11-25
+
+Automated synthetic tests pass (see `docs/sourcebroom/DEVELOPMENT.md`). Ramp seam
+changes are backed by a collision simulation, not by a compile or play test.
+
+- [ ] In a COPY of a map, select the brushes of a `func_detail` (or other brush
+  entity) and use **Make Structural**. They should turn into world brushes; with all
+  brushes selected the entity disappears. Undo/redo, save, reopen in Hammer++.
+- [ ] Select a few off-grid brushes and use **Edit → Snap Vertices to Integer** and
+  **to Grid**. Vertices should move; undo/redo; save and reopen.
+- [ ] Rebuild an existing problem ramp with the Surf Ramp Builder using the new
+  defaults (segment length 256, rounding OFF). Compile and ride every seam in game
+  at speed, low and high on the face. Note any seam that still stops you, with its
+  approximate heading and incline.
+- [ ] Optional comparison: the same ramp with **Round generated vertices** ON; the
+  simulation predicts more stops on curves.
+
+## Linux local AppImage — 2026-11-19
+
+Local artifact: `../build/SourceBroom.AppImage` (from checkout), not a published release.
+This CachyOS build needsGLIBC2.43; older-distribution release support is not certified.
+All automated fixtures below are authored/owned, not original maps or game assets.
+
+- [x] Actual image launcher/metadata/resources/MIME/plugins39checks per Wayland/XCB;
+  staged28checks; mounted6backend/theme combinations;6packaging regressions.
+- [x] Bundled Qt/GL8backend/app-scale samples with measured DPR/framebuffers;
+  Source quality43assertions×8 and synthetic edit/drag/undo100/backend.
+- [x] Real portal OpenFile and explicit Close of the probe's sole owned request per
+  backend. This is **not** a physical Cancel/file-selection test or widget fallback.
+- [x] XCB packaged-editor visible owned window/class and normal WM_DELETE exit0.
+  Wayland app_id/buffer startup observed, then controlled own-process SIGTERM;
+  **normal Wayland close and taskbar grouping remain unproven**.
+- [ ] Launch normally on your desktop; check dock/taskbar icon/grouping, menus and
+  keyboard shortcuts. Close normally on Wayland without a forced stop.
+- [ ] In owned copies only, use the actual native picker to select a Unicode/space
+  path and physically Cancel another request. Check Save As and safe refusal paths;
+  do not infer these from programmatic request cleanup or command-line help.
+- [ ] Move between real differently scaled monitors, resize/minimize/restore and
+  suspend/resume; check picking, text, preview sharpness and GL recovery. Controlled
+  QT_SCALE_FACTOR tests do not prove compositor/physical-input transitions.
+- [ ] Brief real editing/save/reopen session on owned copies; original/unsupported
+  data and refusal guards must remain intact. Keep broader Hammer/game gates below.
+- [ ] Build/test releases on the older supported Linux baseline and representative
+  target distributions; local GLIBC2.43 packaging is not universal portability.
+
+## A5.61 follow-ups — operator acceptance remains open
+
+Automated8 suites656/452688,18 inspector CTest cases, selected native cases20/3078
+and4 offset-painted SDK rooms pass. These are not physical input/Hammer/game gates.
+
+- [ ] In a COPY, select one displacement face with complete ORIGINAL offset rows.
+  Enable3D brush, choose **Offset XYZ**, set world-axis X/Y/Z delta per dab, then
+  Ctrl+Alt+LMB drag. Initial Shift reverses the whole vector, not the face normal.
+  Check changed appearance/bounds, one undo/redo and actual Escape restoration.
+- [ ] Change radius/vector/mode during a stroke; the active stroke must keep its
+  captured settings. New Distance/Alpha/Offset strokes must not merge histories.
+  Missing/partial/session-initialized offset rows must refuse rather than repair;
+  explicit numeric initialization stays separate (save/reload before brush use).
+- [ ] Browse a large folder set and filter by current folder. Judge popup/layout,
+  filtering and cleanup separately from removal of per-folder Qt item creation.
+- [ ] Continue existing terrain, long-session, real asset, Hammer and engine checks.
+  Powers5/6 remain experimental editor support, not compiler/engine acceptance.
+
+## Retained A5.60 follow-ups — operator acceptance remains open
+
+Eight automated suites649/441826,18 inspector CTest cases and selected native
+Windows controls9/581 pass. These are not owner/custom-asset/Hammer/engine acceptance.
+
+- [ ] In a COPY, open Source Prop Browser on large installed/VPK/loose content.
+  Observe background scanning, Cancel scan, rapid Refresh list, hide/reopen and
+  game-path/document reload. No partial list or stale press may apply. Judge final
+  publication/filter stalls separately; cancellation may wait on OS/locks/sorts.
+- [ ] Stage a nonzero named part/skin/body. Remount repeatedly before new model
+  metadata loads; confirm the staged selection survives without any native edit.
+  Confirm unsupported/missing data stays non-actionable and errors are visible.
+- [ ] Compare default FGD placement against opt-in **Use preview model bounds for
+  placement** for the selected body. The box is static rendered geometry, not a
+  collision/physics hull, animation bounds or automatic ground/surface alignment.
+  Check explicit class, viewport/grid, one undo/redo and real engine suitability.
+- [ ] Continue the terrain/long-session/Hammer/game checks below. Whole-editor
+  visible latency remains above60FPS budgets; this wave makes no new speedup claim.
+
+See PLAN_STATUS.md and exact installed receipts. Originals are not write targets;
+no rollback/version/binary-backup/release archives and no whole-plan completion.
+
+## Retained A5.59 follow-ups — operator acceptance remains open
+
+Seven automated suites611/440556, native authoring/freshness executions10/2625,
+eight CSS/Momentum painted-room builds and four safe6 refusals pass. These are
+not owner observations, real shader fidelity or whole-plan acceptance.
+
+- [ ] In a COPY, stage named Body part / Choice and packed integer. Check other
+  digits survive, fixed/alias/overflow states, model remount label freshness, then
+  explicit matching-prop apply/place and exact one undo/redo. Check real models.
+- [ ] Paint Alpha on a selected face with complete native rows. Check Ctrl+Alt+
+  left, captured Shift subtraction, clamp0..255, Escape and separate rapid undo
+  including Distance→Alpha. No distance/normal/offset/base/power/topology/neighbor
+  change, no missing-row repair. Reopen in Hammer and compare actual blend assets.
+- [ ] Open a large material catalogue; observe progress, cancel and refresh. Old
+  rows must stay disabled until complete, and stale press/hide/remount/reload must
+  not apply. Judge final-publication and cold filesystem stalls separately.
+- [ ] Longer ordinary sessions on corpus COPIES, matching-SDK compile and actual
+  game/Hammer review. Current extended scripts still66–69ms visible edits/~29ms
+  drags, not60FPS or all-session responsiveness. Record remaining stalls/errors.
+
+See docs/sourcebroom/PLAN_STATUS.md. No original writes or rollback/version/binary
+backups/release archives. The whole roadmap is not complete.
+
+## Retained A5.58 new authoring — operator acceptance remains open
+
+Automated604 cases/434903 assertions, selected native rendering/freshness and
+actual CSS/Momentum power2/4 compiler controls pass. These are not owner observations
+or complete-plan acceptance. Read docs/sourcebroom/PLAN_STATUS.md first.
+
+- [ ] Edit a COPY. Select an actual supported prop, read its model/appearance in
+  Source Prop Browser, stage skin and packed body without changing the map, then
+  Apply to the matching prop. Check one Undo/Redo, native custom keys and outputs.
+- [ ] Replace only model and confirm other appearance fields survive. Place with
+  explicit current-FGD class and staged appearance; check one undo and viewport/
+  grid position. Compare real material families/bodyparts against Hammer/engine;
+  synthetic fallback triangles do not prove skin textures, physics or class safety.
+- [ ] Select one real native displacement face, Face inspector > enable3D distance
+  brush; set radius/amount, Ctrl+Alt+left click/drag. Shift at stroke start lowers.
+  Check normal mouse behavior, event gaps/voids, visual native-normal direction,
+  whole-stroke Escape and one Undo/Redo. Disable opt-in and check material copying.
+- [ ] Check unchanged alpha/offset/base/power/topology/neighbors, saved seam data,
+  IDs/UV/cache metadata and exact reopen in independent Hammer. No row repair.
+- [ ] Compile only supported quoted power2..4 inputs through matching SDK tools;
+  inspect warnings and play a new unique map. Power5/6 must refuse before any child,
+  not lower power or repair data. Editor preservation/preview is not SDK support.
+- [ ] Judge huge scan responsiveness, visible-inspector discrete edits and a longer
+  ordinary session. Record stalls; extended scripts still show69–71ms edits/~30ms
+  drags and short runs vary, so no60FPS/general-session promise.
+
+No original is a write target, no whole plan is complete and no operator/Hammer/
+engine/custom-asset acceptance is inferred. Update the one normal install in place;
+no rollback/version/binary backups or release archives.
+
+## Retained A5.52 props — operator acceptance remains open
+
+- [ ] On a work copy, open Source Prop Browser from View or the Entity inspector.
+  Check mounted/VPK models, search/folders, orbit/zoom and missing-preview errors.
+- [ ] Replace one selected prop model; confirm transform, classname, custom keys,
+  outputs, skin/body survive and Undo restores the native map exactly.
+- [ ] Choose a suitable current-FGD prop class and place using the active viewport/
+  grid. Verify one-step Undo/Redo. Check actual engine usage, not just the preview.
+- [ ] Preview skin is NOT applied. Animation/physics aren't simulated. Bodygroup/
+  skin authoring and custom-asset/Hammer/engine fidelity still need further work.
+
+Synthetic native rendering and automated guards are not operator observations.
+
+## A5.50 native-loading/painted check — operator acceptance still pending
+
+Native VMF parsing and eligible private scene work now join the cancellable loading
+stages. All seven suites, real rendered edit/undo controls and final401-step bounded
+strokes pass locally. These do not establish human acceptance,60FPS, custom-asset
+fidelity or hours-long stability. Latest transaction frames are roughly34–38ms;
+visible-member discrete edits remain99–114ms. An earlier extended frame timeout
+is retained and not declared root-caused by successful final rechecks.
+
+- [ ] Open only a COPY. Judge native-loading progress; cancel/reject another open
+  and confirm existing unsaved work remains intact before a fresh successful open.
+- [ ] Compare repeated edits/drags/undo with the Map member pane and Entity tab.
+  Record any stalls, disappearing frames, minimized/occluded window or modal dialog.
+- [ ] Inspect actual custom materials/props against Hammer/engine, then work a longer
+  normal session and Save As to a new filename. Reopen independently.
+- [ ] Check profile-picker names with the preferred accessibility client; automated
+  QAccessible names are checked, but operator/screen-reader acceptance is not.
+
+No owner observation is inferred. Fix forward in the normal installation; never
+write to original corpus maps or recreate rollback/version trees.
+
+## Retained A5.49 background-loading check — operator acceptance still pending
+
+The new initial Source content stages show progress and support Cancel, Escape and
+window-close without publishing an incomplete map. Automated controls preserve both
+supplied originals and full material membership; they do not establish painted FPS.
+Native parsing still causes roughly0.4second UI gaps locally.
+
+- [ ] Open a COPY normally and judge the progress/cancellation behavior; cancelling
+  another open must leave an existing document and unsaved work intact.
+- [ ] Reopen successfully, inspect actual custom materials/props, then judge repeated
+  painted edits/drags, undo/redo and a longer normal working session.
+
+No new operator observation is inferred. Historical instructions below to keep old
+builds are superseded: the owner requires fix-forward operation without rollback/
+version folders, binary backups or release ZIPs. Keep original maps protected.
+
+## Owner observation on A5.46; A5.47 performance recheck pending
+
+The owner reports that it works, but map loading is incredibly slow and edits
+are extremely laggy. This confirms basic native operation, **not** acceptable
+performance or full visual/Hammer parity. A5.47 changes the measured inspector/
+archive bottlenecks; local CPU samples and map-window opening improve, but painted
+responsiveness and further owner acceptance are not inferred. Loading still
+measures8–9seconds locally. Recheck a COPY using the ordinary application.
+
+## Current A5.47 ordinary-editing / CSG checks — still pending operator review
+
+Automated checks are not human acceptance. Use the normal `SourceBroom.exe`, a
+COPY of the map and the matching installed Source profile/SDK; no CMD launcher
+or MAP conversion. Both supplied forms have automated native editing/save/reopen
+and normal-button compiler evidence, but the boxes below remain unchecked.
+
+- [ ] Open the copied map normally; judge selection and repeated vertex/edge/face
+  editing responsiveness, including later undo/redo in a normal working session.
+- [ ] On spare ordinary brushes, exit handle tools and use Edit → CSG merge,
+  subtract, intersect and hollow. Check intended shape/materials/wall thickness
+  and exact undo/redo. Hollow thickness follows the grid; a collapsing brush
+  should refuse unchanged. Do not use the five terrain brushes as CSG operands.
+- [ ] Save As to a NEW VMF, reopen, make another edit and compile through the
+  normal Build dialog with the matching SDK. Inspect diagnostics; missing custom
+  assets are not a successful visual-parity check.
+- [ ] Open that NEW native VMF in matching Hammer/Hammer++ and compare geometry,
+  lighting/material data, groups/entities and untouched terrain. No acceptance
+  is inferred just because a parser/compiler can read it.
+- [ ] Inspect the new BSP in the matching game for the intended CSG collision and
+  visual changes, then do the broader map playthrough. Existing A5.43 platform
+  runtime evidence is not a new CSG/full-map runtime approval.
+
+Remaining terrain topology/creation/power/group/entity and unsupported transform
+cases stay guarded. Earlier Windows preference-rename intermittency is not
+presumed fixed by one passing UI run; custom assets remain incomplete. Full Source/Hammer parity is
+not claimed.
+
 Only the owner observations explicitly recorded below are confirmed. Do not turn
 an automated build/screenshot or a general visual approval into unrelated passes.
 Use newly authored maps/copies; never overwrite an original user/corpus VMF.

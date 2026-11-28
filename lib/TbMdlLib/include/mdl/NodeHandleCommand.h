@@ -64,7 +64,7 @@ public:
     std::vector<std::pair<Node*, NodeContents>> nodes,
     const std::vector<typename HandleType::Position>& oldHandlePositions,
     const std::vector<typename HandleType::Position>& newHandlePositions)
-    : SwapNodeContentsCommand{std::move(name), std::move(nodes)}
+    : SwapNodeContentsCommand{std::move(name), std::move(nodes), false, true, true}
     , m_oldHandles{detail::toHandles<HandleType>(oldHandlePositions)}
     , m_newHandles{detail::toHandles<HandleType>(newHandlePositions)}
   {

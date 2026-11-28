@@ -109,6 +109,7 @@ Material::Material(Material&& other)
   : m_name{std::move(other.m_name)}
   , m_collectionName{std::move(other.m_collectionName)}
   , m_absolutePath{std::move(other.m_absolutePath)}
+  , m_absolutePathResolver{std::move(other.m_absolutePathResolver)}
   , m_relativePath{std::move(other.m_relativePath)}
   , m_textureResource{std::move(other.m_textureResource)}
   , m_usageCount{static_cast<size_t>(other.m_usageCount)}
@@ -124,6 +125,7 @@ Material& Material::operator=(Material&& other)
   m_name = std::move(other.m_name);
   m_collectionName = std::move(other.m_collectionName);
   m_absolutePath = std::move(other.m_absolutePath);
+  m_absolutePathResolver = std::move(other.m_absolutePathResolver);
   m_relativePath = std::move(other.m_relativePath);
   m_textureResource = std::move(other.m_textureResource);
   m_usageCount = static_cast<size_t>(other.m_usageCount);
@@ -149,14 +151,29 @@ void Material::setCollectionName(std::string collectionName)
   m_collectionName = std::move(collectionName);
 }
 
-const std::filesystem::path& Material::absolutePath() const
+std::filesystem::path Material::absolutePath() const
 {
+  if (m_absolutePath.empty() && m_absolutePathResolver)
+  {
+    return m_absolutePathResolver(false);
+  }
   return m_absolutePath;
+}
+
+std::filesystem::path Material::mountPath() const
+{
+  return m_absolutePathResolver ? m_absolutePathResolver(true) : m_absolutePath;
 }
 
 void Material::setAbsolutePath(std::filesystem::path absolutePath)
 {
   m_absolutePath = std::move(absolutePath);
+}
+
+void Material::setAbsolutePathResolver(
+  std::function<std::filesystem::path(bool mount)> resolver)
+{
+  m_absolutePathResolver = std::move(resolver);
 }
 
 const std::filesystem::path& Material::relativePath() const

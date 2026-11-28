@@ -21,6 +21,7 @@
 
 #include "base/LoggingHub.h"
 #include "base/PreferenceManager.h"
+#include "gl/Material.h"
 #include "gl/MaterialManager.h"
 #include "gl/ResourceManager.h"
 #include "mdl/Autosaver.h"
@@ -45,6 +46,7 @@
 #include "kd/contracts.h"
 #include "kd/filesystem_utils.h"
 #include "kd/result.h"
+#include "kd/string_utils.h"
 #include "kd/task_manager.h"
 
 #include "vm/polygon.h"
@@ -54,6 +56,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -72,9 +75,6 @@ MapDocument::MapDocument(
 {
   connectObservers();
 }
-
-MapDocument::MapDocument(MapDocument&&) noexcept = default;
-MapDocument& MapDocument::operator=(MapDocument&&) noexcept = default;
 
 Result<std::unique_ptr<MapDocument>> MapDocument::createDocument(
   const mdl::EnvironmentConfig& environmentConfig,
@@ -97,7 +97,8 @@ Result<std::unique_ptr<MapDocument>> MapDocument::loadDocument(
   std::filesystem::path path,
   kdl::task_manager& taskManager,
   gl::ResourceManager& resourceManager,
-  const bool readOnlyVmfPreview)
+  const bool readOnlyVmfPreview,
+  const mdl::MapLoadContext& loadContext)
 {
   auto document = std::make_unique<MapDocument>(taskManager, resourceManager);
   return document->load(
@@ -106,12 +107,17 @@ Result<std::unique_ptr<MapDocument>> MapDocument::loadDocument(
            mapFormat,
            worldBounds,
            std::move(path),
-           readOnlyVmfPreview)
+           readOnlyVmfPreview,
+           loadContext)
          | kdl::transform([&]() { return std::move(document); });
 }
 
 MapDocument::~MapDocument()
 {
+  if (m_map)
+  {
+    documentWillChangeMapNotifier();
+  }
   if (isPointFileLoaded())
   {
     unloadPointFile();
@@ -128,6 +134,8 @@ Result<void> MapDocument::create(
   mdl::MapFormat mapFormat,
   const vm::bbox3d& worldBounds)
 {
+  auto loadContext = mdl::MapLoadContext{};
+  loadContext.disabledSourceMounts = storedSourceDisabledMounts(gameInfo);
   return mdl::Map::createMap(
            environmentConfig,
            gameInfo,
@@ -136,7 +144,8 @@ Result<void> MapDocument::create(
            worldBounds,
            *m_taskManager,
            *m_resourceManager,
-           logger())
+           logger(),
+           loadContext)
          | kdl::transform([&](auto map) {
              setMap(std::move(map));
              documentWasLoadedNotifier();
@@ -149,8 +158,11 @@ Result<void> MapDocument::load(
   mdl::MapFormat mapFormat,
   const vm::bbox3d& worldBounds,
   std::filesystem::path path,
-  const bool readOnlyVmfPreview)
+  const bool readOnlyVmfPreview,
+  const mdl::MapLoadContext& givenContext)
 {
+  auto loadContext = givenContext;
+  loadContext.disabledSourceMounts = storedSourceDisabledMounts(gameInfo);
   return mdl::Map::loadMap(
            environmentConfig,
            gameInfo,
@@ -161,7 +173,8 @@ Result<void> MapDocument::load(
            *m_taskManager,
            *m_resourceManager,
            logger(),
-           readOnlyVmfPreview)
+           readOnlyVmfPreview,
+           loadContext)
          | kdl::transform([&](auto map) {
              setMap(std::move(map));
              documentWasLoadedNotifier();
@@ -183,21 +196,34 @@ void MapDocument::triggerAutosave()
 
 void MapDocument::setMap(std::unique_ptr<mdl::Map> map)
 {
+  if (m_map)
+  {
+    documentWillChangeMapNotifier();
+  }
+  contract_pre(m_mapGeneration < std::numeric_limits<uint64_t>::max());
+  ++m_mapGeneration;
+  m_displacementBrush = {};
+  m_lightmapScale = 16;
+  m_lightmapPainterActive = false;
+  m_entityDirectionProperty.clear();
+  entityDirectionPropertyDidChangeNotifier();
+  lightmapBrushDidChangeNotifier();
   m_map = std::move(map);
   m_mapRenderer = std::make_unique<render::MapRenderer>(*m_map);
   m_autosaver = std::make_unique<mdl::Autosaver>(*m_map);
 
+  m_map->setGamePath(pref(m_map->gameInfo().gamePathPreference));
   updateMapFromPreferences();
   connectMapObservers();
 }
 
 void MapDocument::updateMapFromPreferences()
 {
-  m_map->setGamePath(pref(m_map->gameInfo().gamePathPreference));
-
   m_map->editorContext().setShowPointEntities(pref(Preferences::ShowPointEntities));
   m_map->editorContext().setShowBrushes(pref(Preferences::ShowBrushes));
   m_map->editorContext().setShowPatches(pref(Preferences::ShowPatches));
+  m_map->editorContext().setShowDisplacementBrushSides(
+    pref(Preferences::ShowDisplacementBrushSides));
   m_map->editorContext().setAlignmentLock(pref(Preferences::AlignmentLock));
   m_map->editorContext().setUvLock(pref(Preferences::UvLock));
 }
@@ -210,6 +236,59 @@ mdl::Map& MapDocument::map()
 const mdl::Map& MapDocument::map() const
 {
   return *m_map;
+}
+
+uint64_t MapDocument::mapGeneration() const
+{
+  return m_mapGeneration;
+}
+
+void MapDocument::setLightmapScale(const int scale)
+{
+  if (scale >= 1 && scale <= 1024 && m_lightmapScale != scale)
+  {
+    m_lightmapScale = scale;
+    lightmapBrushDidChangeNotifier();
+  }
+}
+
+void MapDocument::setLightmapPainterActive(const bool active)
+{
+  if (active)
+  {
+    setEntityDirectionProperty({});
+  }
+  if (m_lightmapPainterActive != active)
+  {
+    m_lightmapPainterActive = active;
+    lightmapBrushDidChangeNotifier();
+  }
+}
+
+void MapDocument::setEntityDirectionProperty(std::string key)
+{
+  if (key != "angle" && key != "angles" && key != "pushdir" && key != "movedir")
+  {
+    key.clear();
+  }
+  if (!key.empty())
+  {
+    setLightmapPainterActive(false);
+  }
+  if (m_entityDirectionProperty != key)
+  {
+    m_entityDirectionProperty = std::move(key);
+    entityDirectionPropertyDidChangeNotifier();
+  }
+}
+
+SourceDisplacementBrushSettings& MapDocument::displacementBrush()
+{
+  return m_displacementBrush;
+}
+const SourceDisplacementBrushSettings& MapDocument::displacementBrush() const
+{
+  return m_displacementBrush;
 }
 
 render::MapRenderer& MapDocument::mapRenderer()
@@ -225,6 +304,52 @@ const render::MapRenderer& MapDocument::mapRenderer() const
 Logger& MapDocument::logger()
 {
   return *m_loggingHub;
+}
+
+void MapDocument::reportOnDemandResourceFailure(
+  const gl::ResourceId& resourceId, const std::string& error)
+{
+  const auto materials =
+    map().materialManager().findMaterialsByTextureResourceId({resourceId});
+  if (std::ranges::any_of(materials, [](const auto* material) {
+        return material->usageCount() > 0;
+      }))
+  {
+    logger().warn() << error << " (used by this map)";
+  }
+}
+
+namespace
+{
+Preference<std::string> sourceDisabledMountsPreference(const mdl::GameInfo& gameInfo)
+{
+  return Preference<std::string>{
+    std::filesystem::path{"Games"} / gameInfo.gameConfig.name / "Disabled Source mounts",
+    ""};
+}
+} // namespace
+
+std::vector<std::string> MapDocument::storedSourceDisabledMounts(
+  const mdl::GameInfo& gameInfo)
+{
+  // Copied at once: an unset preference returns a reference into the temporary.
+  const auto stored = std::string{pref(sourceDisabledMountsPreference(gameInfo))};
+  auto appIds = kdl::str_split(stored, " ");
+  // Whatever the file holds, only app IDs reach the content resolver.
+  std::erase_if(appIds, [](const auto& appId) {
+    return appId.empty() || !std::ranges::all_of(appId, [](const unsigned char c) {
+             return c >= '0' && c <= '9';
+           });
+  });
+  return appIds;
+}
+
+void MapDocument::storeSourceDisabledMounts(
+  const mdl::GameInfo& gameInfo, const std::vector<std::string>& appIds)
+{
+  auto& prefs = PreferenceManager::instance();
+  prefs.set(sourceDisabledMountsPreference(gameInfo), kdl::str_join(appIds, " "));
+  prefs.saveChanges();
 }
 
 void MapDocument::setTargetLogger(Logger* targetLogger)
@@ -405,6 +530,10 @@ void MapDocument::connectMapObservers()
     entityDefinitionsWillChangeNotifier);
   m_notifierConnection +=
     m_map->entityDefinitionsDidChangeNotifier.connect(entityDefinitionsDidChangeNotifier);
+  m_notifierConnection +=
+    m_map->gameFileSystemWillChangeNotifier.connect(gameFileSystemWillChangeNotifier);
+  m_notifierConnection +=
+    m_map->gameFileSystemDidChangeNotifier.connect(gameFileSystemDidChangeNotifier);
   m_notifierConnection += m_map->modsWillChangeNotifier.connect(modsWillChangeNotifier);
   m_notifierConnection += m_map->modsDidChangeNotifier.connect(modsDidChangeNotifier);
   m_notifierConnection +=
@@ -454,8 +583,16 @@ void MapDocument::documentWasLoaded()
   m_mapRenderer = std::make_unique<render::MapRenderer>(*m_map);
 }
 
-void MapDocument::preferenceDidChange(const std::filesystem::path&)
+void MapDocument::preferenceDidChange(const std::filesystem::path& path)
 {
+  // A document's explicit content remount must survive unrelated UI preferences.
+  // Deliberate edits of this profile's game path still replace its content root.
+  if (
+    m_map->worldNode().mapFormat() != mdl::MapFormat::SourceVMF
+    || path == m_map->gameInfo().gamePathPreference.path)
+  {
+    m_map->setGamePath(pref(m_map->gameInfo().gamePathPreference));
+  }
   updateMapFromPreferences();
 }
 

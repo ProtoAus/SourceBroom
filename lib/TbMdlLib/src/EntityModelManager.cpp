@@ -22,6 +22,7 @@
 #include "base/Logger.h"
 #include "gl/CreateResource.h"
 #include "gl/MaterialIndexRangeRenderer.h"
+#include "mdl/CatalogueRevision.h"
 #include "mdl/EntityModel.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
@@ -41,11 +42,14 @@ EntityModelManager::EntityModelManager(
   const GameInfo& gameInfo,
   const fs::FileSystem& gameFileSystem,
   CreateEntityModelDataResource createResource,
-  Logger& logger)
+  Logger& logger,
+  const bool sourcePreviewOnly)
   : m_gameInfo{gameInfo}
   , m_gameFileSystem{gameFileSystem}
   , m_createResource{std::move(createResource)}
   , m_logger{logger}
+  , m_sourcePreviewOnly{sourcePreviewOnly}
+  , m_revision{nextCatalogueRevision()}
 {
 }
 
@@ -56,13 +60,21 @@ EntityModelManager::~EntityModelManager()
 
 void EntityModelManager::clear()
 {
+  m_revision = nextCatalogueRevision();
   m_renderers.clear();
   m_models.clear();
   m_rendererMismatches.clear();
+  m_missingModels.clear();
+  m_reportedMissing.clear();
 
   m_unpreparedRenderers.clear();
 
   // Remove logging because it might fail when the document is already destroyed.
+}
+
+uint64_t EntityModelManager::revision() const
+{
+  return m_revision;
 }
 
 void EntityModelManager::reloadShaders(kdl::task_manager& taskManager)
@@ -145,6 +157,17 @@ const EntityModel* EntityModelManager::model(const std::filesystem::path& path) 
     {
       return &it->second;
     }
+    if (m_missingModels.contains(path))
+    {
+      return nullptr;
+    }
+    // External previews are asked for one named file and report why it failed.
+    if (!m_sourcePreviewOnly && !entityModelFileExists(m_gameFileSystem, path))
+    {
+      m_missingModels.insert(path);
+      m_logger.debug() << "Entity model is not in the mounted game content: " << path;
+      return nullptr;
+    }
 
     return loadModel(path) | kdl::transform([&](auto model) {
              const auto [pos, success] = m_models.emplace(path, std::move(model));
@@ -161,6 +184,20 @@ const EntityModel* EntityModelManager::model(const std::filesystem::path& path) 
   }
 
   return nullptr;
+}
+
+bool EntityModelManager::missing(const std::filesystem::path& path) const
+{
+  return m_missingModels.contains(path);
+}
+
+void EntityModelManager::warnMissing(const std::filesystem::path& path) const
+{
+  if (m_reportedMissing.insert(path).second)
+  {
+    m_logger.warn() << "Model not found in the mounted game content: "
+                    << path.generic_string() << " (named by an entity in this map)";
+  }
 }
 
 const std::vector<const EntityModel*> EntityModelManager::
@@ -208,7 +245,8 @@ Result<EntityModel> EntityModelManager::loadModel(
     modelPath,
     loadMaterial,
     m_createResource,
-    m_logger);
+    m_logger,
+    m_sourcePreviewOnly);
 }
 
 void EntityModelManager::prepare(gl::Gl& gl, gl::VboManager& vboManager)

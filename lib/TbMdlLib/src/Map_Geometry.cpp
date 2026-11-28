@@ -41,6 +41,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/ModelUtils.h"
+#include "mdl/NativeCsg.h"
 #include "mdl/Node.h"
 #include "mdl/NodeHandles.h"
 #include "mdl/PatchNode.h"
@@ -48,6 +49,7 @@
 #include "mdl/SetLinkIdsCommand.h"
 #include "mdl/SwapNodeContentsCommand.h"
 #include "mdl/Transaction.h"
+#include "mdl/UpdateLinkedGroupsHelper.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 
@@ -756,33 +758,77 @@ bool snapVertices(Map& map, const double snapTo)
   size_t failedBrushCount = 0;
 
   const auto allSelectedBrushes = map.selection().allBrushes();
-  const bool applyAndSwapSuccess = applyAndSwap(
-    map,
-    "Snap Brush Vertices",
-    allSelectedBrushes,
-    collectContainingGroups(kdl::vec_static_cast<Node*>(allSelectedBrushes)),
-    kdl::overload(
-      [](Layer&) { return true; },
-      [](Group&) { return true; },
-      [](Entity&) { return true; },
-      [&](Brush& originalBrush) {
-        if (originalBrush.canSnapVertices(map.worldBounds(), snapTo))
-        {
-          originalBrush.snapVertices(
-            map.worldBounds(), snapTo, map.editorContext().uvLock())
-            | kdl::transform([&]() { succeededBrushCount += 1; })
-            | kdl::transform_error([&](auto e) {
-                map.logger().error() << "Could not snap vertices: " << e.msg;
-                failedBrushCount += 1;
-              });
-        }
-        else
-        {
-          failedBrushCount += 1;
-        }
-        return true;
-      },
-      [](BezierPatch&) { return true; }));
+  const auto snap = [&](Brush& originalBrush) {
+    if (originalBrush.canSnapVertices(map.worldBounds(), snapTo))
+    {
+      originalBrush.snapVertices(map.worldBounds(), snapTo, map.editorContext().uvLock())
+        | kdl::transform([&]() { succeededBrushCount += 1; })
+        | kdl::transform_error([&](auto e) {
+            map.logger().error() << "Could not snap vertices: " << e.msg;
+            failedBrushCount += 1;
+          });
+    }
+    else
+    {
+      failedBrushCount += 1;
+    }
+    return true;
+  };
+
+  auto applyAndSwapSuccess = false;
+  if (map.vmfScene())
+  {
+    // Snapping splits and merges faces exactly like a vertex move, so native VMF
+    // brushes need the handle-edit admission that allocates fresh side identities.
+    // The generic swap refuses any side change, which silently snapped nothing.
+    auto nodes = std::vector<std::pair<Node*, NodeContents>>{};
+    for (auto* brushNode : allSelectedBrushes)
+    {
+      auto brush = brushNode->brush();
+      snap(brush);
+      if (brush != brushNode->brush())
+      {
+        nodes.emplace_back(brushNode, NodeContents{std::move(brush)});
+      }
+    }
+    if (nodes.empty())
+    {
+      applyAndSwapSuccess = true;
+    }
+    else
+    {
+      const auto changedLinkedGroups = collectContainingGroups(
+        nodes | std::views::keys | kdl::ranges::to<std::vector>());
+      if (!checkLinkedGroupsToUpdate(changedLinkedGroups))
+      {
+        return false;
+      }
+      auto transaction = Transaction{map, "Snap Brush Vertices"};
+      if (!map.executeAndStore(
+            std::make_unique<SwapNodeContentsCommand>(
+              "Snap Brush Vertices", std::move(nodes), false, true, true)))
+      {
+        transaction.cancel();
+        return false;
+      }
+      setHasPendingChanges(changedLinkedGroups, true);
+      applyAndSwapSuccess = transaction.commit();
+    }
+  }
+  else
+  {
+    applyAndSwapSuccess = applyAndSwap(
+      map,
+      "Snap Brush Vertices",
+      allSelectedBrushes,
+      collectContainingGroups(kdl::vec_static_cast<Node*>(allSelectedBrushes)),
+      kdl::overload(
+        [](Layer&) { return true; },
+        [](Group&) { return true; },
+        [](Entity&) { return true; },
+        [&](Brush& brush) { return snap(brush); },
+        [](BezierPatch&) { return true; }));
+  }
 
   if (!applyAndSwapSuccess)
   {
@@ -810,8 +856,7 @@ bool csgConvexMerge(Map& map)
 {
   if (map.vmfScene())
   {
-    map.logger().error() << "Native VMF CSG/topology reconstruction is not supported yet";
-    return false;
+    return nativeCsg(map, NativeCsgOperation::Merge);
   }
   if (!map.selection().hasBrushFaces() && !map.selection().hasOnlyBrushes())
   {
@@ -901,8 +946,7 @@ bool csgSubtract(Map& map)
 {
   if (map.vmfScene())
   {
-    map.logger().error() << "Native VMF CSG/topology reconstruction is not supported yet";
-    return false;
+    return nativeCsg(map, NativeCsgOperation::Subtract);
   }
   const auto subtrahendNodes = std::vector<BrushNode*>{map.selection().brushes};
   if (subtrahendNodes.empty())
@@ -975,8 +1019,7 @@ bool csgIntersect(Map& map)
 {
   if (map.vmfScene())
   {
-    map.logger().error() << "Native VMF CSG/topology reconstruction is not supported yet";
-    return false;
+    return nativeCsg(map, NativeCsgOperation::Intersect);
   }
   const auto brushes = map.selection().brushes;
   if (brushes.size() < 2u)
@@ -1032,8 +1075,7 @@ bool csgHollow(Map& map)
 {
   if (map.vmfScene())
   {
-    map.logger().error() << "Native VMF CSG/topology reconstruction is not supported yet";
-    return false;
+    return nativeCsg(map, NativeCsgOperation::Hollow);
   }
   const auto brushNodes = map.selection().brushes;
   if (brushNodes.empty())

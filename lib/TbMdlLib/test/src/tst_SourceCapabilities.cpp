@@ -40,6 +40,78 @@ const auto plain = std::string{
   "world { \"id\" \"001\" \"classname\" \"worldspawn\" }\r\n"};
 } // namespace
 
+TEST_CASE(
+  "SourceCapabilities explicit compiler syntax and displacement contracts", "[vmf]")
+{
+  auto policy = SourceCapabilityOptions{};
+  policy.compilerMaxDisplacementPower = 4;
+  policy.requireQuotedScalarTokens = true;
+  const auto source = [](const std::string& body) {
+    return std::string{
+             "world { \"id\" \"1\" solid { \"id\" \"2\" side { \"id\" \"0003\" dispinfo "
+             "{ "}
+           + body + " } } } }";
+  };
+  for (const auto target : {Target::Generic, Target::ClassicCss, Target::Strata})
+  {
+    for (const auto* number : {"2", "3", "4", "002", "+2", " 3 "})
+    {
+      const auto bytes = source(std::string{"\"power\" \""} + number + "\"");
+      const auto document = VmfDocument::parse(bytes);
+      CHECK(assessSourceCapabilities(document, target, policy).mayCompile());
+      CHECK(document.serialize() == bytes);
+    }
+    for (const auto* fields :
+         {"\"power\" \"5\"",
+          "\"power\" \"6\"",
+          "\"power\" \"1\"",
+          "\"power\" \"0\"",
+          "\"power\" \"-2\"",
+          "\"power\" \"nan\"",
+          "\"power\" \"2.0\"",
+          "\"power\" \"4294967296\"",
+          "\"power\" \"\"",
+          "\"power\" \"+\"",
+          "",
+          "power {}",
+          "\"power\" \"2\" \"power\" \"3\""})
+    {
+      const auto bytes = source(fields);
+      const auto document = VmfDocument::parse(bytes);
+      // A read-only assessment alone still does not invent a compiler contract.
+      CHECK(assessSourceCapabilities(document, target).mayCompile());
+      const auto guarded = assessSourceCapabilities(document, target, policy);
+      CHECK_FALSE(guarded.mayCompile());
+      CHECK(guarded.complete);
+      const auto reason = std::ranges::find_if(guarded.diagnostics, [](const auto& row) {
+        return row.feature == Feature::Displacement && row.severity == Severity::Error;
+      });
+      REQUIRE(reason != guarded.diagnostics.end());
+      CHECK(reason->nativeId == std::optional<std::string>{"0003"});
+      REQUIRE(reason->entry);
+      CHECK(document.decodedKey(*reason->entry) == "dispinfo");
+      CHECK(document.serialize() == bytes);
+    }
+    const auto bare = VmfDocument::parse("world { id 1 }");
+    CHECK(assessSourceCapabilities(bare, target).mayCompile());
+    const auto guarded = assessSourceCapabilities(bare, target, policy);
+    CHECK_FALSE(guarded.mayCompile());
+    CHECK(hasFinding(guarded, Feature::NativeStructure, Severity::Error));
+    CHECK(bare.serialize() == "world { id 1 }");
+  }
+  policy.compilerMaxDisplacementPower = 0;
+  CHECK_FALSE(assessSourceCapabilities(VmfDocument::parse(plain), Target::Strata, policy)
+                .mayCompile());
+  policy.compilerMaxDisplacementPower =
+    6; // Only an explicit caller may change its coarse limit.
+  CHECK(assessSourceCapabilities(
+          VmfDocument::parse(source("\"power\" \"6\"")), Target::Generic, policy)
+          .mayCompile());
+  CHECK(assessSourceCapabilities(
+          VmfDocument::parse(source("\"power\" \"6\"")), Target::Generic)
+          .mayCompile());
+}
+
 TEST_CASE("SourceCapabilities assesses native documents conservatively", "[vmf]")
 {
   SECTION("plain CSS and Strata may compile but are not certified by editor version")
@@ -131,6 +203,54 @@ world_extension { arbitrary "preserved" }
       }
     }
     CHECK(document.serialize() == original);
+  }
+
+  SECTION("repeated native cache warnings do not exhaust a real map's diagnostic budget")
+  {
+    auto source = std::string{"world { id 1 solid { id 2 "};
+    for (size_t i = 0; i < 2048; ++i)
+    {
+      source += "side { id " + std::to_string(i + 10) + " point_data { numpts 0 } }\n";
+    }
+    source += "} }";
+    auto options = SourceCapabilityOptions{};
+    options.maxDiagnostics = 8;
+    const auto document = VmfDocument::parse(source);
+    const auto assessment = assessSourceCapabilities(document, Target::Strata, options);
+    REQUIRE(assessment.complete);
+    REQUIRE(assessment.mayCompile());
+    const auto warning = std::find_if(
+      assessment.diagnostics.begin(), assessment.diagnostics.end(), [](const auto& row) {
+        return row.feature == Feature::UnknownData;
+      });
+    REQUIRE(warning != assessment.diagnostics.end());
+    CHECK(warning->message.find("2048 occurrences") != std::string::npos);
+    CHECK(warning->nativeId == std::optional<std::string>{"10"});
+    CHECK(warning->entry.has_value());
+    CHECK(document.serialize() == source);
+    // Coalescing warnings must not hide a distinct, later structural error.
+    const auto late = assessSourceCapabilities(
+      VmfDocument::parse(source + "world { id 99999 }"), Target::Strata, options);
+    CHECK(late.complete);
+    CHECK_FALSE(late.mayCompile());
+    CHECK(hasFinding(late, Feature::NativeStructure, Severity::Error));
+  }
+
+  SECTION("distinct unknown extensions still exhaust the explicit diagnostic budget")
+  {
+    auto source = plain;
+    for (size_t i = 0; i < 32; ++i)
+    {
+      source += "unknown_extension_" + std::to_string(i) + " {}\n";
+    }
+    auto options = SourceCapabilityOptions{};
+    options.maxDiagnostics = 8;
+    const auto assessment =
+      assessSourceCapabilities(VmfDocument::parse(source), Target::Strata, options);
+    CHECK_FALSE(assessment.complete);
+    CHECK_FALSE(assessment.mayCompile());
+    CHECK(hasFinding(assessment, Feature::AssessmentLimit, Severity::Error));
+    CHECK(assessment.diagnostics.size() <= options.maxDiagnostics);
   }
 
   SECTION("feature findings identify source token and nearest native object")

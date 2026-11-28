@@ -142,6 +142,8 @@ private: // notification
   void resourcesWereProcessed(const std::vector<gl::ResourceId>& resourceIds);
 
   void materialCollectionsWillChange();
+  void gameFileSystemWillChange();
+  void gameFileSystemDidChange();
   void entityDefinitionsDidChange();
   void modsDidChange();
 

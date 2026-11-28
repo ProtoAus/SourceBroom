@@ -59,7 +59,12 @@ EntityModel loadEntityModelAsync(
   const std::filesystem::path& path,
   const LoadMaterialFunc& loadMaterial,
   const CreateEntityModelDataResource& createResource,
-  Logger& logger);
+  Logger& logger,
+  bool sourcePreviewOnly = false);
+
+// Whether the file system has anything to load for this model path: the file itself,
+// or the material a Source sprite path stands for.
+bool entityModelFileExists(const fs::FileSystem& fs, const std::filesystem::path& path);
 
 } // namespace mdl
 } // namespace tb

@@ -29,6 +29,7 @@
 #include "kd/vector_utils.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace tb::mdl
 {
@@ -84,18 +85,39 @@ public:
     });
   }
 
+  bool canRetryFailedRedo() const override
+  {
+    return std::ranges::any_of(
+      m_commands, [](const auto& command) { return command->canRetryFailedRedo(); });
+  }
+
+  bool canRetryFailedUndo() const override
+  {
+    return std::ranges::any_of(
+      m_commands, [](const auto& command) { return command->canRetryFailedUndo(); });
+  }
+
 private:
   bool doPerformDo(Map& map) override
   {
-    // Note: If a transaction cannot be redone successfully, then the app must be in an
-    // inconsistent state. Currently, we let the app crash if this happens (there are very
-    // few commands that can even fail, so it should be a rare occurrence). An alternative
-    // would be to undo the partially redone commands and drop the entire redo stack.
-
-    for (auto& command : m_commands)
+    for (size_t i = 0; i < m_commands.size(); ++i)
     {
+      auto& command = m_commands[i];
       notifyCommandIfNotType<TransactionCommand>(m_commandDoNotifier, *command);
-      contract_assert(command->performDo(map));
+      if (!command->performDo(map))
+      {
+        // Preserve the legacy invariant for commands without a fail-atomic
+        // contract. Only an explicitly guarded failure may roll back/retry.
+        contract_assert(command->canRetryFailedRedo());
+        for (size_t j = i; j > 0; --j)
+        {
+          auto& previous = m_commands[j - 1];
+          notifyCommandIfNotType<TransactionCommand>(m_commandUndoNotifier, *previous);
+          contract_assert(previous->performUndo(map));
+          notifyCommandIfNotType<TransactionCommand>(m_commandUndoneNotifier, *previous);
+        }
+        return false;
+      }
       notifyCommandIfNotType<TransactionCommand>(m_commandDoneNotifier, *command);
     }
     return true;
@@ -103,16 +125,22 @@ private:
 
   bool doPerformUndo(Map& map) override
   {
-    // Note: If a transaction cannot be undone successfully, then the app must be in an
-    // inconsistent state. Currently, we let the app crash if this happens (there are very
-    // few commands that can even fail, so it should be a rare occurrence). An alternative
-    // would be to redo the undone commands and drop the entire undo stack.
-
-    for (auto it = m_commands.rbegin(), end = m_commands.rend(); it != end; ++it)
+    for (size_t i = m_commands.size(); i > 0; --i)
     {
-      auto& command = *it;
+      auto& command = m_commands[i - 1];
       notifyCommandIfNotType<TransactionCommand>(m_commandUndoNotifier, *command);
-      contract_assert(command->performUndo(map));
+      if (!command->performUndo(map))
+      {
+        contract_assert(command->canRetryFailedUndo());
+        for (size_t j = i; j < m_commands.size(); ++j)
+        {
+          auto& previous = m_commands[j];
+          notifyCommandIfNotType<TransactionCommand>(m_commandDoNotifier, *previous);
+          contract_assert(previous->performDo(map));
+          notifyCommandIfNotType<TransactionCommand>(m_commandDoneNotifier, *previous);
+        }
+        return false;
+      }
       notifyCommandIfNotType<TransactionCommand>(m_commandUndoneNotifier, *command);
     }
     return true;
@@ -217,6 +245,11 @@ const std::string* CommandProcessor::redoCommandName() const
 
 void CommandProcessor::startTransaction(std::string name, const TransactionScope scope)
 {
+  if (m_transactionStack.empty())
+  {
+    contract_pre(m_outerTransactionGeneration < std::numeric_limits<uint64_t>::max());
+    ++m_outerTransactionGeneration;
+  }
   m_transactionStack.emplace_back(std::move(name), scope);
 }
 
@@ -258,6 +291,28 @@ bool CommandProcessor::isTransactionActive() const
   return !m_transactionStack.empty();
 }
 
+uint64_t CommandProcessor::transactionGeneration() const
+{
+  return m_outerTransactionGeneration;
+}
+
+std::optional<uint64_t> CommandProcessor::outerTransactionId() const
+{
+  return m_transactionStack.empty() ? std::nullopt
+                                    : std::optional{m_outerTransactionGeneration};
+}
+std::optional<uint64_t> CommandProcessor::outerLongRunningTransactionId() const
+{
+  return !m_transactionStack.empty()
+             && m_transactionStack.front().scope == TransactionScope::LongRunning
+           ? outerTransactionId()
+           : std::nullopt;
+}
+size_t CommandProcessor::transactionDepth() const
+{
+  return m_transactionStack.size();
+}
+
 bool CommandProcessor::isCurrentDocumentStateObservable() const
 {
   return m_transactionStack.size() < 2
@@ -283,11 +338,26 @@ bool CommandProcessor::executeAndStore(std::unique_ptr<UndoableCommand> command)
 
 bool CommandProcessor::undo()
 {
+  if (m_retryNotificationCommand)
+  {
+    return false;
+  }
   contract_pre(m_transactionStack.empty());
   contract_pre(!m_undoStack.empty());
 
   auto command = popFromUndoStack();
-  const auto result = undoCommand(*command);
+  auto deferredDestruction = std::unique_ptr<UndoableCommand>{};
+  const auto notificationScope =
+    kdl::set_temp{m_retryNotificationCommand, static_cast<UndoableCommand*>(nullptr)};
+  const auto keepAliveScope =
+    kdl::set_temp{m_retryNotificationKeepAlive, &deferredDestruction};
+  const auto result = undoCommand(*command, [&] {
+    if (command->canRetryFailedUndo())
+    {
+      m_retryNotificationCommand = command.get();
+      assertResult(pushToUndoStack(std::move(command), false));
+    }
+  });
   if (result)
   {
     const auto commandName = command->name();
@@ -332,28 +402,33 @@ bool CommandProcessor::redo()
   return result;
 }
 
-void CommandProcessor::clearRedoStack()
+void CommandProcessor::clearStack(std::vector<std::unique_ptr<UndoableCommand>>& stack)
 {
   if (m_retryNotificationCommand)
   {
-    const auto it = std::ranges::find_if(m_redoStack, [&](const auto& command) {
+    const auto it = std::ranges::find_if(stack, [&](const auto& command) {
       return command.get() == m_retryNotificationCommand;
     });
-    if (it != m_redoStack.end())
+    if (it != stack.end())
     {
       contract_pre(m_retryNotificationKeepAlive);
       contract_pre(!*m_retryNotificationKeepAlive);
       *m_retryNotificationKeepAlive = std::move(*it);
     }
   }
-  m_redoStack.clear();
+  stack.clear();
+}
+
+void CommandProcessor::clearRedoStack()
+{
+  clearStack(m_redoStack);
 }
 
 void CommandProcessor::clear()
 {
   contract_pre(m_transactionStack.empty());
 
-  m_undoStack.clear();
+  clearStack(m_undoStack);
   clearRedoStack();
   m_lastCommandTimestamp = std::chrono::time_point<std::chrono::system_clock>();
 }
@@ -392,12 +467,14 @@ bool CommandProcessor::executeCommand(
     {
       beforeFailureNotification();
     }
-    notifyCommandIfNotType<TransactionCommand>(commandDoFailedNotifier, command);
+    // A guarded transaction failure is observable at its restored outer boundary.
+    commandDoFailedNotifier(command);
   }
   return result;
 }
 
-bool CommandProcessor::undoCommand(UndoableCommand& command)
+bool CommandProcessor::undoCommand(
+  UndoableCommand& command, const std::function<void()>& beforeFailureNotification)
 {
   notifyCommandIfNotType<TransactionCommand>(commandUndoNotifier, command);
   const auto result = command.performUndo(m_map);
@@ -407,7 +484,11 @@ bool CommandProcessor::undoCommand(UndoableCommand& command)
   }
   else
   {
-    notifyCommandIfNotType<TransactionCommand>(commandUndoFailedNotifier, command);
+    if (beforeFailureNotification)
+    {
+      beforeFailureNotification();
+    }
+    commandUndoFailedNotifier(command);
   }
   return result;
 }

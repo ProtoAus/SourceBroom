@@ -21,6 +21,7 @@
 
 #include "base/Result.h"
 #include "fs/FileSystem.h"
+#include "fs/PathInfo.h"
 #include "gl/Resource.h"
 #include "mdl/EntityModel.h"
 #include "mdl/GameConfig.h"
@@ -64,6 +65,14 @@ Result<EntityModelData> loadEntityModelData(
   Logger& logger)
 {
   const auto modelName = path.filename().string();
+  if (const auto spriteMaterial = findSourceSpriteMaterial(path, fs))
+  {
+    return loadSourceSpriteModel(*spriteMaterial, fs)
+           | kdl::or_else([&](const auto& e) {
+               return Result<EntityModelData>{Error{
+                 fmt::format("Failed to load entity sprite '{}': {}", modelName, e.msg)}};
+             });
+  }
   return fs.openFile(path) | kdl::and_then([&](auto file) -> Result<EntityModelData> {
            if (canLoadSourceModel(path, file->reader()))
            {
@@ -165,18 +174,22 @@ EntityModel loadEntityModelAsync(
   const std::filesystem::path& path,
   const LoadMaterialFunc& loadMaterial,
   const CreateEntityModelDataResource& createResource,
-  Logger& logger)
+  Logger& logger,
+  const bool sourcePreviewOnly)
 {
   auto name = path.filename().string();
   // Source preview must not retain the document's filesystem/logger or material
   // callback across an asynchronous close. Resolve only the requested prop now.
   const auto sourceFile = fs.openFile(path);
   if (
-    !sourceFile.is_error()
-    && canLoadSourceModel(path, (sourceFile | kdl::value())->reader()))
+    sourcePreviewOnly
+    || (!sourceFile.is_error() && canLoadSourceModel(path, (sourceFile | kdl::value())->reader())))
   {
-    auto completed =
-      std::make_shared<Result<EntityModelData>>(loadSourceModel(path, fs, logger));
+    auto completed = std::make_shared<Result<EntityModelData>>(
+      loadSourceModel(path, fs, logger) | kdl::or_else([&](const auto& e) {
+        return Result<EntityModelData>{
+          Error{fmt::format("Failed to load entity model '{}': {}", path, e.msg)}};
+      }));
     auto resource = createResource(
       [completed]() mutable -> Result<EntityModelData> { return std::move(*completed); });
     return EntityModel{std::move(name), std::move(resource)};
@@ -185,6 +198,12 @@ EntityModel loadEntityModelAsync(
     makeEntityModelDataResourceLoader(fs, materialConfig, path, loadMaterial, logger);
   auto resource = createResource(std::move(loader));
   return EntityModel{std::move(name), std::move(resource)};
+}
+
+bool entityModelFileExists(const fs::FileSystem& fs, const std::filesystem::path& path)
+{
+  return findSourceSpriteMaterial(path, fs).has_value()
+         || fs.pathInfo(path) == fs::PathInfo::File;
 }
 
 } // namespace tb::mdl

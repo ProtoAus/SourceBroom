@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/generators/catch_generators.hpp"
 #include "mdl/SourceDisplacement.h"
+#include "mdl/SourceDisplacementFixture.h"
 #include "mdl/VmfDocument.h"
 
 #include "vm/mat_ext.h"
@@ -116,6 +117,701 @@ std::vector<SourceDisplacement*> sewPointers(std::vector<SourceDisplacement>& me
   return result;
 }
 } // namespace
+
+TEST_CASE("SourceDisplacement smooth staged interior Jacobi world projection")
+{
+  const auto power = GENERATE(size_t{2}, size_t{4}, size_t{6});
+  const auto source = test::displacementBrushFixture(power, true);
+  const auto document = VmfDocument::parse(source);
+  auto loaded = std::optional<SourceDisplacement>{};
+  for (size_t id = 0; id < document.entries().size(); ++id)
+  {
+    if (document.decodedKey(id) == "side")
+    {
+      auto candidate = SourceDisplacement::read(
+        document,
+        id,
+        {{0, 0, 64}, {64, 0, 64}, {64, 64, 64}, {0, 64, 64}},
+        {0, 0, 1},
+        bounds);
+      if (candidate)
+        loaded = std::move(candidate);
+    }
+  }
+  REQUIRE(loaded);
+  auto mesh = *loaded;
+  const auto before = mesh;
+  const auto n = mesh.size();
+  const auto middle = n / 2;
+  const auto center = before.positions()[middle * n + middle];
+  REQUIRE(mesh.smoothDistances(center, 48, 0.25));
+  CHECK(mesh.distance(middle, middle) == 12);
+  // Reverse traversal oracle uses ONLY the original world positions. An in-place
+  // Gauss-Seidel implementation changes neighbors after seeing the lowered peak.
+  for (size_t row = n; row-- > 0;)
+  {
+    for (size_t column = n; column-- > 0;)
+    {
+      const auto index = row * n + column;
+      auto expected = before.distance(row, column);
+      const auto distance = vm::length(before.positions()[index] - center);
+      if (row > 0 && row + 1 < n && column > 0 && column + 1 < n && distance < 48)
+      {
+        const auto mean =
+          (before.positions()[index - n] + before.positions()[index + n]
+           + before.positions()[index - 1] + before.positions()[index + 1])
+          * 0.25;
+        expected += (mean[2] - before.positions()[index][2]) * 0.25 * (1 - distance / 48);
+      }
+      CHECK(mesh.distance(row, column) == Catch::Approx(expected).margin(1e-14));
+    }
+  }
+  CHECK(mesh.basePositions() == before.basePositions());
+  CHECK(mesh.offsets() == before.offsets());
+  CHECK(mesh.alphas() == before.alphas());
+  CHECK(mesh.indices() == before.indices());
+  const auto saved = document.serialize(mesh.editsFrom(before));
+  auto restore = std::vector<VmfValueEdit>{};
+  for (const auto& edit : mesh.editsFrom(before))
+  {
+    const auto& entry = document.entries()[edit.entry];
+    restore.push_back({edit.entry, std::string{document.tokenText(*entry.value)}});
+    CHECK(edit.token.starts_with("\"0.00 "));
+    CHECK(edit.token.ends_with("0.00 \""));
+  }
+  CHECK(VmfDocument::parse(saved).serialize(restore) == source);
+  const auto changed = mesh;
+  CHECK_FALSE(mesh.smoothDistances(center, 48, 0));
+  CHECK_FALSE(mesh.smoothDistances({1000, 1000, 1000}, 1, 1));
+  CHECK(mesh == changed);
+}
+TEST_CASE("SourceDisplacement smooth nonunit directional and transformed offsets")
+{
+  auto source = offsetFixture();
+  for (auto position = source.find("0 0 1"); position != std::string::npos;
+       position = source.find("0 0 1", position + 5))
+    source.replace(position, 5, "1 0 2");
+  auto mesh = loadDisplacement(source);
+  mesh.setOffset(1, 2, {3, -2, 7});
+  mesh.setOffset(2, 1, {-1, 4, -3});
+  mesh = mesh.rigidlyTransformed(vm::rotation_matrix(vm::vec3d{0, 1, 0}, 0.37));
+  mesh = mesh.uniformlyScaled(vm::scaling_matrix(vm::vec3d{1.25, 1.25, 1.25}));
+  const auto before = mesh;
+  const auto direction =
+    (before.positions()[12] - before.basePositions()[12]) / before.distance(2, 2);
+  const auto mean = (before.positions()[7] + before.positions()[17]
+                     + before.positions()[11] + before.positions()[13])
+                    * 0.25;
+  const auto expected = before.distance(2, 2)
+                        + vm::dot(mean - before.positions()[12], direction)
+                            / vm::dot(direction, direction) * 0.25;
+  REQUIRE(mesh.smoothDistances(before.positions()[12], 48, 0.25));
+  CHECK(mesh.distance(2, 2) == Catch::Approx(expected));
+  CHECK(mesh.offsets() == before.offsets());
+  CHECK(mesh.basePositions() == before.basePositions());
+  CHECK(mesh.indices() == before.indices());
+}
+TEST_CASE("SourceDisplacement smooth noops invalid settings and bounds strong guarantee")
+{
+  auto mesh = loadDisplacement(displacementFixture());
+  const auto before = mesh;
+  const auto nan = std::numeric_limits<double>::quiet_NaN();
+  const auto inf = std::numeric_limits<double>::infinity();
+  for (const auto radius : {-1.0, 0.0, nan, inf, 1048577.0})
+    CHECK_THROWS_AS(
+      mesh.smoothDistances({32, 32, 16}, radius, 0.25), std::invalid_argument);
+  for (const auto strength : {-1.0, nan, inf, 1.00001})
+    CHECK_THROWS_AS(
+      mesh.smoothDistances({32, 32, 16}, 48, strength), std::invalid_argument);
+  CHECK_THROWS_AS(mesh.smoothDistances({nan, 0, 0}, 48, 0.25), std::invalid_argument);
+  CHECK(mesh == before);
+  auto sparse =
+    loadDisplacement("side { dispinfo { power 2 startposition \"[0 0 0]\" } }");
+  CHECK_THROWS_AS(sparse.smoothDistances({}, 48, 0.25), std::invalid_argument);
+  for (const auto table : {std::string{"normals {"}, std::string{"distances {"}})
+  {
+    auto partialSource = replaceOnce(displacementFixture(), "+0  16", "+0  0");
+    const auto row = partialSource.find("\"row0\"", partialSource.find(table));
+    REQUIRE(row != std::string::npos);
+    partialSource.erase(row, partialSource.find('\n', row) + 1 - row);
+    auto partial = loadDisplacement(partialSource);
+    const auto partialBefore = partial;
+    CHECK_THROWS_AS(partial.smoothDistances({}, 48, 0.25), std::invalid_argument);
+    CHECK(partial == partialBefore);
+  }
+  // An unset normal that carries a distance cannot be given one without a jump. One at
+  // distance 0, as Hammer writes for unmoved vertices, is admitted (covered below).
+  const auto unsetNormal = replaceOnce(displacementFixture(), "0 0 1", "0 0 0");
+  auto zeroDirection =
+    loadDisplacement(replaceOnce(unsetNormal, "\"0.00  +0", "\"4  +0"));
+  const auto zeroDirectionBefore = zeroDirection;
+  CHECK_THROWS_AS(zeroDirection.smoothDistances({}, 48, 0.25), std::invalid_argument);
+  CHECK(zeroDirection == zeroDirectionBefore);
+  CHECK_NOTHROW(loadDisplacement(unsetNormal).smoothDistances({}, 48, 0.25));
+  auto flat = mesh;
+  flat.setDistance(2, 2, 0);
+  flat = flat.rigidlyTransformed(vm::rotation_matrix(vm::vec3d{0, 1, 0}, 0.37));
+  const auto flatBefore = flat;
+  CHECK_FALSE(flat.smoothDistances(flat.positions()[12], 1048576, 1));
+  CHECK(flat == flatBefore);
+  // Sub-micro-unit edits are intentional, not filtered by a coarse epsilon.
+  flat.setDistance(2, 2, 1e-9);
+  CHECK(flat.smoothDistances(flat.positions()[12], 48, 0.25));
+  auto source = offsetFixture();
+  for (auto position = source.find("0 0 1"); position != std::string::npos;
+       position = source.find("0 0 1", position + 5))
+    source.replace(position, 5, "1 0 1");
+  auto bounded = loadDisplacement(source);
+  bounded.setDistance(2, 2, 0);
+  bounded.setOffset(2, 2, {88, 0, 0});
+  for (const auto index : {7, 17, 11, 13})
+    bounded.setOffset(size_t(index) / 5, size_t(index) % 5, {0, 0, 120});
+  const auto boundedBefore = bounded;
+  CHECK_THROWS_AS(
+    bounded.smoothDistances({120, 32, 0}, 1048576, 1), std::invalid_argument);
+  CHECK(bounded == boundedBefore);
+}
+TEST_CASE("SourceDisplacement smooth preserves nonuniform boundaries and opaque payload")
+{
+  auto source = displacementFixture();
+  source = replaceOnce(
+    source, "\"row0\" \"0.00  +0  0  0 0\"", "\"row0\" \"03.000  +2  1.5  6 007\"");
+  source = replaceOnce(
+    source, "\"row4\" \"0.00  +0  0  0 0\"", "\"row4\" \"-3.00  +4  2  -1 005\"");
+  source = replaceOnce(
+    source,
+    "future { key \"opaque\" }",
+    "future { key \"opaque\" key \"duplicate\" } future { raw \"keep\" }");
+  const auto document = VmfDocument::parse(source);
+  auto mesh = loadDisplacement(source);
+  const auto before = mesh;
+  REQUIRE(mesh.smoothDistances(mesh.positions()[12], 128, 0.25));
+  for (size_t row = 0; row < mesh.size(); ++row)
+  {
+    for (size_t column = 0; column < mesh.size(); ++column)
+    {
+      if (row == 0 || column == 0 || row + 1 == mesh.size() || column + 1 == mesh.size())
+      {
+        CHECK(mesh.distance(row, column) == before.distance(row, column));
+      }
+    }
+  }
+  const auto edits = mesh.editsFrom(before);
+  const auto saved = document.serialize(edits);
+  CHECK(saved.find("\"row0\" \"03.000  +2  1.5  6 007\"") != std::string::npos);
+  CHECK(saved.find("\"row4\" \"-3.00  +4  2  -1 005\"") != std::string::npos);
+  CHECK(
+    saved.find("future { key \"opaque\" key \"duplicate\" } future { raw \"keep\" }")
+    != std::string::npos);
+  const auto reopened = loadDisplacement(saved);
+  CHECK(reopened.positions() == mesh.positions());
+  auto restore = std::vector<VmfValueEdit>{};
+  for (const auto& edit : edits)
+  {
+    const auto& entry = document.entries()[edit.entry];
+    restore.push_back({edit.entry, std::string{document.tokenText(*entry.value)}});
+  }
+  CHECK(VmfDocument::parse(saved).serialize(restore) == source);
+}
+
+TEST_CASE("SourceDisplacement smooth roundoff near the supported world limit")
+{
+  const auto document = VmfDocument::parse(displacementFixture());
+  auto loaded = SourceDisplacement::read(
+    document, document.roots()[0], corners, {0, 0, 1}, vm::bbox3d{65536});
+  REQUIRE(loaded);
+  auto mesh = *loaded;
+  mesh.setDistance(2, 2, 0);
+  mesh = mesh.translated({65472, 65472, 65535});
+  const auto flat = mesh;
+  CHECK_FALSE(mesh.smoothDistances(mesh.positions()[12], 1048576, 1));
+  CHECK(mesh == flat);
+  mesh.setDistance(2, 2, 1e-9);
+  REQUIRE(mesh.smoothDistances(mesh.positions()[12], 48, 0.25));
+  CHECK(mesh.distance(2, 2) > 0);
+  CHECK(mesh.distance(2, 2) < 1e-9);
+}
+
+TEST_CASE("SourceDisplacement offset brush stages world-axis vectors on original rows")
+{
+  const auto power = GENERATE(size_t{2}, size_t{4}, size_t{6});
+  const auto source = test::displacementBrushFixture(power);
+  const auto document = VmfDocument::parse(source);
+  auto side = VmfEntryId{};
+  for (size_t id = 0; id < document.entries().size(); ++id)
+  {
+    if (document.decodedKey(id) == "dispinfo")
+      side = *document.entries()[id].parent;
+  }
+  const auto parsed = SourceDisplacement::read(
+    document,
+    side,
+    {{0, 0, 64}, {64, 0, 64}, {64, 64, 64}, {0, 64, 64}},
+    {0, 0, 1},
+    bounds);
+  REQUIRE(parsed);
+  const auto before = *parsed;
+  auto mesh = before;
+  auto expected = before;
+  const auto center = before.positions()[before.positions().size() / 2];
+  const auto vector = vm::vec3d{3, -2, 5};
+  REQUIRE(mesh.canPaintOffsets());
+  REQUIRE(mesh.paintOffsets(center, 24, vector));
+  for (size_t row = 0; row < mesh.size(); ++row)
+  {
+    for (size_t column = 0; column < mesh.size(); ++column)
+    {
+      const auto i = row * mesh.size() + column;
+      const auto distance = vm::length(before.positions()[i] - center);
+      const auto delta = vector * (distance < 24 ? 1 - distance / 24 : 0);
+      expected.setOffset(row, column, before.offset(row, column) + delta);
+      CHECK(mesh.positions()[i] == before.positions()[i] + delta);
+      CHECK(mesh.distance(row, column) == before.distance(row, column));
+    }
+  }
+  CHECK(mesh == expected);
+  CHECK(
+    document.serialize(mesh.editsFrom(before))
+    == document.serialize(expected.editsFrom(before)));
+  CHECK(mesh.alphas() == before.alphas());
+  CHECK(mesh.basePositions() == before.basePositions());
+  CHECK(mesh.indices() == before.indices());
+  const auto painted = mesh;
+  CHECK_FALSE(mesh.paintOffsets(center, 24, {}));
+  CHECK_FALSE(mesh.paintOffsets({100, 100, 100}, 1, vector));
+  const auto nan = std::numeric_limits<double>::quiet_NaN();
+  const auto inf = std::numeric_limits<double>::infinity();
+  for (const auto radius : {0.0, -1.0, nan, inf, 1048577.0})
+  {
+    CHECK_THROWS_AS(mesh.paintOffsets(center, radius, vector), std::invalid_argument);
+    CHECK(mesh == painted);
+  }
+  for (const auto bad :
+       {vm::vec3d{nan, 0, 0},
+        vm::vec3d{0, inf, 0},
+        vm::vec3d{0, 0, 1048577},
+        vm::vec3d{0, 0, 1048576}})
+  {
+    CHECK_THROWS_AS(mesh.paintOffsets(center, 24, bad), std::invalid_argument);
+    CHECK(mesh == painted);
+  }
+  CHECK_THROWS_AS(mesh.paintOffsets({nan, 0, 0}, 24, vector), std::invalid_argument);
+  CHECK_THROWS_AS(mesh.paintOffsets({1000, 0, 0}, 24, vector), std::invalid_argument);
+  CHECK(mesh == painted);
+}
+TEST_CASE("SourceDisplacement offset brush refuses missing partial and initialized rows")
+{
+  auto missing = loadDisplacement(displacementFixture());
+  REQUIRE(missing.canInitializeOffsets());
+  CHECK_FALSE(missing.canPaintOffsets());
+  CHECK_THROWS_AS(
+    missing.paintOffsets({32, 32, 0}, 24, {0, 0, 4}), std::invalid_argument);
+  missing.initializeOffsets();
+  REQUIRE(missing.canEditOffsets());
+  CHECK_FALSE(missing.canPaintOffsets());
+  const auto initialized = missing;
+  CHECK_THROWS_AS(
+    missing.paintOffsets({32, 32, 0}, 24, {0, 0, 4}), std::invalid_argument);
+  CHECK(missing == initialized);
+  auto partial = loadDisplacement(offsetFixture(4));
+  CHECK_FALSE(partial.canPaintOffsets());
+  const auto before = partial;
+  CHECK_THROWS_AS(
+    partial.paintOffsets({32, 32, 0}, 24, {0, 0, 4}), std::invalid_argument);
+  CHECK(partial == before);
+}
+
+TEST_CASE("SourceDisplacement alpha brush stages clamped native-only linear falloff")
+{
+  const auto source = alphaFixture();
+  const auto before = loadDisplacement(source);
+  const auto center = before.positions()[12];
+  for (const auto amount : {-255.0, -32.0, 32.0, 255.0})
+  {
+    auto mesh = before;
+    auto expected = before;
+    REQUIRE(mesh.canPaintAlphas());
+    REQUIRE(mesh.paintAlphas(center, 48, amount));
+    for (size_t row = 0; row < mesh.size(); ++row)
+    {
+      for (size_t column = 0; column < mesh.size(); ++column)
+      {
+        const auto distance =
+          vm::length(before.positions()[row * mesh.size() + column] - center);
+        const auto value = std::clamp(
+          before.alpha(row, column) + (distance < 48 ? amount * (1 - distance / 48) : 0),
+          0.0,
+          255.0);
+        CHECK(mesh.alpha(row, column) == Catch::Approx(value));
+        expected.setAlpha(row, column, value);
+      }
+    }
+    CHECK(mesh == expected); // No normals/distances/offsets/base/topology changes.
+    const auto document = VmfDocument::parse(source);
+    const auto saved = document.serialize(mesh.editsFrom(before));
+    CHECK(saved == document.serialize(expected.editsFrom(before)));
+    CHECK(loadDisplacement(saved).alphas() == mesh.alphas());
+    CHECK(loadDisplacement(saved).positions() == before.positions());
+    CHECK_FALSE(mesh.paintAlphas({1000, 1000, 1000}, 1, amount));
+    CHECK_FALSE(mesh.paintAlphas(center, 48, 0));
+    CHECK(mesh == expected);
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    const auto inf = std::numeric_limits<double>::infinity();
+    for (const auto radius : {0.0, -1.0, 1048577.0, nan, inf})
+    {
+      CHECK_THROWS_AS(mesh.paintAlphas(center, radius, amount), std::invalid_argument);
+      CHECK(mesh == expected);
+    }
+    for (const auto strength : {-256.0, 256.0, nan, inf})
+    {
+      CHECK_THROWS_AS(mesh.paintAlphas(center, 48, strength), std::invalid_argument);
+      CHECK(mesh == expected);
+    }
+    CHECK_THROWS_AS(mesh.paintAlphas({nan, 0, 0}, 48, amount), std::invalid_argument);
+    CHECK(mesh == expected);
+  }
+  auto clamped = before;
+  REQUIRE(clamped.paintAlphas(center, 1048576, 255));
+  REQUIRE(clamped.paintAlphas(center, 1048576, 255));
+  CHECK_FALSE(clamped.paintAlphas(center, 1048576, 255));
+  for (const auto& invalidSource :
+       {displacementFixture(),
+        replaceOnce(source, "\"row0\" \"000.0 +64  128.00   192 255\"", "")})
+  {
+    auto mesh = loadDisplacement(invalidSource);
+    const auto unchanged = mesh;
+    CHECK_FALSE(mesh.canPaintAlphas());
+    CHECK_THROWS_AS(mesh.paintAlphas(center, 48, 32), std::invalid_argument);
+    CHECK(mesh == unchanged);
+  }
+  CHECK_THROWS_AS(
+    loadDisplacement(replaceOnce(source, "alphas {", "alphas { row00 \"0 0 0 0 0\"")),
+    std::invalid_argument);
+  for (const auto& invalidSource :
+       {replaceOnce(source, "128.00", "256"),
+        replaceOnce(source, "128.00", "nan"),
+        replaceOnce(source, "000.0 +64  128.00   192 255", "0 0")})
+  {
+    CHECK_THROWS_AS(loadDisplacement(invalidSource), std::invalid_argument);
+  }
+  auto alphaOnlySource =
+    std::string{"side { dispinfo { power 2 startposition \"[0 0 0]\" alphas {"};
+  for (size_t row = 0; row < 5; ++row)
+  {
+    alphaOnlySource += "row" + std::to_string(row) + " \"128 128 128 128 128\"\n";
+  }
+  alphaOnlySource += "} } }";
+  auto alphaOnly = loadDisplacement(alphaOnlySource);
+  REQUIRE_FALSE(alphaOnly.canEditDistances());
+  REQUIRE(alphaOnly.canPaintAlphas());
+  CHECK(alphaOnly.paintAlphas(alphaOnly.positions()[12], 24, 16));
+  CHECK(alphaOnly.alpha(2, 2) == 144);
+  auto initialized = loadDisplacement(displacementFixture());
+  initialized.initializeAlphas();
+  REQUIRE(initialized.canEditAlphas());
+  CHECK_FALSE(initialized.canPaintAlphas());
+  const auto unchanged = initialized;
+  CHECK_THROWS_AS(initialized.paintAlphas(center, 48, 32), std::invalid_argument);
+  CHECK(initialized == unchanged);
+}
+
+TEST_CASE("SourceDisplacement distance brush stages one bounded linear-falloff dab")
+{
+  const auto source = offsetFixture();
+  const auto before = loadDisplacement(source);
+  auto mesh = before;
+  const auto center = before.positions()[12];
+  REQUIRE(mesh.paintDistances(center, 32, 8));
+  for (size_t row = 0; row < mesh.size(); ++row)
+  {
+    for (size_t column = 0; column < mesh.size(); ++column)
+    {
+      const auto i = row * mesh.size() + column;
+      const auto distance = vm::length(before.positions()[i] - center);
+      const auto delta = distance < 32 ? 8 * (1 - distance / 32) : 0;
+      CHECK(
+        mesh.distance(row, column)
+        == Catch::Approx(before.distance(row, column) + delta));
+      CHECK(mesh.alpha(row, column) == before.alpha(row, column));
+      CHECK(mesh.offset(row, column) == before.offset(row, column));
+    }
+  }
+  CHECK(mesh.distance(2, 2) == 24);
+  CHECK(mesh.basePositions() == before.basePositions());
+  CHECK(mesh.indices() == before.indices());
+  CHECK(mesh.power() == before.power());
+  const auto document = VmfDocument::parse(source);
+  const auto saved = document.serialize(mesh.editsFrom(before));
+  CHECK(saved.find("future { key \"opaque\" }") != std::string::npos);
+  CHECK(loadDisplacement(saved).positions() == mesh.positions());
+  const auto after = mesh;
+  CHECK_FALSE(mesh.paintDistances({1000, 1000, 1000}, 1, 4));
+  CHECK_FALSE(mesh.paintDistances(center, 32, 0));
+  CHECK(mesh == after);
+  const auto nan = std::numeric_limits<double>::quiet_NaN();
+  const auto inf = std::numeric_limits<double>::infinity();
+  for (const auto radius : {0.0, -1.0, 1048577.0, nan, inf})
+  {
+    CHECK_THROWS_AS(mesh.paintDistances(center, radius, 4), std::invalid_argument);
+    CHECK(mesh == after);
+  }
+  for (const auto amount : {1048577.0, -1048577.0, nan, inf})
+  {
+    CHECK_THROWS_AS(mesh.paintDistances(center, 32, amount), std::invalid_argument);
+    CHECK(mesh == after);
+  }
+  CHECK_THROWS_AS(mesh.paintDistances({nan, 0, 0}, 32, 4), std::invalid_argument);
+  CHECK_THROWS_AS(mesh.paintDistances(center, 1048576, 1048576), std::invalid_argument);
+  CHECK(mesh == after); // Out-of-bounds rebuild cannot leave partially edited samples.
+  auto sparse =
+    loadDisplacement("side { dispinfo { power 2 startposition \"[0 0 0]\" } }");
+  CHECK_THROWS_AS(sparse.paintDistances(center, 32, 4), std::invalid_argument);
+}
+
+TEST_CASE("SourceDisplacement distance edits give unset native normals the face normal")
+{
+  // Hammer writes "0 0 0" normals at distance 0 for every vertex it never moved, so
+  // most shipped terrain has some. Its own paint tool then writes the face normal.
+  const auto unsetRow = std::string{"\"0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\""};
+  auto source = offsetFixture();
+  for (size_t y = 0; y < 5; ++y)
+  {
+    source = replaceOnce(
+      source,
+      "\"0 0 1  0 0 1  0 0 1  0 0 1  0 0 1\"",
+      "\"0 0 0  0 0 0  0 0 0  0 0 0  0 0 0\"");
+  }
+  const auto flatSource = replaceOnce(source, "0.00  +0  16  0 0", "0.00  +0  0  0 0");
+  const auto document = VmfDocument::parse(flatSource);
+  const auto before = loadDisplacement(flatSource);
+  REQUIRE_FALSE(before.canEditDistances());
+  REQUIRE(before.canSculptDistances());
+  for (const auto& position : before.positions())
+  {
+    REQUIRE(position.z() == 0);
+  }
+  const auto center = before.positions()[12];
+
+  SECTION("a raise dab moves the touched samples along the face normal")
+  {
+    auto mesh = before;
+    REQUIRE(mesh.paintDistances(center, 20, 8));
+    for (size_t i = 0; i < mesh.positions().size(); ++i)
+    {
+      const auto distance = vm::length(before.positions()[i] - center);
+      const auto delta = distance < 20 ? 8 * (1 - distance / 20) : 0;
+      CHECK(mesh.positions()[i].x() == before.positions()[i].x());
+      CHECK(mesh.positions()[i].y() == before.positions()[i].y());
+      CHECK(mesh.positions()[i].z() == Catch::Approx(delta));
+    }
+    CHECK(mesh.distance(2, 2) == 8);
+    CHECK(mesh.canSculptDistances());
+
+    // Only the touched samples' normals and distances are rewritten.
+    const auto saved = document.serialize(mesh.editsFrom(before));
+    CHECK(saved.find("\"0 0 0  0 0 0  0 0 1  0 0 0  0 0 0\"") != std::string::npos);
+    auto untouchedRows = size_t{0};
+    for (auto at = saved.find(unsetRow); at != std::string::npos;
+         at = saved.find(unsetRow, at + 1))
+    {
+      ++untouchedRows;
+    }
+    CHECK(untouchedRows == 2); // Rows 0 and 4 lie outside the dab.
+    CHECK(saved.find("future { key \"opaque\" }") != std::string::npos);
+    const auto reloaded = loadDisplacement(saved);
+    CHECK(reloaded.positions() == mesh.positions());
+    CHECK(reloaded.canSculptDistances());
+
+    // Back at zero the samples keep the normal they were given; that still saves.
+    auto lowered = mesh;
+    for (size_t row = 0; row < lowered.size(); ++row)
+    {
+      for (size_t column = 0; column < lowered.size(); ++column)
+      {
+        lowered.setDistance(row, column, 0);
+      }
+    }
+    CHECK(lowered.positions() == before.positions());
+    const auto flattened = document.serialize(lowered.editsFrom(before));
+    CHECK(flattened.find("\"0 0 0  0 0 0  0 0 1  0 0 0  0 0 0\"") != std::string::npos);
+    CHECK(loadDisplacement(flattened).positions() == before.positions());
+  }
+
+  SECTION("one sample")
+  {
+    auto mesh = before;
+    mesh.setDistance(1, 3, 0); // Not a move: the normal stays unset.
+    CHECK(mesh == before);
+    mesh.setDistance(1, 3, 6);
+    CHECK(mesh.positions()[1 * 5 + 3].z() == 6);
+    CHECK(mesh.distance(1, 3) == 6);
+    const auto saved = document.serialize(mesh.editsFrom(before));
+    CHECK(saved.find("\"0 0 0  0 0 0  0 0 0  0 0 1  0 0 0\"") != std::string::npos);
+    CHECK(loadDisplacement(saved).positions() == mesh.positions());
+
+    // A refused edit leaves neither a distance nor a normal behind.
+    auto refused = before;
+    CHECK_THROWS_AS(refused.setDistance(1, 3, 1000), std::invalid_argument);
+    CHECK(refused == before);
+  }
+
+  SECTION("smoothing")
+  {
+    auto mesh = before;
+    mesh.setDistance(2, 2, 16);
+    const auto raised = mesh;
+    REQUIRE(mesh.smoothDistances(center, 40, 1));
+    // The neighbours rise towards the peak along the face normal they had to take.
+    CHECK(mesh.positions()[1 * 5 + 2].z() > 0);
+    CHECK(mesh.positions()[2 * 5 + 1].z() > 0);
+    CHECK(mesh.positions()[2 * 5 + 2].z() < raised.positions()[2 * 5 + 2].z());
+    for (size_t i = 0; i < mesh.positions().size(); ++i)
+    {
+      CHECK(mesh.positions()[i].x() == before.positions()[i].x());
+      CHECK(mesh.positions()[i].y() == before.positions()[i].y());
+    }
+    const auto saved = document.serialize(mesh.editsFrom(before));
+    CHECK(loadDisplacement(saved).positions() == mesh.positions());
+  }
+
+  SECTION("an unset normal that already carries a distance stays refused")
+  {
+    // "0 0 0" times 16 moves nothing; giving it a normal would jump the vertex.
+    const auto loaded = loadDisplacement(source);
+    CHECK_FALSE(loaded.canEditDistances());
+    CHECK_FALSE(loaded.canSculptDistances());
+    auto mesh = loaded;
+    CHECK_THROWS_AS(mesh.paintDistances(center, 20, 8), std::invalid_argument);
+    CHECK_THROWS_AS(mesh.setDistance(0, 0, 4), std::invalid_argument);
+    CHECK_THROWS_AS(mesh.smoothDistances(center, 20, 1), std::invalid_argument);
+    CHECK(mesh == loaded);
+  }
+
+  SECTION("meshes with native normals are unaffected")
+  {
+    const auto native = loadDisplacement(offsetFixture());
+    CHECK(native.canEditDistances());
+    CHECK(native.canSculptDistances());
+  }
+}
+
+TEST_CASE("SourceDisplacement level brush moves toward a level and stops there")
+{
+  const auto source = offsetFixture(); // "0 0 1" normals; the centre is raised by 16.
+  const auto document = VmfDocument::parse(source);
+  const auto before = loadDisplacement(source);
+  REQUIRE(before.distance(2, 2) == 16);
+  REQUIRE(before.distance(2, 1) == 0);
+  const auto center = before.positions()[12];
+
+  SECTION("at most the strength per dab, less with distance from the centre")
+  {
+    auto mesh = before;
+    REQUIRE(mesh.levelDistances(center, 24, 4, 10));
+    CHECK(mesh.distance(2, 2) == 6); // 16 down to 4, by at most 10.
+    CHECK(mesh.distance(2, 1) > 0);  // 0 up toward 4, by less at the side.
+    CHECK(mesh.distance(2, 1) < 4);
+    REQUIRE(mesh.levelDistances(center, 24, 4, 10));
+    CHECK(mesh.distance(2, 2) == 4); // Never past the level.
+    const auto levelled = mesh;
+    // Once level within reach, a dab changes nothing.
+    for (auto i = 0; i < 20; ++i)
+    {
+      mesh.levelDistances(center, 24, 4, 10);
+    }
+    CHECK(mesh.distance(2, 2) == 4);
+    CHECK(mesh.distance(2, 1) == 4);
+    CHECK_FALSE(mesh.leveledDistances(center, 24, 4, 10));
+    CHECK(mesh.distance(0, 0) == before.distance(0, 0)); // Outside the brush.
+    // The edit saves and reads back.
+    const auto reloaded =
+      loadDisplacement(document.serialize(levelled.editsFrom(before)));
+    CHECK(reloaded.distance(2, 2) == 4);
+  }
+
+  SECTION("the level of the sample nearest a point")
+  {
+    CHECK(before.distanceNearest(center) == 16);
+    CHECK(before.distanceNearest(center + vm::vec3d{0, 0, 500}) == 16);
+    CHECK(before.distanceNearest(before.positions()[0]) == before.distance(0, 0));
+  }
+
+  SECTION("bad settings are refused before any change")
+  {
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_AS(before.leveledDistances(center, 24, nan, 4), std::invalid_argument);
+    CHECK_THROWS_AS(
+      before.leveledDistances(center, 24, 2000000, 4), std::invalid_argument);
+    CHECK_THROWS_AS(before.leveledDistances(center, 24, 4, 0), std::invalid_argument);
+    CHECK_THROWS_AS(before.leveledDistances(center, 0, 4, 4), std::invalid_argument);
+  }
+}
+
+TEST_CASE("SourceDisplacement samples without a distance may take a given direction")
+{
+  // Faces that share an edge give its samples one direction, so the edge stays closed
+  // when both are raised. Only a sample whose normal has moved nothing may change it.
+  const auto source = offsetFixture(); // "0 0 1" normals; the centre is raised by 16.
+  const auto document = VmfDocument::parse(source);
+  const auto before = loadDisplacement(source);
+  const auto center = before.positions()[12];
+  const auto slanted = vm::normalize(vm::vec3d{1, 0, 1});
+  // Sample 11 (row 2, column 1) rests; sample 12 (the centre) already has a distance.
+  const auto directions =
+    SourceDisplacement::SampleDirections{{11, slanted}, {12, slanted}};
+
+  SECTION("a resting sample moves along the given direction, a moved one keeps its own")
+  {
+    auto mesh = before;
+    REQUIRE(mesh.paintDistances(before.positions()[11], 12, 8, directions));
+    CHECK(
+      vm::is_equal(mesh.positions()[11], before.positions()[11] + slanted * 8.0, 1e-12));
+    // The centre lies outside this dab and is untouched.
+    CHECK(mesh.positions()[12] == before.positions()[12]);
+
+    auto both = before;
+    REQUIRE(both.paintDistances(center, 30, 8, directions));
+    CHECK(both.positions()[12].x() == center.x()); // Still along "0 0 1".
+    CHECK(both.positions()[12].z() == center.z() + 8);
+    CHECK(both.positions()[11].x() > before.positions()[11].x());
+
+    // The save writes the new normal of the resting sample and reads back the same.
+    const auto saved = document.serialize(both.editsFrom(before));
+    const auto reloaded = loadDisplacement(saved);
+    for (size_t i = 0; i < both.positions().size(); ++i)
+    {
+      CHECK(vm::is_equal(reloaded.positions()[i], both.positions()[i], 1e-9));
+    }
+  }
+
+  SECTION("the const brush returns nothing when the dab changes nothing")
+  {
+    CHECK_FALSE(before.brushReaches({1000, 1000, 1000}, 1));
+    CHECK(before.brushReaches(center, 1));
+    CHECK_FALSE(before.paintedDistances({1000, 1000, 1000}, 1, 4));
+    CHECK_FALSE(before.paintedDistances(center, 20, 0));
+    CHECK_FALSE(loadDisplacement(alphaFixture()).paintedAlphas({1000, 1000, 1000}, 1, 4));
+    CHECK_FALSE(before.paintedOffsets({100, 100, 100}, 1, {0, 0, 4}));
+    CHECK_FALSE(before.smoothedDistances({1000, 1000, 1000}, 1, 0.5));
+    const auto edited = before.paintedDistances(center, 20, 8);
+    REQUIRE(edited);
+    CHECK(edited->distance(2, 2) == 24);
+    CHECK(before.distance(2, 2) == 16);
+  }
+
+  SECTION("directions must be unit vectors of this mesh's samples")
+  {
+    auto mesh = before;
+    CHECK_THROWS_AS(
+      mesh.paintDistances(center, 20, 8, {{11, vm::vec3d{1, 0, 1}}}),
+      std::invalid_argument);
+    CHECK_THROWS_AS(
+      mesh.paintDistances(center, 20, 8, {{25, slanted}}), std::invalid_argument);
+    CHECK_THROWS_AS(
+      mesh.paintDistances(center, 20, 8, {{11, vm::vec3d{}}}), std::invalid_argument);
+    CHECK(mesh == before);
+  }
+}
 
 TEST_CASE("SourceDisplacement batch admits mixed powers with coarse edge interpolation")
 {

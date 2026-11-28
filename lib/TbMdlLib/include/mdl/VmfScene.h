@@ -21,9 +21,13 @@
 
 namespace tb::mdl
 {
+class Map;
 class NodeContents;
+class Brush;
+class SourceDisplacement;
 class BrushNode;
 class GroupNode;
+struct NativeVisgroupView;
 class PreparedVmfRemoval
 {
 private:
@@ -34,6 +38,16 @@ private:
   {
   }
   friend class VmfScene;
+};
+
+/** Detached, command-owned CSG output. Per-face candidates name current admitted
+ * input sides, not native IDs or arbitrary document entries. Empty means a new
+ * surface with default lighting; ambiguous native lighting must agree. */
+struct VmfCsgReplacement
+{
+  BrushNode* source;
+  BrushNode* output;
+  std::vector<std::vector<size_t>> faceSources;
 };
 
 struct VmfSceneDiagnostic
@@ -52,6 +66,13 @@ struct VmfSceneDiagnostic
 class VmfScene
 {
 private:
+  friend class SwapNodeContentsCommand;
+  friend bool createBrush(Map& map, const std::vector<vm::vec3d>& points);
+  // Actual Draw path only, after addition assigned generated face bindings.
+  // Refused/over-budget capture leaves ordinary Draw unchanged and ineligible.
+  bool registerDrawnBrush(const BrushNode& node, const Brush& drawnGeometry);
+  bool discardUnexecutedDisplacementCreation(
+    const Node* owner, size_t side, const SourceDisplacement& mesh);
   VmfDocument m_document;
   NativeCameras m_cameras;
   NativeCordons m_cordons;
@@ -67,6 +88,7 @@ private:
   mutable NativeVisgroupContext m_lastVisgroupContext;
   mutable std::set<size_t> m_pendingMembers;
   NativeVisgroupContext visgroupContext() const;
+  NativeVisgroupContext visgroupContext(const std::map<size_t, const Node*>& live) const;
   void projectVisgroups();
   NativeVisibility memberVisibility(const NativeVisgroupMember& member) const;
   // Visibility only for known, unambiguous source ancestry withheld from projection.
@@ -76,11 +98,58 @@ private:
     const std::vector<std::tuple<Node*, size_t, std::string>>& members, bool copy);
   std::unique_ptr<WorldNode> m_world;
   std::unique_ptr<WorldNode> m_original;
+  // The private original clone never changes; its index shares that lifetime.
+  std::map<size_t, const Node*> m_originalNodes;
+  // Positive geometry/table proofs of immutable originals only. Live authority,
+  // raw layout, opaque attachments, owners and visibility are never cached.
+  mutable std::map<size_t, std::pair<std::set<VmfEntryId>, std::set<VmfEntryId>>>
+    m_originalBrushProofs;
+  struct ValidationIndex
+  {
+    const WorldNode* world;
+    const std::map<size_t, const Node*>* nodes;
+  };
+  // Borrowed only during one synchronous serialization. Never cache live nodes
+  // across commands: unmanaged detach/replacement must be detected every time.
+  mutable const ValidationIndex* m_validationIndex = nullptr;
   // Retains ancestry authority after takeWorld transfers ownership to Map.
   const WorldNode* m_activeWorld = nullptr;
   std::vector<VmfSceneDiagnostic> m_diagnostics;
   bool m_readOnlyPreview = false;
   size_t m_unprojectedSolidCount = 0;
+  // Loaded and generated displacement samples, including parked history owners.
+  // Never evict an undoable owner to admit another duplicate.
+  size_t m_displacementVertices = 0;
+
+  struct CreatedDisplacement
+  {
+    size_t member;
+    const BrushNode* node;
+    std::shared_ptr<const SourceDisplacement> baseline;
+    std::shared_ptr<const Brush> brushBaseline;
+  };
+  std::map<size_t, std::vector<CreatedDisplacement>> m_createdDisplacements;
+  struct DrawnBrush
+  {
+    const BrushNode* node;
+    std::string nativeId;
+    std::map<size_t, std::string> sideIds;
+    std::shared_ptr<const Brush> baseline;
+  };
+  // Retained with parked bindings, independently bounded from mesh samples.
+  std::map<size_t, DrawnBrush> m_drawnBrushes;
+  size_t m_drawnBrushFaces = 0;
+  const Brush& displacementCreationBase(const BrushNode& node) const;
+  Brush prepareDisplacementCreation(
+    const BrushNode& node,
+    size_t side,
+    size_t power,
+    const vm::bbox3d& worldBounds) const;
+  void validateCreatedDisplacement(
+    const BrushNode& node,
+    const Brush& brush,
+    size_t side,
+    const SourceDisplacement& mesh) const;
 
   enum class GeneratedKind
   {
@@ -95,6 +164,9 @@ private:
     std::string nativeId;
     std::optional<VmfEntryId> prototype;
     size_t owner = 0;
+    // Engine lighting attributes inherited by a newly split vertex-tool facet.
+    // Not a geometry prototype: it must receive a distinct side identity/cache.
+    std::optional<VmfEntryId> attributes = std::nullopt;
   };
   std::map<size_t, GeneratedBinding> m_generated;
   std::set<size_t> m_nativeGroups;
@@ -124,12 +196,13 @@ private:
   std::string m_nextObjectId = "1";
   std::string m_nextSideId = "1";
 
-  explicit VmfScene(VmfDocument document);
+  explicit VmfScene(VmfDocument document, std::stop_token stopToken);
   static VmfScene readImpl(
     std::string source,
     const vm::bbox3d& worldBounds,
     EntityPropertyConfig config,
-    bool readOnlyPreview);
+    bool readOnlyPreview,
+    std::stop_token stopToken);
   void requireEditing() const;
   std::optional<VmfEntryId> prototype(size_t binding) const;
   void checkGeometryReferences(VmfEntryId object) const;
@@ -164,13 +237,34 @@ public:
    * Never returns a scene with silently dropped solids or sides.
    */
   static VmfScene read(
-    std::string source, const vm::bbox3d& worldBounds, EntityPropertyConfig config = {});
+    std::string source,
+    const vm::bbox3d& worldBounds,
+    EntityPropertyConfig config = {},
+    std::stop_token stopToken = {});
 
   /** Explicit partial, immutable preview. Duplicate native IDs stay unchanged;
    * invalid solids are reported and not projected. Never an editable fallback. */
   static VmfScene readReadOnlyPreview(
-    std::string source, const vm::bbox3d& worldBounds, EntityPropertyConfig config = {});
+    std::string source,
+    const vm::bbox3d& worldBounds,
+    EntityPropertyConfig config = {},
+    std::stop_token stopToken = {});
+  void validateDisplacementCreation(
+    const BrushNode& node,
+    size_t side,
+    size_t power,
+    const vm::bbox3d& worldBounds) const;
+  // Command-only operation: creates its own canonical mesh, never admits a supplied mesh.
+  void registerDisplacementCreation(
+    std::vector<std::pair<Node*, NodeContents>>& nodes,
+    size_t side,
+    size_t power,
+    const vm::bbox3d& worldBounds);
+
   bool isReadOnlyPreview() const { return m_readOnlyPreview; }
+  // Whether the document has, or had during this session, any displacement samples.
+  // An observation for the interface only (keeping displacement tools in place).
+  bool hasDisplacements() const { return m_displacementVertices > 0; }
   size_t unprojectedSolidCount() const { return m_unprojectedSolidCount; }
 
   WorldNode& world();
@@ -179,8 +273,44 @@ public:
   const VmfDocument& document() const;
   const std::vector<VmfSceneDiagnostic>& diagnostics() const;
   std::string nativeId(const Node& node) const;
+  std::optional<VmfEntryId> registeredBrushFaceEntry(
+    const BrushNode& node, size_t faceIndex) const;
+
+  // Observations only, not authoring permission. Bindings are not document entries.
+  std::optional<size_t> displacementCreationTargetBinding(
+    const BrushNode& node, size_t faceIndex) const;
+  bool hasUnchangedOriginalBrushBase(const BrushNode& node) const;
+  // Read-only support provenance on an original brush, including registered
+  // privately created meshes. Not displacement creation/editing permission.
+  bool hasKnownOriginalDisplacementSurface(const BrushNode& node, size_t faceIndex) const;
+  // Exact captured Draw base plus registered canonical created mesh.
+  // Returns a live native side binding, never a document entry.
+  std::optional<size_t> registeredDrawnDisplacementGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
+
+  // Registered private Create on an original or Draw owner, with exact identity
+  // relative linear frame (translation only). Returns a native binding, not an entry.
+  std::optional<size_t> registeredTranslatedCreatedDisplacementGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
+
+  // Mesh-free actual Draw on its exact captured hull. Support provenance only.
+  std::optional<size_t> knownDrawnFlatGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
+  // Loaded original rows and whole hull following the original typed translation.
+  // Returns a native binding, not an entry or permission to edit.
+  std::optional<size_t> registeredTranslatedOriginalDisplacementGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
+
+  // Nonidentity stored world-Z rotation on an immutable axis-aligned native base.
+  // Ground observations only: neither bindings nor success grant edit/save permission.
+  std::optional<size_t> registeredWorldZOriginalDisplacementGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
+  std::optional<size_t> registeredWorldZCreatedDisplacementGroundBinding(
+    const BrushNode& node, size_t faceIndex) const;
 
   NativeVisgroupSnapshot visgroups() const;
+  // Share one fresh tree traversal with context validation, never across commands.
+  NativeVisgroupView visgroupView(const WorldNode& observedWorld) const;
   std::optional<PreparedNativeVisgroupChange> prepareVisgroupChange(
     const NativeVisgroupRequest& request) const;
   std::vector<std::pair<Node*, NativeVisibility>> visgroupVisibility(
@@ -239,6 +369,26 @@ public:
   void disposeRemoval(const PreparedVmfRemoval& proof);
   void validateReparent(const Node& parent, const std::vector<Node*>& nodes) const;
   void validateContents(
+    const Node& node, const NodeContents& contents, const vm::bbox3d& worldBounds) const;
+
+  /** Typed vertex/edge/face tool output. Facets must originate in this brush;
+   * splits get fresh IDs and registered replay states. Complete preflight precedes
+   * publication; generic contents swaps still cannot acquire side identities. */
+  void registerBrushEdits(
+    std::vector<std::pair<Node*, NodeContents>>& nodes, const vm::bbox3d& worldBounds);
+
+  // Interactive resource bounds, not Source compiler/branch limits.
+  static constexpr size_t MaxCsgInputs = 256;
+  static constexpr size_t MaxCsgOutputs = 4096;
+  void validateCsgInputs(
+    const std::vector<BrushNode*>& inputs, const vm::bbox3d& worldBounds) const;
+  /** Allocates all replacement objects/sides in one staged admission. Original
+   * objects remain live; the owning compound command parks their complete roots. */
+  void registerCsgReplacements(
+    const std::vector<BrushNode*>& inputs,
+    const std::vector<VmfCsgReplacement>& replacements,
+    const vm::bbox3d& worldBounds);
+  void validateBrushEditContents(
     const Node& node, const NodeContents& contents, const vm::bbox3d& worldBounds) const;
 
   /** Command-owned ordinary, one-output clips only. Validates the complete batch

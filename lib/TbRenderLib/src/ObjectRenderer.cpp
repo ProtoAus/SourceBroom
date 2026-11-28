@@ -158,6 +158,11 @@ void ObjectRenderer::setShowEntityAngles(const bool showAngles)
   m_entityRenderer.setShowAngles(showAngles);
 }
 
+void ObjectRenderer::setShowEntityHelpers(const bool showHelpers)
+{
+  m_entityRenderer.setShowHelpers(showHelpers);
+}
+
 void ObjectRenderer::setEntityAngleColor(const Color& color)
 {
   m_entityRenderer.setAngleColor(color);
@@ -187,6 +192,11 @@ void ObjectRenderer::setShowBrushEdges(const bool showBrushEdges)
 {
   m_brushRenderer.setShowEdges(showBrushEdges);
   m_patchRenderer.setShowEdges(showBrushEdges);
+}
+
+void ObjectRenderer::setShowDisplacementTriangles(const bool showDisplacementTriangles)
+{
+  m_brushRenderer.setShowDisplacementTriangles(showDisplacementTriangles);
 }
 
 void ObjectRenderer::setBrushFaceColor(const Color& brushFaceColor)

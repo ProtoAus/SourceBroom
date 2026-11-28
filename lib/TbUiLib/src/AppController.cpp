@@ -27,6 +27,8 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions_2_1>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QSurfaceFormat>
 #include <QTimer>
 
@@ -40,6 +42,7 @@
 #include "mdl/EnvironmentConfig.h"
 #include "mdl/GameManager.h"
 #include "mdl/MapHeader.h"
+#include "mdl/MapLoadContext.h"
 #include "mdl/VmfScene.h"
 #include "ui/AboutDialog.h"
 #include "ui/ActionManager.h"
@@ -280,6 +283,10 @@ void AppController::triggerAutoUpdateCheck() {}
 
 bool AppController::newDocument()
 {
+  if (m_openingDocument)
+  {
+    return false;
+  }
   const auto gameNameAndMapFormat = GameDialog::showNewDocumentDialog(*this);
   if (!gameNameAndMapFormat)
   {
@@ -326,6 +333,13 @@ void AppController::openDocument()
 
 bool AppController::openDocument(const std::filesystem::path& path)
 {
+  // Source loading pumps events for existing documents. Reject recursive OS file
+  // opens rather than publishing a second candidate while the first is unfinished.
+  if (m_openingDocument)
+  {
+    return false;
+  }
+  const auto opening = QScopedValueRollback<bool>{m_openingDocument, true};
   // if std::filesystem::absolute fails, the file won't be found and we'll log it later
   auto ec = std::error_code{};
   auto absPath =
@@ -391,6 +405,11 @@ bool AppController::openDocument(const std::filesystem::path& path)
                  loaded = m_mapWindowManager->loadDocument(
                    *gameInfo, mapFormat, bounds, absPath, true);
                }
+             }
+             if (loaded.is_error()
+                 && std::get<Error>(loaded.error()).msg == mdl::MapLoadCancelledMessage)
+             {
+               return Result<bool>{false};
              }
              return loaded | kdl::transform([&]() {
                       m_welcomeWindow->close();
@@ -462,50 +481,140 @@ void AppController::connectObservers()
 void AppController::processGlResources()
 {
   using namespace std::chrono_literals;
-
-  if (m_glManager->initialized())
+  const auto start = m_profileGlResources ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{};
+  if (m_profileGlResources)
   {
-    auto taskRunner = [&](auto task) { return taskManager().run_task(std::move(task)); };
-
-    auto errorHandler = [&](const auto&, const auto& error) {
-      if (auto* topWindow = mapWindowManager().topMapWindow())
-      {
-        topWindow->logger().error() << error;
-      }
-    };
-
-    const auto* shareContext = QOpenGLContext::globalShareContext();
-    const auto offscreenFormat =
-      shareContext != nullptr ? shareContext->format() : QSurfaceFormat::defaultFormat();
-
-    if (!m_offscreenSurface)
+    ++m_glResourceDiagnostics.callbacks;
+    m_glResourceDiagnostics.lastProcess = {};
+    m_glResourceDiagnostics.lastContextElapsed = {};
+    m_glResourceDiagnostics.lastCleanupElapsed = {};
+  }
+  const auto finishProfile = qScopeGuard([&] {
+    if (m_profileGlResources)
     {
-      m_offscreenSurface = new QOffscreenSurface{nullptr, this};
-      m_offscreenSurface->setFormat(offscreenFormat);
-      m_offscreenSurface->create();
+      m_glResourceDiagnostics.uploads += m_glResourceDiagnostics.lastProcess.uploads;
+      m_glResourceDiagnostics.uploadBytes +=
+        m_glResourceDiagnostics.lastProcess.uploadBytes;
+      m_glResourceDiagnostics.lastElapsed = std::chrono::steady_clock::now() - start;
+      m_glResourceDiagnostics.maxElapsed =
+        std::max(m_glResourceDiagnostics.maxElapsed, m_glResourceDiagnostics.lastElapsed);
+      m_glResourceDiagnostics.maxUploadElapsed = std::max(
+        m_glResourceDiagnostics.maxUploadElapsed,
+        m_glResourceDiagnostics.lastProcess.maxUploadElapsed);
+      m_glResourceDiagnostics.maxNotificationElapsed = std::max(
+        m_glResourceDiagnostics.maxNotificationElapsed,
+        m_glResourceDiagnostics.lastProcess.notificationElapsed);
+      m_glResourceDiagnostics.maxContextElapsed = std::max(
+        m_glResourceDiagnostics.maxContextElapsed,
+        m_glResourceDiagnostics.lastContextElapsed);
+      m_glResourceDiagnostics.maxCleanupElapsed = std::max(
+        m_glResourceDiagnostics.maxCleanupElapsed,
+        m_glResourceDiagnostics.lastCleanupElapsed);
     }
-
-    if (!m_glContext)
+  });
+  if (!m_glManager->initialized())
+  {
+    return;
+  }
+  // Keep polling atomic demand and ownership retirement, but do not activate a
+  // context unless resources or either deferred destruction queue need work.
+  if (
+    !m_glManager->resourceManager().needsProcessing()
+    && !m_glManager->vboManager().hasPendingDestruction()
+    && !m_glManager->fontManager().hasPendingDestruction())
+  {
+    if (m_profileGlResources)
     {
-      m_glContext = new QOpenGLContext{this};
-      m_glContext->setFormat(offscreenFormat);
-      m_glContext->setShareContext(QOpenGLContext::globalShareContext());
-      m_glContext->create();
+      ++m_glResourceDiagnostics.idleCallbacks;
     }
-
-    contract_assert(m_offscreenSurface != nullptr);
-    contract_assert(m_glContext != nullptr);
-    m_glContext->makeCurrent(m_offscreenSurface);
-    auto& glFunctions = getGlFunctions("AppController::processGlResources", m_glContext);
-
-    auto gl = GlQt{glFunctions};
-    auto processContext = tb::gl::ProcessContext{gl, errorHandler};
-
-    m_glManager->resourceManager().process(taskRunner, processContext, 20ms);
-    m_glManager->vboManager().destroyPendingVbos(gl);
-    m_glManager->fontManager().destroyPendingFonts(gl);
-
+    return;
+  }
+  auto taskRunner = [&](auto task) { return taskManager().run_task(std::move(task)); };
+  auto errorHandler = [&](const auto&, const auto& error) {
+    if (auto* topWindow = mapWindowManager().topMapWindow())
+    {
+      topWindow->logger().error() << error;
+    }
+  };
+  // Browsing tens of thousands of mounted materials requests many previews that
+  // cannot exist (broken or engine-drawn materials). Their tiles show that.
+  auto onDemandErrorHandler = [&](const auto& resourceId, const auto& error) {
+    if (auto* topWindow = mapWindowManager().topMapWindow())
+    {
+      topWindow->document().reportOnDemandResourceFailure(resourceId, error);
+    }
+  };
+  const auto contextStart = m_profileGlResources
+                              ? std::chrono::steady_clock::now()
+                              : std::chrono::steady_clock::time_point{};
+  const auto* shareContext = QOpenGLContext::globalShareContext();
+  const auto offscreenFormat =
+    shareContext != nullptr ? shareContext->format() : QSurfaceFormat::defaultFormat();
+  if (!m_offscreenSurface)
+  {
+    m_offscreenSurface = new QOffscreenSurface{nullptr, this};
+    m_offscreenSurface->setFormat(offscreenFormat);
+    m_offscreenSurface->create();
+  }
+  if (!m_glContext)
+  {
+    m_glContext = new QOpenGLContext{this};
+    m_glContext->setFormat(offscreenFormat);
+    m_glContext->setShareContext(QOpenGLContext::globalShareContext());
+    m_glContext->create();
+  }
+  if (
+    !m_offscreenSurface->isValid() || !m_glContext->isValid()
+    || !m_glContext->makeCurrent(m_offscreenSurface))
+  {
+    if (m_profileGlResources)
+    {
+      ++m_glResourceDiagnostics.contextFailures;
+    }
+    if (!m_glResourceErrorReported)
+    {
+      qWarning(
+        "SourceBroom: offscreen OpenGL context unavailable; resource work deferred");
+      m_glResourceErrorReported = true;
+    }
+    return;
+  }
+  m_glResourceErrorReported = false;
+  if (m_profileGlResources)
+  {
+    ++m_glResourceDiagnostics.contextActivations;
+    m_glResourceDiagnostics.lastContextElapsed =
+      std::chrono::steady_clock::now() - contextStart;
+  }
+  const auto releaseContext = qScopeGuard([&] {
+    const auto releaseStart = m_profileGlResources
+                                ? std::chrono::steady_clock::now()
+                                : std::chrono::steady_clock::time_point{};
     m_glContext->doneCurrent();
+    if (m_profileGlResources)
+    {
+      m_glResourceDiagnostics.lastContextElapsed +=
+        std::chrono::steady_clock::now() - releaseStart;
+    }
+  });
+  auto& glFunctions = getGlFunctions("AppController::processGlResources", m_glContext);
+  auto gl = GlQt{glFunctions};
+  auto processContext = gl::ProcessContext{gl, errorHandler, {}, onDemandErrorHandler};
+  m_glManager->resourceManager().process(
+    taskRunner,
+    processContext,
+    20ms,
+    m_profileGlResources ? &m_glResourceDiagnostics.lastProcess : nullptr);
+  const auto cleanupStart = m_profileGlResources
+                              ? std::chrono::steady_clock::now()
+                              : std::chrono::steady_clock::time_point{};
+  m_glManager->vboManager().destroyPendingVbos(gl);
+  m_glManager->fontManager().destroyPendingFonts(gl);
+  if (m_profileGlResources)
+  {
+    m_glResourceDiagnostics.lastCleanupElapsed =
+      std::chrono::steady_clock::now() - cleanupStart;
   }
 }
 

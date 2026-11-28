@@ -59,7 +59,7 @@ const auto FilterModes = std::array<FilterMode, 6>{
   FilterMode{GL_NEAREST_MIPMAP_LINEAR, GL_NEAREST, "Nearest (mipmapped, interpolated)"},
   FilterMode{GL_LINEAR, GL_LINEAR, "Linear"},
   FilterMode{GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR, "Linear (mipmapped)"},
-  FilterMode{GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR, "Linear (mipmapped, interpolated)"},
+  FilterMode{GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR, "Trilinear (smooth mipmaps)"},
 };
 
 std::optional<size_t> findFilterMode(const int minFilter, const int magFilter)
@@ -158,7 +158,9 @@ QWidget* ViewPreferencePane::createViewPreferences()
     "Toggle showing the coordinate system axes in the 3D editing view.");
 
   m_filterModeCombo = new QComboBox{};
-  m_filterModeCombo->setToolTip("Sets the texture filtering mode in the editing views.");
+  m_filterModeCombo->setToolTip(
+    "World-view texture sampling. Trilinear smooths mip-level transitions; "
+    "the material browser independently uses smooth thumbnail resampling.");
   for (const auto& filterMode : FilterModes)
   {
     m_filterModeCombo->addItem(QString::fromStdString(filterMode.name));

@@ -22,6 +22,7 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMetaObject>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QtGlobal>
@@ -29,19 +30,52 @@
 #include "base/PreferenceManager.h"
 #include "mdl/EntityDefinitionManager.h"
 #include "mdl/EntityDefinitionUtils.h"
+#include "mdl/EntityNode.h"
+#include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
 #include "mdl/WorldNode.h"
 #include "ui/EntityBrowserView.h"
 #include "ui/MapDocument.h"
 #include "ui/SearchBox.h"
 #include "ui/ViewConstants.h"
 
+#include "kd/string_compare.h"
+#include "kd/string_utils.h"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
 // for use in QVariant
 Q_DECLARE_METATYPE(tb::mdl::EntityDefinitionSortOrder)
 
 namespace tb::ui
 {
+namespace
+{
+constexpr auto MaxRecentClassnames = size_t{9};
+
+// One stored string per game: recently placed class names, most recent first.
+Preference<std::string> recentClassnamesPreference(const mdl::Map& map)
+{
+  return Preference<std::string>{
+    std::filesystem::path{"Entity Browser"} / "Recent" / map.gameInfo().gameConfig.name,
+    ""};
+}
+
+template <typename Visit>
+void visitNodes(const mdl::Node& node, const Visit& visit)
+{
+  visit(node);
+  for (const auto* child : node.children())
+  {
+    visitNodes(*child, visit);
+  }
+}
+} // namespace
 
 EntityBrowser::EntityBrowser(
   AppController& appController, MapDocument& document, QWidget* parent)
@@ -50,6 +84,7 @@ EntityBrowser::EntityBrowser(
 {
   createGui(appController);
   connectObservers();
+  applyFormatDefaults();
 }
 
 void EntityBrowser::reload()
@@ -131,10 +166,113 @@ void EntityBrowser::createGui(AppController& appController)
   setLayout(outerSizer);
 }
 
+void EntityBrowser::applyFormatDefaults()
+{
+  m_removedNodes.clear();
+  const auto& map = m_document.map();
+  const auto source = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+  m_view->setGroupByKind(source);
+  m_groupButton->setToolTip(
+    source
+      ? tr(
+          "Group by kind of entity: recently used first, then player spawns, lights, "
+          "props and the rest. The order within a group follows the sort choice.")
+      : tr("Group entity definitions by category"));
+  if (source)
+  {
+    // The flat list of a Source FGD is a few hundred names in a row.
+    m_groupButton->setChecked(true);
+    m_view->setGroup(true);
+  }
+  // Copy at once: an unset preference returns a reference into the temporary.
+  const auto stored =
+    std::string{PreferenceManager::instance().get(recentClassnamesPreference(map))};
+  m_recentClassnames = kdl::str_split(stored, " ");
+  if (m_recentClassnames.size() > MaxRecentClassnames)
+  {
+    m_recentClassnames.resize(MaxRecentClassnames);
+  }
+  m_view->setRecentClassnames(m_recentClassnames);
+}
+
+void EntityBrowser::nodesWereAdded(const std::vector<mdl::Node*>& nodes)
+{
+  auto added = std::vector<std::string>{};
+  for (const auto* node : nodes)
+  {
+    visitNodes(*node, [&](const mdl::Node& visited) {
+      if (m_removedNodes.erase(&visited) != 0)
+      {
+        return; // Back in the map, not new to it.
+      }
+      if (const auto* entityNode = dynamic_cast<const mdl::EntityNode*>(&visited))
+      {
+        added.push_back(entityNode->entity().classname());
+      }
+    });
+  }
+  // Only what the browser offers: point classes it knows.
+  const auto& manager = m_document.map().entityDefinitionManager();
+  auto recent = m_recentClassnames;
+  for (const auto& classname : added)
+  {
+    const auto* definition = manager.definition(classname);
+    if (!definition || !definition->pointEntityDefinition)
+    {
+      continue;
+    }
+    std::erase_if(
+      recent, [&](const auto& other) { return kdl::ci::str_is_equal(other, classname); });
+    recent.insert(recent.begin(), definition->name);
+  }
+  if (recent.size() > MaxRecentClassnames)
+  {
+    recent.resize(MaxRecentClassnames);
+  }
+  if (recent != m_recentClassnames)
+  {
+    m_recentClassnames = std::move(recent);
+    m_view->setRecentClassnames(m_recentClassnames);
+    // Stored on the next turn of the event loop: a preference change notifies every
+    // panel at once, and this runs in the middle of the command that adds the nodes.
+    if (!std::exchange(m_recentClassnamesUnsaved, true))
+    {
+      QMetaObject::invokeMethod(
+        this,
+        [this] {
+          m_recentClassnamesUnsaved = false;
+          auto& prefs = PreferenceManager::instance();
+          prefs.set(
+            recentClassnamesPreference(m_document.map()),
+            kdl::str_join(m_recentClassnames, " "));
+          prefs.saveChanges();
+        },
+        Qt::QueuedConnection);
+    }
+  }
+}
+
 void EntityBrowser::connectObservers()
 {
+  m_notifierConnection += m_document.documentWasLoadedNotifier.connect([&]() {
+    applyFormatDefaults();
+    reload();
+  });
   m_notifierConnection +=
-    m_document.documentWasLoadedNotifier.connect([&]() { reload(); });
+    m_document.nodesWereAddedNotifier.connect(this, &EntityBrowser::nodesWereAdded);
+  m_notifierConnection +=
+    m_document.nodesWereRemovedNotifier.connect([&](const auto& nodes) {
+      // Bounded: deleting a large part of a map must not keep its addresses forever.
+      if (m_removedNodes.size() > 65536)
+      {
+        m_removedNodes.clear();
+      }
+      for (const auto* node : nodes)
+      {
+        visitNodes(
+          *node, [&](const mdl::Node& removed) { m_removedNodes.insert(&removed); });
+      }
+    });
   m_notifierConnection +=
     m_document.documentDidChangeNotifier.connect([&]() { reload(); });
   m_notifierConnection +=
@@ -145,7 +283,7 @@ void EntityBrowser::connectObservers()
   auto& prefs = PreferenceManager::instance();
   m_notifierConnection +=
     prefs.preferenceDidChangeNotifier.connect([&](const auto& path) {
-      if (path == pref(m_document.map().gameInfo().gamePathPreference))
+      if (path == m_document.map().gameInfo().gamePathPreference.path)
       {
         reload();
       }

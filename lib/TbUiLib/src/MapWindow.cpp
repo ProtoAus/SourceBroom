@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
@@ -110,6 +111,10 @@
 #include "ui/SignalDelayer.h"
 #include "ui/SourceBuild.h"
 #include "ui/SourceBuildDialog.h"
+#include "ui/SourceMaterialBrowser.h"
+#include "ui/SourcePropBrowser.h"
+#include "ui/SurfRampDialog.h"
+#include "ui/SurfRampTool.h"
 #include "ui/SourceToolsDialog.h"
 #include "ui/Splitter.h"
 #include "ui/SwitchableMapViewContainer.h"
@@ -123,6 +128,7 @@
 #include "kd/contracts.h"
 #include "kd/k.h"
 #include "kd/overload.h"
+#include "kd/path_utils.h"
 #include "kd/ranges/to.h"
 #include "kd/string_format.h"
 #include "kd/string_utils.h"
@@ -313,19 +319,25 @@ void MapWindow::updateTitle()
 {
   const auto& map = m_document->map();
   setWindowModified(map.modified());
+  // The game decides which content is mounted, so say which one this window uses.
+  const auto game = QString::fromStdString(map.gameInfo().gameConfig.name);
   if (map.isReadOnlyVmfPreview())
   {
     setWindowTitle(
-      tr("%1 - SourceBroom | READ ONLY compatibility preview | %2 solids not projected")
+      tr(
+        "%1 - %3 - SourceBroom | READ ONLY compatibility preview | %2 solids not "
+        "projected")
         .arg(pathAsQString(map.filename()))
-        .arg(qulonglong(map.vmfScene()->unprojectedSolidCount())));
+        .arg(qulonglong(map.vmfScene()->unprojectedSolidCount()))
+        .arg(game));
   }
   else
   {
     setWindowTitle((map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
-                      ? tr("%1[*] - SourceBroom alpha | VMF base-texture preview")
-                      : tr("%1[*] - SourceBroom alpha"))
-                     .arg(pathAsQString(map.filename())));
+                      ? tr("%1[*] - %2 - SourceBroom alpha | VMF base-texture preview")
+                      : tr("%1[*] - %2 - SourceBroom alpha"))
+                     .arg(pathAsQString(map.filename()))
+                     .arg(game));
   }
   setWindowFilePath(pathAsQPath(map.path()));
 }
@@ -480,9 +492,12 @@ void MapWindow::createGui()
 
   m_mapView->connectTopWidgets(m_inspector);
 
-  // Add widgets to splitters
+  // Displacement settings share the Shape row inside m_mapView; selecting a face
+  // must not insert another bar and resize the viewports.
   m_vSplitter->addWidget(m_mapView);
   m_vSplitter->addWidget(m_infoPanel);
+  // The console and issues panel can be dragged down out of the way entirely.
+  m_vSplitter->setCollapsible(1, true);
 
   m_hSplitter->addWidget(m_vSplitter);
   m_hSplitter->addWidget(m_inspector);
@@ -563,7 +578,7 @@ void MapWindow::createStatusBar()
 {
   m_statusBarLabel = new QLabel{};
   statusBar()->addWidget(m_statusBarLabel, 1);
-  statusBar()->addWidget(m_appController.updater().createUpdateIndicator());
+  statusBar()->addWidget(m_appController.updater().createUpdateIndicator(statusBar()));
 }
 
 namespace
@@ -1039,6 +1054,13 @@ bool MapWindow::saveDocument()
 {
   auto& map = m_document->map();
 
+  if (
+    map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+    && kdl::path_to_lower(map.path().extension()) != ".vmf")
+  {
+    // Recover old extensionless native saves explicitly; do not rename/delete them.
+    return saveDocumentAs();
+  }
   if (map.persistent())
   {
     const auto startTime = std::chrono::high_resolution_clock::now();
@@ -1069,6 +1091,7 @@ bool MapWindow::saveDocumentAs()
   auto& map = m_document->map();
 
   const auto unchangedCopy = map.isReadOnlyVmfPreview();
+  const auto nativeVmf = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
   auto defaultPath = map.persistent()
                        ? map.path()
                        : m_appController.environmentConfig().userDataFolderPath;
@@ -1077,21 +1100,36 @@ bool MapWindow::saveDocumentAs()
     defaultPath =
       defaultPath.parent_path() / (defaultPath.stem().string() + "-native-copy.vmf");
   }
-  const auto newFileName = QFileDialog::getSaveFileName(
+  else if (nativeVmf && map.persistent())
+  {
+    defaultPath.replace_extension(".vmf");
+  }
+  auto dialog = QFileDialog{
     this,
     unchangedCopy ? tr("Save unchanged native VMF copy (new file only)")
                   : tr("Save map file"),
     pathAsQPath(defaultPath),
-    map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF ? "Source VMF (*.vmf)"
-                                                             : "Map files (*.map)",
-    nullptr,
-    unchangedCopy ? QFileDialog::DontConfirmOverwrite : QFileDialog::Options{});
-  if (newFileName.isEmpty())
+    nativeVmf ? "Source VMF (*.vmf)" : "Map files (*.map)"};
+  dialog.setAcceptMode(QFileDialog::AcceptSave);
+  dialog.setFileMode(QFileDialog::AnyFile);
+  // A name filter alone does not append extensions on every Linux dialog backend.
+  // Let Qt confirm overwrite against the final, suffixed path.
+  dialog.setDefaultSuffix(nativeVmf ? "vmf" : "map");
+  dialog.setOption(QFileDialog::DontConfirmOverwrite, unchangedCopy);
+  if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty())
   {
     return false;
   }
 
-  const auto path = pathFromQString(newFileName);
+  const auto path = pathFromQString(dialog.selectedFiles().front());
+  if (nativeVmf && kdl::path_to_lower(path.extension()) != ".vmf")
+  {
+    QMessageBox::critical(
+      this,
+      tr("Save map file"),
+      tr("Native Source maps must use the .vmf extension. No file was written."));
+    return false;
+  }
 
   const auto startTime = std::chrono::high_resolution_clock::now();
   auto saved = unchangedCopy ? map.saveOriginalVmfCopy(path) : map.saveAs(path);
@@ -1330,6 +1368,14 @@ bool MapWindow::canReloadPortalFile() const
 
 void MapWindow::reloadMaterialCollections()
 {
+  if (m_document->map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    if (auto* browser = showSourceMaterialBrowser(m_appController, *m_document, this))
+    {
+      browser->refreshMountedCatalogue();
+    }
+    return;
+  }
   mdl::reloadMaterialCollections(m_document->map());
 }
 
@@ -1861,6 +1907,11 @@ bool MapWindow::canDoCsgConvexMerge() const
   const auto& toolBox = m_mapView->toolBox();
   const auto& map = m_document->map();
   const auto& selection = map.selection();
+  if (const auto* scene = map.vmfScene())
+  {
+    return !scene->isReadOnlyPreview() && !toolBox.anyModalToolActive()
+           && selection.hasOnlyBrushes() && selection.brushes.size() > 1;
+  }
 
   return (selection.hasBrushFaces() && selection.brushFaces.size() > 1)
          || (selection.hasOnlyBrushes() && selection.brushes.size() > 1)
@@ -1880,6 +1931,12 @@ void MapWindow::csgSubtract()
 bool MapWindow::canDoCsgSubtract() const
 {
   const auto& map = m_document->map();
+  if (
+    const auto* scene = map.vmfScene();
+    scene && (scene->isReadOnlyPreview() || m_mapView->toolBox().anyModalToolActive()))
+  {
+    return false;
+  }
   const auto& selection = map.selection();
   return selection.hasOnlyBrushes() && !selection.brushes.empty();
 }
@@ -1895,6 +1952,12 @@ void MapWindow::csgHollow()
 bool MapWindow::canDoCsgHollow() const
 {
   const auto& map = m_document->map();
+  if (
+    const auto* scene = map.vmfScene();
+    scene && (scene->isReadOnlyPreview() || m_mapView->toolBox().anyModalToolActive()))
+  {
+    return false;
+  }
   const auto& selection = map.selection();
   return selection.hasOnlyBrushes() && !selection.brushes.empty();
 }
@@ -1910,6 +1973,12 @@ void MapWindow::csgIntersect()
 bool MapWindow::canDoCsgIntersect() const
 {
   const auto& map = m_document->map();
+  if (
+    const auto* scene = map.vmfScene();
+    scene && (scene->isReadOnlyPreview() || m_mapView->toolBox().anyModalToolActive()))
+  {
+    return false;
+  }
   const auto& selection = map.selection();
   return selection.hasOnlyBrushes() && selection.brushes.size() > 1;
 }
@@ -2165,6 +2234,93 @@ bool MapWindow::currentViewMaximized() const
   return m_mapView->currentViewMaximized();
 }
 
+bool MapWindow::canBuildSurfRamp() const
+{
+  return m_surfRampDialog || toolBox().surfRampTool().canStart();
+}
+void MapWindow::showSurfRampBuilder()
+{
+  if (m_surfRampDialog)
+  {
+    m_surfRampDialog->show();
+    m_surfRampDialog->raise();
+    m_surfRampDialog->activateWindow();
+    return;
+  }
+  if (!toolBox().surfRampTool().canStart())
+  {
+    return;
+  }
+  toolBox().toggleSurfRampTool();
+  if (!toolBox().surfRampToolActive())
+  {
+    return;
+  }
+  auto* dialog = new SurfRampDialog{*m_document, toolBox().surfRampTool(), this};
+  m_surfRampDialog = dialog;
+  connect(dialog, &QDialog::finished, this, [this, dialog] {
+    if (m_surfRampDialog != dialog)
+    {
+      return;
+    }
+    // A QPointer tracks destruction, not completion. Retire this session before
+    // deactivation queues callbacks, so immediate reopen gets a fresh popup.
+    m_surfRampDialog.clear();
+    if (toolBox().surfRampToolActive())
+    {
+      toolBox().toggleSurfRampTool();
+    }
+  });
+  dialog->show();
+  dialog->raise();
+  dialog->activateWindow();
+}
+
+bool MapWindow::canBrowseSourceMaterials() const
+{
+  return m_document->map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+}
+
+void MapWindow::browseSourceMaterials()
+{
+  showSourceMaterialBrowser(m_appController, *m_document, this);
+}
+
+void MapWindow::browseSourceProps()
+{
+  auto* browser = showSourcePropBrowser(
+    m_appController,
+    *m_document,
+    this,
+    [this](const vm::bbox3d& bounds) -> std::optional<vm::vec3d> {
+      if (const auto* view = currentMapViewBase())
+      {
+        return view->computePointEntityPosition(bounds);
+      }
+      return std::nullopt;
+    },
+    [this](const vm::bbox3d& bounds) -> std::optional<SourcePropGroundPlacement> {
+      const auto* view = currentMapViewBase();
+      if (!view)
+        return std::nullopt;
+      auto candidate = view->querySourcePropGround(bounds);
+      if (!candidate)
+        return std::nullopt;
+      const auto liveView = QPointer<const MapViewBase>{view};
+      const auto generation = m_document->mapGeneration();
+      const auto validate = std::move(candidate->revalidate);
+      candidate->revalidate = [this, liveView, generation, validate] {
+        return liveView && currentMapViewBase() == liveView.data()
+               && m_document->mapGeneration() == generation && validate && validate();
+      };
+      return candidate;
+    });
+  if (browser)
+  {
+    browser->requestReadSelection();
+  }
+}
+
 bool MapWindow::canInspectSourceTools() const
 {
   const auto& map = m_document->map();
@@ -2232,8 +2388,11 @@ void MapWindow::showCompileDialog()
   {
     if (saveDocument())
     {
-      auto* dialog =
-        showSourceBuildDialog(this, pathAsQString(m_document->map().path()), false);
+      auto* dialog = showSourceBuildDialog(
+        this,
+        pathAsQString(m_document->map().path()),
+        false,
+        pathAsQPath(m_document->map().gamePath()));
       connect(
         dialog,
         &SourceBuildDialog::navigateToPosition,
@@ -2663,7 +2822,11 @@ void MapWindow::changeEvent(QEvent*)
 
 void MapWindow::closeEvent(QCloseEvent* event)
 {
-  if (!closeCompileDialog() || !confirmOrDiscardChanges())
+  // Loading may pump events while reusing this window's document. Even an OS
+  // close must not destroy it (or its logger) underneath a joined worker.
+  if (
+    m_appController.isOpeningDocument() || !closeCompileDialog()
+    || !confirmOrDiscardChanges())
   {
     event->ignore();
     return;

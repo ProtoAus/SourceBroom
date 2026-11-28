@@ -38,6 +38,7 @@ TEST_CASE("VboManager")
 
   SECTION("initial state")
   {
+    CHECK_FALSE(vboManager.hasPendingDestruction());
     CHECK(vboManager.peakVboCount() == 0u);
     CHECK(vboManager.currentVboCount() == 0u);
     CHECK(vboManager.currentVboSize() == 0u);
@@ -91,6 +92,7 @@ TEST_CASE("VboManager")
     vboManager.destroyVbo(std::move(vbo1));
     vboManager.destroyVbo(std::move(vbo2));
 
+    REQUIRE(vboManager.hasPendingDestruction());
     auto deletedIds = std::vector<GLuint>{};
     gl.onDeleteBuffers = [&](const GLsizei n, const GLuint* buffers) {
       REQUIRE(n == 1);
@@ -99,6 +101,7 @@ TEST_CASE("VboManager")
 
     vboManager.destroyPendingVbos(gl);
     CHECK(deletedIds.size() == 2u);
+    CHECK_FALSE(vboManager.hasPendingDestruction());
 
     // a second call has nothing left to free
     vboManager.destroyPendingVbos(gl);

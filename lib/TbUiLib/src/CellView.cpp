@@ -85,7 +85,7 @@ void CellView::reloadLayout()
 
 void CellView::validate()
 {
-  if (!m_valid)
+  if (!m_valid || !doLayoutIsCurrent())
   {
     reloadLayout();
   }
@@ -124,11 +124,22 @@ void CellView::clear()
 
 void CellView::resizeEvent(QResizeEvent* event)
 {
-  validate();
+  // A hidden view (e.g. an inactive inspector page) builds its layout when it is first
+  // shown or used instead: building a large material catalogue's layout during window
+  // construction made opening a map slow. setWidth only marks the geometry dirty.
+  const auto hidden = !isVisible();
+  if (!hidden)
+  {
+    validate();
+  }
   m_layout.setWidth(float(size().width()));
   updateScrollBar();
 
+  // QOpenGLWidget paints synchronously on resize, even while hidden; showing the view
+  // repaints it anyway.
+  m_skipHiddenResizePaint = hidden;
   RenderView::resizeEvent(event);
+  m_skipHiddenResizePaint = false;
 }
 
 void CellView::scrollToCellInternal(const Cell& cell)
@@ -351,6 +362,10 @@ QRect CellView::visibleRect() const
 
 void CellView::renderContents(gl::Gl& gl)
 {
+  if (m_skipHiddenResizePaint)
+  {
+    return;
+  }
   validate();
   if (!m_layoutInitialized)
   {
@@ -547,6 +562,11 @@ void CellView::renderTitleStrings(gl::Gl& gl, float y, float height)
       font.deactivate(gl);
     }
   }
+}
+
+bool CellView::doLayoutIsCurrent() const
+{
+  return true;
 }
 
 void CellView::doClear() {}

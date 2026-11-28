@@ -19,8 +19,11 @@
 
 #include "ui/CrashDialog.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QLabel>
 #include <QPushButton>
 #include <QUrl>
@@ -50,14 +53,16 @@ void CrashDialog::createGui(
   const std::filesystem::path& mapPath,
   const std::filesystem::path& logPath)
 {
-  setWindowTitle(tr("Crash"));
+  setWindowTitle(tr("SourceBroom — crash report"));
 
   auto* header = new DialogHeader{"Crash Report"};
 
-  auto* text1 = new QLabel{
-    tr("TrenchBroom has crashed, but was able to save a crash report,"
-       "a log file and the current state of the map to the following locations.\n\n"
-       "Please create an issue report and upload all three files.")};
+  auto* text1 = new QLabel{tr(
+    "SourceBroom stopped unexpectedly. Diagnostic files were saved locally below; "
+    "a recovery map is listed only if recovery succeeded.\n\n"
+    "Nothing is uploaded automatically. Copy/review the report, then open a bug "
+    "report if you wish. Logs and recovery maps can contain private paths or map "
+    "content: attach them only after reviewing them.")};
   text1->setWordWrap(true);
 
   auto* reasonText = new QLabel{QString::fromStdString(reason)};
@@ -86,11 +91,28 @@ void CrashDialog::createGui(
 
   auto* buttonBox = new QDialogButtonBox{};
   buttonBox->addButton(QDialogButtonBox::Close);
-  auto* reportButton = buttonBox->addButton(tr("Report"), QDialogButtonBox::AcceptRole);
+  auto* copyButton =
+    buttonBox->addButton(tr("Copy report"), QDialogButtonBox::ActionRole);
+  auto* folderButton =
+    buttonBox->addButton(tr("Open report folder"), QDialogButtonBox::ActionRole);
+  auto* reportButton =
+    buttonBox->addButton(tr("Open bug report…"), QDialogButtonBox::ActionRole);
+  connect(copyButton, &QAbstractButton::clicked, this, [reason, reportPath]() {
+    auto file = QFile{pathAsQString(reportPath)};
+    auto report = QString::fromStdString(reason);
+    if (file.open(QIODevice::ReadOnly))
+    {
+      report = QString::fromUtf8(file.readAll());
+    }
+    QApplication::clipboard()->setText(report);
+  });
+  connect(folderButton, &QAbstractButton::clicked, this, [reportPath]() {
+    QDesktopServices::openUrl(
+      QUrl::fromLocalFile(pathAsQString(reportPath.parent_path())));
+  });
 
   connect(reportButton, &QAbstractButton::clicked, this, []() {
-    QDesktopServices::openUrl(
-      QUrl{"https://github.com/TrenchBroom/TrenchBroom/issues/new"});
+    QDesktopServices::openUrl(QUrl{"https://github.com/ProtoAus/SourceBroom/issues/new"});
   });
   connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 

@@ -24,9 +24,12 @@
 #include "gl/MaterialCollection.h"
 
 #include "kd/const_overload.h"
+#include "kd/contracts.h"
 #include "kd/ranges/to.h"
 #include "kd/string_format.h"
 
+#include <atomic>
+#include <limits>
 #include <ranges>
 #include <string>
 #include <unordered_set>
@@ -35,8 +38,24 @@
 namespace tb::gl
 {
 
+namespace
+{
+
+// Process-wide, so distinct managers never publish the same revision. A view that
+// recorded a revision can then detect a replaced manager allocated at the same address.
+uint64_t nextCatalogueRevision()
+{
+  static auto counter = std::atomic<uint64_t>{0};
+  const auto revision = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+  contract_assert(revision < std::numeric_limits<uint64_t>::max());
+  return revision;
+}
+
+} // namespace
+
 MaterialManager::MaterialManager(Logger& logger)
   : m_logger{logger}
+  , m_catalogueRevision{nextCatalogueRevision()}
 {
 }
 
@@ -44,6 +63,7 @@ MaterialManager::~MaterialManager() = default;
 
 void MaterialManager::setMaterialCollections(std::vector<MaterialCollection> collections)
 {
+  m_catalogueRevision = nextCatalogueRevision();
   for (auto& collection : collections)
   {
     addMaterialCollection(std::move(collection));
@@ -53,9 +73,11 @@ void MaterialManager::setMaterialCollections(std::vector<MaterialCollection> col
 
 void MaterialManager::clear()
 {
+  m_catalogueRevision = nextCatalogueRevision();
   m_collections.clear();
   m_materialsByName.clear();
   m_materials.clear();
+  m_materialsByTextureResource.clear();
 
   // Remove logging because it might fail when the document is already destroyed.
 }
@@ -74,13 +96,20 @@ Material* MaterialManager::material(const std::string& name)
 const std::vector<const Material*> MaterialManager::findMaterialsByTextureResourceId(
   const std::vector<ResourceId>& textureResourceIds) const
 {
+  // Repeated ids must not repeat a material.
   const auto resourceIdSet =
     std::unordered_set<ResourceId>{textureResourceIds.begin(), textureResourceIds.end()};
 
-  return m_materials | std::views::filter([&](const auto* material) {
-           return resourceIdSet.count(material->textureResource().id()) > 0;
-         })
-         | kdl::ranges::to<std::vector>();
+  auto result = std::vector<const Material*>{};
+  for (const auto& id : resourceIdSet)
+  {
+    const auto [first, last] = m_materialsByTextureResource.equal_range(id);
+    for (auto it = first; it != last; ++it)
+    {
+      result.push_back(it->second);
+    }
+  }
+  return result;
 }
 
 const std::vector<const Material*>& MaterialManager::materials() const
@@ -91,6 +120,11 @@ const std::vector<const Material*>& MaterialManager::materials() const
 const std::vector<MaterialCollection>& MaterialManager::collections() const
 {
   return m_collections;
+}
+
+uint64_t MaterialManager::catalogueRevision() const
+{
+  return m_catalogueRevision;
 }
 
 void MaterialManager::addMaterialCollection(MaterialCollection collection)
@@ -128,5 +162,12 @@ void MaterialManager::updateMaterials()
     m_materialsByName | std::views::values
     | std::views::transform([](auto* t) { return const_cast<const Material*>(t); })
     | kdl::ranges::to<std::vector>();
+
+  m_materialsByTextureResource.clear();
+  m_materialsByTextureResource.reserve(m_materials.size());
+  for (const auto* material : m_materials)
+  {
+    m_materialsByTextureResource.emplace(material->textureResource().id(), material);
+  }
 }
 } // namespace tb::gl

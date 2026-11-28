@@ -16,7 +16,7 @@ namespace
 {
 [[noreturn]] void refuse(const char* message)
 {
-  throw std::runtime_error(std::string{"Source static prop: "} + message);
+  throw std::runtime_error(std::string{"Source model: "} + message);
 }
 void require(bool condition, const char* message)
 {
@@ -45,6 +45,28 @@ struct Bytes
     require(
       offset <= bytes.size() && count <= (bytes.size() - offset) / stride,
       "truncated file or invalid table range");
+  }
+  // Display metadata only. Invalid names fall back without relaxing table guards.
+  std::string displayName(size_t p, size_t limit) const
+  {
+    if (p >= bytes.size())
+    {
+      return {};
+    }
+    const auto text = bytes.substr(p, std::min(limit, bytes.size() - p));
+    const auto end = text.find('\0');
+    if (end == std::string_view::npos)
+    {
+      return {};
+    }
+    for (const auto c : text.substr(0, end))
+    {
+      if (static_cast<unsigned char>(c) < 32 || static_cast<unsigned char>(c) > 126)
+      {
+        return {};
+      }
+    }
+    return std::string{text.substr(0, end)};
   }
   uint32_t u32(size_t p) const
   {
@@ -97,9 +119,21 @@ struct Bytes
     const auto value = std::bit_cast<float>(u32(p));
     require(
       std::isfinite(value) && std::abs(value) <= 10'000'000.0f,
-      "nonfinite or excessive vertex/UV");
+      "nonfinite or excessive vertex position");
     return value;
   }
+  // Shipped models occasionally carry garbage in the normal or texture coordinate of a
+  // single vertex (e.g. CS:S chair_office). Unlike a position that cannot distort the
+  // shape, so it reads as 0 instead of refusing the whole model.
+  float attribute(size_t p) const
+  {
+    const auto value = std::bit_cast<float>(u32(p));
+    return std::isfinite(value) && std::abs(value) <= 10'000'000.0f ? value : 0.0f;
+  }
+  // Lower-case, forward-slash material path. One leading separator is dropped like the
+  // engine does. A name that cannot be a relative path (drive/stream colon, traversal,
+  // e.g. Black Mesa's "houndeye:houndeye1") reads as empty, so only that material falls
+  // back instead of refusing the model; the engine cannot load it either.
   std::string text(size_t p) const
   {
     range(p, 1);
@@ -108,14 +142,22 @@ struct Bytes
     require(end != std::string_view::npos && end <= 1024, "invalid material string");
     auto s = std::string{bounded.substr(0, end)};
     std::replace(s.begin(), s.end(), '\\', '/');
-    require(
-      s.find(':') == std::string::npos && (s.empty() || s.front() != '/'),
-      "absolute material path");
+    if (!s.empty() && s.front() == '/')
+    {
+      s.erase(0, 1);
+    }
+    if (s.find(':') != std::string::npos || (!s.empty() && s.front() == '/'))
+    {
+      return {};
+    }
     size_t start = 0;
     while (start < s.size())
     {
       const auto next = s.find('/', start);
-      require(s.substr(start, next - start) != "..", "material path traversal");
+      if (s.substr(start, next - start) == "..")
+      {
+        return {};
+      }
       if (next == std::string::npos)
       {
         break;
@@ -132,11 +174,17 @@ struct Bytes
     return s;
   }
 };
-} // namespace
-
-SourceModelGeometry readSourceModel(
-  std::string_view mdlBytes, std::string_view vvdBytes, std::string_view vtxBytes)
+// The strip group and strip records of a VTX file are 25 and 27 bytes long, or, in
+// files of the Portal 2 branch, 33 and 35: two topology fields follow each. Nothing in
+// the file says which, so readSourceModel tries the classic sizes first.
+SourceModelGeometry readWithLayout(
+  std::string_view mdlBytes,
+  std::string_view vvdBytes,
+  std::string_view vtxBytes,
+  const bool topologyFields)
 {
+  const auto groupSize = size_t{topologyFields ? 33u : 25u};
+  const auto stripSize = size_t{topologyFields ? 35u : 27u};
   const auto mdl = Bytes{mdlBytes}, vvd = Bytes{vvdBytes}, vtx = Bytes{vtxBytes};
   mdl.range(0, 408);
   vvd.range(0, 64);
@@ -144,13 +192,16 @@ SourceModelGeometry readSourceModel(
   require(mdl.u32(0) == 0x54534449, "expected IDST MDL");
   const auto version = mdl.u32(4);
   require(
-    version == 44 || version == 48 || version == 49,
-    "unsupported MDL version (expected 44/48/49)");
+    version >= 44 && version <= 49,
+    "unsupported MDL version (expected 44-49)");
   require(mdl.number(76) == mdlBytes.size(), "MDL declared length mismatch");
-  require((mdl.u32(152) & 0x10) != 0, "animated/non-static MDL is unsupported");
-  require(
-    (mdl.u32(152) & ((1u << 19) | (1u << 26))) == 0,
-    "subdivision/extra vertex data variant is unsupported");
+  // VVD positions are model-space reference-pose vertices, so animated models preview
+  // in their bind pose without evaluating bones or sequences.
+  const auto staticProp = (mdl.u32(152) & 0x10) != 0;
+  // Subdivision surfaces index quads through the topology fields. Extra vertex data
+  // (bit 26, CS:GO's second UV set) is appended after the tangents and leaves the
+  // vertex table read here unchanged, so those models preview normally.
+  require((mdl.u32(152) & (1u << 19)) == 0, "subdivision surface variant is unsupported");
   require(vvd.u32(0) == 0x56534449 && vvd.u32(4) == 4, "unsupported VVD magic/version");
   require(vtx.u32(0) == 7, "unsupported VTX version (expected 7)");
   require(
@@ -201,6 +252,7 @@ SourceModelGeometry readSourceModel(
     require(order.size() == vertexCount, "incomplete LOD0 fixups");
   }
   auto out = SourceModelGeometry{};
+  out.staticProp = staticProp;
   out.min.fill(std::numeric_limits<float>::max());
   out.max.fill(std::numeric_limits<float>::lowest());
   out.vertices.reserve(vertexCount);
@@ -211,11 +263,11 @@ SourceModelGeometry readSourceModel(
     for (size_t j = 0; j < 3; ++j)
     {
       vertex.position[j] = vvd.real(p + 16 + 4 * j);
-      vertex.normal[j] = vvd.real(p + 28 + 4 * j);
+      vertex.normal[j] = vvd.attribute(p + 28 + 4 * j);
     }
     for (size_t j = 0; j < 2; ++j)
     {
-      vertex.uv[j] = vvd.real(p + 40 + 4 * j);
+      vertex.uv[j] = vvd.attribute(p + 40 + 4 * j);
     }
     out.vertices.push_back(vertex);
   }
@@ -226,8 +278,9 @@ SourceModelGeometry readSourceModel(
   for (size_t i = 0; i < textureCount; ++i)
   {
     const auto t = textures + 64 * i;
-    names.push_back(mdl.text(mdl.relative(t, t)));
-    require(!names.back().empty(), "empty material name");
+    const auto nameOffset = mdl.relative(t, t);
+    require(mdl.u8(nameOffset) != 0, "empty material name");
+    names.push_back(mdl.text(nameOffset));
   }
   const auto directories = mdl.table(0, 212, 216, 4, 256);
   for (size_t i = 0; i < mdl.number(212, 256); ++i)
@@ -279,6 +332,11 @@ SourceModelGeometry readSourceModel(
     const auto xmodels = vtx.table(xb, xb, xb + 4, 8);
     work(modelCount);
     out.bodyParts.push_back({static_cast<uint32_t>(base), {}});
+    const auto nameOffset = mdl.u32(body);
+    if (nameOffset > 0 && nameOffset < mdl.bytes.size() - body)
+    {
+      out.bodyParts.back().name = mdl.displayName(body + nameOffset, 256);
+    }
     for (size_t m = 0; m < modelCount; ++m)
     {
       const auto model = models + 148 * m, xm = xmodels + 8 * m;
@@ -309,7 +367,8 @@ SourceModelGeometry readSourceModel(
       for (size_t h = 0; h < meshCount; ++h)
       {
         const auto mesh = meshes + 116 * h, xmesh = xmeshes + 9 * h;
-        require(vtx.u8(xmesh + 8) == 0, "unsupported teeth/eyes VTX mesh");
+        const auto meshFlags = vtx.u8(xmesh + 8);
+        require((meshFlags & ~3u) == 0, "unsupported VTX mesh flags");
         const auto material = mdl.number(mesh, refs - 1);
         const auto meshVertices = mdl.number(mesh + 8, modelVertices);
         const auto meshFirst = mdl.number(mesh + 12, modelVertices);
@@ -319,7 +378,13 @@ SourceModelGeometry readSourceModel(
           require(!usedMeshVertices[i], "overlapping mesh vertex ranges");
           usedMeshVertices[i] = true;
         }
-        require(mdl.number(mesh + 16) == 0, "flex mesh is unsupported");
+        // Flexes only displace vertices at runtime; their base positions are the neutral
+        // face. Eyeballs need the eye shader's projected UVs, so a preview omits them.
+        mdl.number(mesh + 16);
+        if (meshFlags & 2u)
+        {
+          continue;
+        }
         require(families <= MaxRecords - totalMaterialSlots, "skin resource limit");
         totalMaterialSlots += families;
         auto result = SourceModelMesh{};
@@ -329,18 +394,21 @@ SourceModelGeometry readSourceModel(
         {
           result.materials.push_back(names[mdl.u16(skins + 2 * (f * refs + material))]);
         }
-        const auto groups = vtx.table(xmesh, xmesh, xmesh + 4, 25);
+        const auto groups = vtx.table(xmesh, xmesh, xmesh + 4, groupSize);
         const auto groupCount = vtx.number(xmesh, MaxRecords);
         work(groupCount);
         for (size_t g = 0; g < groupCount; ++g)
         {
-          const auto group = groups + 25 * g;
-          require((vtx.u8(group + 24) & ~2u) == 0, "unsupported VTX strip group variant");
+          const auto group = groups + groupSize * g;
+          // Flexed, hardware-skinned, delta-flexed and suppress-morph groups all index
+          // ordinary mesh vertices.
+          require(
+            (vtx.u8(group + 24) & ~0x0fu) == 0, "unsupported VTX strip group variant");
           const auto verts = vtx.table(group, group, group + 4, 9, MaxVertices);
           const auto nverts = vtx.number(group, MaxVertices);
           const auto indices = vtx.table(group, group + 8, group + 12, 2, MaxIndices);
           const auto nindices = vtx.number(group + 8, MaxIndices);
-          const auto strips = vtx.table(group, group + 16, group + 20, 27);
+          const auto strips = vtx.table(group, group + 16, group + 20, stripSize);
           const auto nstrips = vtx.number(group + 16, MaxRecords);
           work(nstrips);
           auto index = [&](
@@ -357,18 +425,21 @@ SourceModelGeometry readSourceModel(
           };
           for (size_t s = 0; s < nstrips; ++s)
           {
-            const auto strip = strips + 27 * s;
+            const auto strip = strips + stripSize * s;
             const auto count = vtx.number(strip, nindices),
                        first = vtx.number(strip + 4, nindices);
             require(count <= nindices - first && count >= 3, "invalid strip index range");
             const auto nv = vtx.number(strip + 8, nverts),
                        fv = vtx.number(strip + 12, nverts);
             require(nv <= nverts - fv, "invalid strip vertex range");
+            // Bit 0 marks a triangle list and bit 1 a strip. Left 4 Dead models
+            // write no bit at all for their plain lists.
             const auto flags = vtx.u8(strip + 18);
-            require(flags == 1 || flags == 2, "unsupported VTX primitive flags");
-            require(flags != 1 || count % 3 == 0, "incomplete triangle list");
+            require(flags <= 2, "unsupported VTX primitive flags");
+            const auto list = flags != 2;
+            require(!list || count % 3 == 0, "incomplete triangle list");
             vtx.table(strip, strip + 19, strip + 23, 8);
-            const auto expanded = flags == 1 ? count : (count - 2) * 3;
+            const auto expanded = list ? count : (count - 2) * 3;
             require(expanded <= MaxIndices - totalIndices, "triangle resource limit");
             totalIndices += expanded;
             auto emit = [&](size_t a, size_t b, size_t c) {
@@ -382,7 +453,7 @@ SourceModelGeometry readSourceModel(
               }
             };
             // VTX winding is already clockwise, as required by the renderer.
-            if (flags == 1)
+            if (list)
             {
               for (size_t i = 0; i < count; i += 3)
               {
@@ -410,11 +481,12 @@ SourceModelGeometry readSourceModel(
           out.meshes.push_back(std::move(result));
         }
       }
+      variant.name = mdl.displayName(model, 64);
       variant.meshCount = out.meshes.size() - variant.firstMesh;
       out.bodyParts.back().models.push_back(variant);
     }
   }
-  require(!out.meshes.empty(), "no nondegenerate static-prop triangles");
+  require(!out.meshes.empty(), "no nondegenerate triangles");
   for (const auto& mesh : out.meshes)
   {
     for (const auto i : mesh.indices)
@@ -427,5 +499,74 @@ SourceModelGeometry readSourceModel(
     }
   }
   return out;
+}
+} // namespace
+
+SourceModelGeometryKind classifySourceModelGeometry(const std::string_view bytes)
+{
+  try
+  {
+    const auto mdl = Bytes{bytes};
+    mdl.range(0, 408);
+    require(mdl.u32(0) == 0x54534449, "expected IDST MDL");
+    require(mdl.u32(4) >= 44 && mdl.u32(4) <= 49, "unsupported MDL version");
+    require(mdl.number(76) == bytes.size(), "MDL declared length mismatch");
+    const auto bodies = mdl.number(232, MaxRecords);
+    const auto bodyTable = mdl.table(0, 232, 236, 16);
+    auto records = bodies;
+    for (size_t b = 0; b < bodies; ++b)
+    {
+      const auto body = bodyTable + b * 16;
+      const auto models = mdl.number(body + 4, MaxRecords);
+      require(models > 0 && models <= MaxRecords - records, "invalid model count");
+      const auto base = mdl.number(body + 8);
+      require(models == 1 || base > 0, "invalid body base");
+      records += models;
+      const auto modelTable = mdl.table(body, body + 4, body + 12, 148);
+      for (size_t m = 0; m < models; ++m)
+      {
+        const auto model = modelTable + m * 148;
+        const auto meshes = mdl.number(model + 72, MaxRecords);
+        const auto vertices = mdl.number(model + 80, MaxVertices);
+        mdl.table(model, model + 72, model + 76, 116);
+        require((meshes == 0) == (vertices == 0), "inconsistent blank model");
+        if (meshes > 0)
+        {
+          return SourceModelGeometryKind::Renderable;
+        }
+      }
+    }
+    return SourceModelGeometryKind::Empty;
+  }
+  catch (const std::exception&)
+  {
+    return SourceModelGeometryKind::Unknown;
+  }
+}
+
+SourceModelGeometry readSourceModel(
+  std::string_view mdlBytes, std::string_view vvdBytes, std::string_view vtxBytes)
+{
+  try
+  {
+    return readWithLayout(mdlBytes, vvdBytes, vtxBytes, false);
+  }
+  catch (const std::exception&)
+  {
+    // Only MDL version 49 has the longer records. A second record read at the wrong
+    // size fails the range checks above, which is what brings such a file here.
+    if (mdlBytes.size() >= 8 && Bytes{mdlBytes}.u32(4) == 49)
+    {
+      try
+      {
+        return readWithLayout(mdlBytes, vvdBytes, vtxBytes, true);
+      }
+      catch (const std::exception&)
+      {
+        // Report the refusal of the documented layout.
+      }
+    }
+    throw;
+  }
 }
 } // namespace tb::mdl

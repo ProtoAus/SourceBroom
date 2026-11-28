@@ -197,6 +197,7 @@ public:
     GLsizei imageSize,
     const GLvoid* data) override;
 
+  GLfloat maxTextureAnisotropy() override;
   void texParameterf(GLenum target, GLenum pname, GLfloat param) override;
   void texParameteri(GLenum target, GLenum pname, GLint param) override;
 

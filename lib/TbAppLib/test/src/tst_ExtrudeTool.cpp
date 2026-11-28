@@ -19,6 +19,7 @@
  */
 
 #include "Matchers.h"
+#include "fs/TestEnvironment.h"
 #include "gl/Camera.h"
 #include "gl/OrthographicCamera.h"
 #include "gl/PerspectiveCamera.h"
@@ -39,6 +40,7 @@
 #include "mdl/NodeQueries.h"
 #include "mdl/PickResult.h"
 #include "mdl/TestUtils.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/ExtrudeTool.h"
 #include "ui/MapDocument.h"
@@ -121,6 +123,99 @@ mdl::PickResult performPick(mdl::Map& map, ExtrudeTool& tool, const vm::ray3d& p
 }
 
 } // namespace
+
+TEST_CASE(
+  "Native extrusion supports Ctrl Shift split and retains refusal safety",
+  "[NativeExtrudeSafety]")
+{
+  const auto mode = GENERATE(0, 1, 2); // resize, split, stamp
+  const auto split = mode == 1;
+  const auto inward = GENERATE(false, true);
+  const auto preview = GENERATE(false, true);
+  CAPTURE(mode, inward, preview);
+  auto bytes = std::string{"world { id 1 classname worldspawn "};
+  for (auto box = 0; box < 2; ++box)
+  {
+    const auto x = box * 64;
+    const auto point = [](int a, int b, int c) {
+      return "(" + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(c)
+             + ")";
+    };
+    const auto planes = std::array<std::string, 6>{
+      point(x, 0, 0) + point(x, 64, 0) + point(x, 0, 64),
+      point(x + 64, 0, 0) + point(x + 64, 0, 64) + point(x + 64, 64, 0),
+      point(x, 0, 0) + point(x, 0, 64) + point(x + 64, 0, 0),
+      point(x, 64, 0) + point(x + 64, 64, 0) + point(x, 64, 64),
+      point(x, 0, 0) + point(x + 64, 0, 0) + point(x, 64, 0),
+      point(x, 0, 64) + point(x, 64, 64) + point(x + 64, 0, 64)};
+    bytes += "solid { id " + std::to_string(2 + box * 10) + " ";
+    for (auto i = size_t{0}; i < planes.size(); ++i)
+    {
+      bytes += "side { id " + std::to_string(3 + box * 10 + int(i)) + " plane \""
+               + planes[i] + "\" material synthetic/grid uaxis \"[1 0 0 0] 0.25\" "
+                 "vaxis \"[0 -1 0 0] 0.25\" rotation 0 } ";
+    }
+    bytes += "} ";
+  }
+  bytes += "}";
+  auto env = fs::TestEnvironment{};
+  env.createFile("two.vmf", bytes);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(
+    env.dir() / "two.vmf",
+    {.mapFormat = mdl::MapFormat::SourceVMF,
+     .worldBounds = vm::bbox3d{4096},
+     .readOnlyVmfPreview = preview});
+  auto& map = document.map();
+  auto nodes = mdl::filterBrushNodes(map.worldNode().defaultLayer()->children());
+  REQUIRE(nodes.size() == 2);
+  mdl::selectNodes(map, {nodes[0], nodes[1]});
+  auto handles = std::vector<ExtrudeDragHandle>{};
+  for (auto* node : nodes)
+  {
+    const auto top = node->brush().findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(top);
+    handles.emplace_back(mdl::BrushFaceHandle{*node, *top});
+  }
+  auto tool = ExtrudeTool{document};
+  auto state = ExtrudeDragState{
+    handles, ExtrudeTool::getDragFaces(handles), split, vm::vec3d{0, 0, 0}};
+  if (mode == 2)
+  {
+    tool.beginStamp();
+    CHECK(
+      tool.stamp(vm::vec3d{0, 0, inward ? -16.0 : 16.0}, state) == (!preview && !inward));
+  }
+  else
+  {
+    tool.beginExtrude();
+    REQUIRE(tool.extrude(vm::vec3d{0, 0, inward ? -16.0 : 16.0}, state));
+  }
+  if (preview || (mode == 2 && inward))
+  {
+    CHECK(state.totalDelta == vm::vec3d{0, 0, 0});
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+    CHECK(map.selection().brushes.size() == 2);
+    if (mode == 2 && inward)
+    {
+      // Inward stamping refuses before rollback; original handles remain live.
+      CHECK(state.currentDragFaces == ExtrudeTool::getDragFaces(handles));
+    }
+    else
+    {
+      // Refusal must never publish handles to candidates deleted by addNodes.
+      CHECK(state.currentDragFaces.empty());
+    }
+  }
+  else
+  {
+    CHECK(state.totalDelta.z() == (inward ? -16 : 16));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) != bytes);
+  }
+  tool.cancel();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == bytes);
+  CHECK(map.selection().brushes.size() == 2);
+}
 
 TEST_CASE("ExtrudeTool")
 {
@@ -726,10 +821,11 @@ TEST_CASE("ExtrudeTool")
 
         CHECK_THAT(
           bounds,
-          UnorderedRangeEquals(std::vector<vm::bbox3d>{
-            {{-32, 144, 16}, {-16, 192, 32}},
-            {{-32, 192, 16}, {-16, 224, 32}},
-          }));
+          UnorderedRangeEquals(
+            std::vector<vm::bbox3d>{
+              {{-32, 144, 16}, {-16, 192, 32}},
+              {{-32, 192, 16}, {-16, 224, 32}},
+            }));
       }
 
       SECTION("check 2 resulting func_detail brushes")
@@ -741,10 +837,11 @@ TEST_CASE("ExtrudeTool")
 
         CHECK_THAT(
           bounds,
-          UnorderedRangeEquals(std::vector<vm::bbox3d>{
-            {{-16, 176, 16}, {16, 192, 32}},
-            {{-16, 192, 16}, {16, 224, 32}},
-          }));
+          UnorderedRangeEquals(
+            std::vector<vm::bbox3d>{
+              {{-16, 176, 16}, {16, 192, 32}},
+              {{-16, 192, 16}, {16, 224, 32}},
+            }));
       }
 
       CHECK_THAT(
@@ -776,10 +873,11 @@ TEST_CASE("ExtrudeTool")
 
         CHECK_THAT(
           bounds,
-          UnorderedRangeEquals(std::vector<vm::bbox3d>{
-            {{-32, 144, 16}, {-16, 176, 32}},
-            {{-32, 176, 16}, {-16, 224, 32}},
-          }));
+          UnorderedRangeEquals(
+            std::vector<vm::bbox3d>{
+              {{-32, 144, 16}, {-16, 176, 32}},
+              {{-32, 176, 16}, {-16, 224, 32}},
+            }));
       }
 
       SECTION("check 1 resulting func_detail brush")
@@ -817,9 +915,10 @@ TEST_CASE("ExtrudeTool")
 
         CHECK_THAT(
           bounds,
-          UnorderedRangeEquals(std::vector<vm::bbox3d>{
-            {{-32, 144, 16}, {-16, 192, 32}},
-          }));
+          UnorderedRangeEquals(
+            std::vector<vm::bbox3d>{
+              {{-32, 144, 16}, {-16, 192, 32}},
+            }));
       }
 
       SECTION("check 1 resulting func_detail brush")
@@ -857,9 +956,10 @@ TEST_CASE("ExtrudeTool")
 
         CHECK_THAT(
           bounds,
-          UnorderedEquals(std::vector<vm::bbox3d>{
-            {{-32, 224, 16}, {-16, 240, 32}},
-          }));
+          UnorderedEquals(
+            std::vector<vm::bbox3d>{
+              {{-32, 224, 16}, {-16, 240, 32}},
+            }));
       }
 
       SECTION("check 1 resulting func_detail brush")
@@ -1074,10 +1174,11 @@ TEST_CASE("ExtrudeTool")
       | std::views::transform([](const auto* node) { return node->logicalBounds(); });
     CHECK_THAT(
       bounds,
-      UnorderedRangeEquals(std::vector<vm::bbox3d>{
-        {{-16, -16, 16}, {0, 16, 24}},
-        {{0, -16, 16}, {16, 16, 24}},
-      }));
+      UnorderedRangeEquals(
+        std::vector<vm::bbox3d>{
+          {{-16, -16, 16}, {0, 16, 24}},
+          {{0, -16, 16}, {16, 16, 24}},
+        }));
   }
 
   SECTION("slide")

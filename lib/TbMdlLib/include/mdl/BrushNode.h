@@ -75,6 +75,13 @@ public:
   const Brush& brush() const;
   Brush setBrush(Brush brush);
 
+  /**
+   * Creates a detached clone with the given brush, equivalent to clone followed
+   * by setBrush. Unlike ordinary cloning, this preserves the given face selection.
+   * Does not copy node selection, tags, or other non-cloned transient state.
+   */
+  std::unique_ptr<BrushNode> cloneWithBrush(const Brush& brush) const;
+
   bool hasSelectedFaces() const;
   void selectFace(size_t faceIndex);
   void deselectFace(size_t faceIndex);
@@ -117,7 +124,8 @@ private: // implement Object interface
     PickResult& pickResult) override;
   void doFindNodesContaining(const vm::vec3d& point, std::vector<Node*>& result) override;
 
-  std::optional<std::tuple<double, size_t>> findFaceHit(const vm::ray3d& ray) const;
+  std::optional<std::tuple<double, size_t>> findFaceHit(
+    const vm::ray3d& ray, bool displacementSidesHidden) const;
 
   Node* doGetContainer() override;
   LayerNode* doGetContainingLayer() override;

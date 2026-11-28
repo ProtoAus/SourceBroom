@@ -2,7 +2,9 @@
  Copyright (C) 2026 SourceBroom contributors
  SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <QApplication>
 #include <QComboBox>
+#include <QEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -19,10 +21,16 @@
 #include "mdl/Selection.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
+#include "ui/DrawShapeToolExtensionManager.h"
+#include "ui/DrawShapeToolPage.h"
+#include "ui/IssueBrowserView.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 #include "ui/MapInspector.h"
 #include "ui/NativeCordonEditor.h"
+#include "ui/ScaleTool.h"
+#include "ui/ScaleToolPage.h"
+#include "ui/SwitchableTitledPanel.h"
 
 #include <bit>
 #include <fstream>
@@ -399,5 +407,56 @@ TEST_CASE("NativeCordon UI fresh document and unsupported controller", "[vmf]")
   REQUIRE(mdl::setEntityProperty(document.map(), "message", "independent"));
   document.map().undoCommand();
   CHECK_FALSE(document.map().modified());
+}
+
+TEST_CASE("Native editor construction never shows transient top-level panels", "[vmf]")
+{
+  class ShowRecorder : public QObject
+  {
+  public:
+    QStringList windows;
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+      if (event->type() == QEvent::Show)
+      {
+        if (const auto* widget = qobject_cast<QWidget*>(object); widget && widget->isWindow())
+        {
+          windows.push_back(widget->metaObject()->className());
+        }
+      }
+      return false;
+    }
+  };
+  auto env = fs::TestEnvironment{};
+  const auto path = env.dir() / "native hidden construction.vmf";
+  write(path, original);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(path, config);
+  auto recorder = ShowRecorder{};
+  qApp->installEventFilter(&recorder);
+  {
+    // Positive control: the observer must actually catch an unparented show.
+    auto control = QWidget{};
+    control.show();
+    CHECK(recorder.windows.size() == 1);
+  }
+  recorder.windows.clear();
+  auto hiddenParent = QWidget{};
+  auto inspector = MapInspector{document, &hiddenParent};
+  auto issues = IssueBrowserView{document, &hiddenParent};
+  auto switchable = SwitchableTitledPanel{"test", {{"first", "second"}}, &hiddenParent};
+  auto tool = ScaleTool{document};
+  auto scale = ScaleToolPage{document, tool, &hiddenParent};
+  auto extensions = DrawShapeToolExtensionManager{document};
+  auto shapes = DrawShapeToolPage{extensions, &hiddenParent};
+  QCoreApplication::processEvents();
+  INFO(recorder.windows.join(", ").toStdString());
+  CHECK(recorder.windows.isEmpty());
+  CHECK_FALSE(inspector.isVisible());
+  CHECK_FALSE(issues.isVisible());
+  CHECK_FALSE(scale.isVisible());
+  CHECK_FALSE(shapes.isVisible());
+  CHECK_FALSE(document.map().modified());
+  CHECK(serialize(document.map()) == original);
 }
 } // namespace tb::ui

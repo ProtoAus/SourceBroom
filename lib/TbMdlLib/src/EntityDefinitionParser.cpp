@@ -163,6 +163,8 @@ void inheritPropertyDefinitions(
   {
     inheritingClass.decalDefinition->append(*superClass.decalDefinition);
   }
+
+  appendEntityHelpers(inheritingClass.helpers, superClass.helpers);
 }
 
 /**
@@ -200,7 +202,18 @@ std::vector<EntityDefinitionClassInfo> filterRedundantClasses(
 
     if (!isLastOccurrence)
     {
-      status.warn(classInfo.location, "Duplicate class info '" + classInfo.name + "'");
+      // Re-including the same file (e.g. Black Mesa's bms.fgd includes base.fgd both
+      // directly and through halflife2.fgd) repeats classes at identical locations
+      // with identical content; only a different redefinition is worth a warning.
+      if (classInfos[lastOccurrences[classInfo.name][classMask]] == classInfo)
+      {
+        status.debug(
+          classInfo.location, "Repeated identical class info '" + classInfo.name + "'");
+      }
+      else
+      {
+        status.warn(classInfo.location, "Duplicate class info '" + classInfo.name + "'");
+      }
     }
     else if ((seenMask & baseClassMask) || (seenMask != 0 && (classMask & baseClassMask)))
     {
@@ -436,6 +449,7 @@ std::optional<EntityDefinition> createDefinition(
         size,
         std::move(classInfo.modelDefinition).value_or(ModelDefinition{}),
         std::move(classInfo.decalDefinition).value_or(DecalDefinition{}),
+        std::move(classInfo.helpers),
       },
     };
   case EntityDefinitionClassType::BrushClass:

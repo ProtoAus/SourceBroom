@@ -18,8 +18,11 @@
  */
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QSaveFile>
 #include <QtSystemDetection>
 
 #include "Observer.h"
@@ -36,6 +39,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -70,6 +74,34 @@ TEST_CASE("QPreferenceStore")
 
   const auto preferenceFilename = "prefs.json";
   const auto preferenceFilePath = env.dir() / preferenceFilename;
+
+  const auto replacePreferenceFile = [&](const std::string_view contents) {
+    const auto path = pathAsQString(preferenceFilePath);
+    const auto previousTime = QFileInfo{path}.lastModified();
+    // Model another Qt writer with the same atomic replacement primitive as the
+    // application. std::filesystem::rename intermittently returns AccessDenied for
+    // a watched Windows target. Never delete first or permit direct-write fallback.
+    auto file = QSaveFile{path};
+    file.setDirectWriteFallback(false);
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    const auto size = static_cast<qint64>(contents.size());
+    REQUIRE(file.write(contents.data(), size) == size);
+    REQUIRE(file.flush());
+    if (previousTime.isValid())
+    {
+      // Keep the distinct timestamp control even on coarse-clock file systems.
+      REQUIRE(
+        file.setFileTime(previousTime.addSecs(1), QFileDevice::FileModificationTime));
+    }
+    const auto committed = file.commit();
+    INFO(file.errorString().toStdString());
+    REQUIRE(committed);
+    CHECK(env.loadFile(preferenceFilename) == contents);
+    if (previousTime.isValid())
+    {
+      CHECK(QFileInfo{path}.lastModified() != previousTime);
+    }
+  };
 
   SECTION("loading and saving preferences")
   {
@@ -246,8 +278,8 @@ TEST_CASE("QPreferenceStore")
 
     // the file must be replaced atomically and with a distinct modification time,
     // otherwise the file system watcher may not report the change (see
-    // TestEnvironment::createFileAtomically)
-    env.createFileAtomically(preferenceFilename, R"({
+    // replacePreferenceFile)
+    replacePreferenceFile(R"({
   "some/path": "fdsa"
 }
 )");
@@ -267,7 +299,7 @@ TEST_CASE("QPreferenceStore")
     {
       preferencesWereReloaded.reset();
 
-      env.createFileAtomically(preferenceFilename, R"({
+      replacePreferenceFile(R"({
   "some/path": "qwer"
 }
 )");
@@ -296,7 +328,7 @@ TEST_CASE("QPreferenceStore")
       return env.fileExists(preferenceFilename);
     }));
 
-    env.createFileAtomically(preferenceFilename, R"({
+    replacePreferenceFile(R"({
   "some/path": "asdf",
   "some/other/path": "fdsa"
 }
@@ -331,7 +363,7 @@ TEST_CASE("QPreferenceStore")
 
       preferenceStore.save("some/path", "fdsa"s);
 
-      env.createFileAtomically(preferenceFilename, R"({
+      replacePreferenceFile(R"({
   "some/path": "qwer",
   "some/other/path": "qwer"
 }
@@ -378,7 +410,7 @@ TEST_CASE("QPreferenceStore")
 )";
     }));
 
-    env.createFileAtomically(preferenceFilename, R"({
+    replacePreferenceFile(R"({
   "some/path": "qwer"
 }
 )");

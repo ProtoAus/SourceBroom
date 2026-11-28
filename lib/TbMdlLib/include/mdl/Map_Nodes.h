@@ -23,6 +23,7 @@
 
 #include "kd/flat_map.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace tb::mdl
@@ -44,6 +45,15 @@ Node& parentForNodes(const Map& map, const std::vector<Node*>& nodes = {});
 
 std::vector<Node*> addNodes(
   Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+
+/** Fresh native brushes in an existing owned outer root. Takes detached-node
+ * ownership like addNodes, repeats identical native admission, but never opens
+ * or closes a transaction. Caller must recheck ownership after notifications and
+ * commit or defer cancellation of its own root. Other formats/state refuse. */
+std::vector<Node*> addNativeBrushesInTransaction(
+  Map& map,
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  uint64_t outerTransactionId);
 
 void duplicateSelectedNodes(Map& map);
 

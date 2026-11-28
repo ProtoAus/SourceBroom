@@ -8,7 +8,9 @@
 #include "mdl/SourceCapabilities.h"
 
 #include <algorithm>
+#include <charconv>
 #include <initializer_list>
+#include <map>
 #include <string_view>
 #include <utility>
 
@@ -27,7 +29,7 @@ bool oneOf(
 
 std::string_view key(const VmfDocument& document, const VmfEntryId id)
 {
-  return document.tokenContents(document.entries()[id].key);
+  return document.decodedKey(id);
 }
 } // namespace
 
@@ -90,9 +92,10 @@ SourceCapabilityAssessment assessSourceCapabilities(
     Severity::Information,
     Feature::AssessmentScope,
     "Bounded native VMF preflight only, not whole-map validation or a compatibility "
-    "certificate. Geometry, numerical world bounds, entity/FGD semantics, assets and "
-    "external compiler support are not validated. Editor preview/edit restrictions "
-    "do not prohibit compiling unchanged native features. No VMF bytes are changed."));
+    "certificate. Beyond explicit coarse caller/compiler contracts, geometry, "
+    "numerical world bounds, entity/FGD semantics, assets and external compiler "
+    "support are not validated. Editor preview/edit permission is separate from "
+    "compiler admission. No VMF bytes are changed."));
   if (target == SourceCapabilityTarget::Generic)
   {
     add(global(
@@ -124,6 +127,13 @@ SourceCapabilityAssessment assessSourceCapabilities(
         + required.reason));
   }
 
+  if (options.compilerMaxDisplacementPower && *options.compilerMaxDisplacementPower < 2)
+  {
+    add(global(
+      Severity::Error,
+      Feature::TargetContract,
+      "Explicit compiler displacement-power contract must admit at least power 2."));
+  }
   const auto& entries = document.entries();
   // Parser entries are in source order, with parents before children. Keep identity
   // propagation linear even for documents containing many deeply nested entries.
@@ -147,6 +157,16 @@ SourceCapabilityAssessment assessSourceCapabilities(
   size_t worlds = 0;
   bool sawFormat = false;
   bool sawMetadata = false;
+  bool sawUnquotedScalar = false;
+  // Repeated cache/extension blocks are one disclosed kind of unassessed data,
+  // not thousands of distinct findings. Keep the first location and exact count;
+  // continue scanning every entry so later errors cannot be hidden by repetition.
+  auto unknownBlocks = std::map<std::string_view, std::pair<size_t, size_t>>{};
+  const auto unknownBlockMessage = [](const std::string_view name, const size_t count) {
+    return "Unassessed native block '" + std::string{name} + "' is preserved ("
+      + std::to_string(count) + " occurrences; first location shown). Confirm this "
+      "extension with the target compiler; it is not certified by matching a BSP header.";
+  };
   for (VmfEntryId id = 0; id < entries.size() && result.complete; ++id)
   {
     const auto& entry = entries[id];
@@ -203,6 +223,19 @@ SourceCapabilityAssessment assessSourceCapabilities(
           "compiling.");
       }
     }
+    if (
+      options.requireQuotedScalarTokens && entry.value && !sawUnquotedScalar
+      && (!entry.key.quoted || !entry.value->quoted))
+    {
+      finding(
+        Severity::Error,
+        Feature::NativeStructure,
+        "This compiler contract requires quoted VMF scalar keys and values. The "
+        "native parser can preserve other KeyValues dialects, but SDK compilers "
+        "may ignore them. No bytes are converted or repaired; review/export an "
+        "SDK-style copy with the originating tool before compiling.");
+      sawUnquotedScalar = true;
+    }
     if (opaque[id])
     {
       continue;
@@ -211,13 +244,56 @@ SourceCapabilityAssessment assessSourceCapabilities(
     {
       if (name == "dispinfo")
       {
+        if (options.compilerMaxDisplacementPower)
+        {
+          auto powers = size_t{0};
+          auto admitted = false;
+          for (const auto child : entry.children)
+          {
+            if (key(document, child) == "power")
+            {
+              ++powers;
+              if (const auto& token = entries[child].value)
+              {
+                auto value = document.tokenContents(*token);
+                const auto whitespace = std::string_view{" \t\r\n"};
+                const auto first = value.find_first_not_of(whitespace);
+                if (first != std::string_view::npos)
+                {
+                  value =
+                    value.substr(first, value.find_last_not_of(whitespace) - first + 1);
+                  if (value.front() == '+')
+                  {
+                    value.remove_prefix(1);
+                  }
+                }
+                auto power = unsigned{};
+                const auto number =
+                  std::from_chars(value.data(), value.data() + value.size(), power);
+                admitted = number.ec == std::errc{}
+                           && number.ptr == value.data() + value.size() && power >= 2
+                           && power <= *options.compilerMaxDisplacementPower;
+              }
+            }
+          }
+          if (powers != 1 || !admitted)
+          {
+            finding(Severity::Error, Feature::Displacement,
+              "Compiler contract requires exactly one integer displacement power in 2.."
+              + std::to_string(*options.compilerMaxDisplacementPower)
+              + ". Native preservation/preview/edit support does not imply compiler "
+                "support. Power 6 crashed the currently tested stock CSS/Momentum "
+                "VBSPs; powers above 4 are outside this bounded contract. No compiler "
+                "will start; no power or native row is rewritten.");
+          }
+        }
         finding(
           Severity::Warning,
           Feature::Displacement,
-          "Displacement data requires external compiler support; topology/power/branch "
-          "limits are unassessed. Native bytes may compile unchanged; editor sculpting "
-          "and safe transforms are not established. Check in the target "
-          "Hammer/compiler.");
+          "Displacement data requires external compiler support. Only any explicit "
+          "coarse power contract above is checked; topology, other branch limits "
+          "and runtime remain unassessed. Editor sculpting/transform admission is "
+          "separate. Check in the target Hammer/compiler.");
         opaque[id] = true;
       }
       else if (
@@ -261,10 +337,21 @@ SourceCapabilityAssessment assessSourceCapabilities(
                   "connections",
                   "versioninfo"}))
       {
-        finding(Severity::Warning, Feature::UnknownData,
-                "Unassessed native block '" + std::string{name}
-                  + "' is preserved. Confirm this extension with the target compiler; "
-                    "it is not certified by matching a BSP header.");
+        if (
+          const auto previous = unknownBlocks.find(name); previous != unknownBlocks.end())
+        {
+          auto& [index, count] = previous->second;
+          result.diagnostics[index].message = unknownBlockMessage(name, ++count);
+        }
+        else
+        {
+          const auto index = result.diagnostics.size();
+          finding(Severity::Warning, Feature::UnknownData, unknownBlockMessage(name, 1));
+          if (result.complete)
+          {
+            unknownBlocks.emplace(name, std::pair{index, size_t{1}});
+          }
+        }
         opaque[id] = true;
       }
     }

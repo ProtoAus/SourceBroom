@@ -33,7 +33,13 @@
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/BrushRendererBrushCache.h"
+#include "mdl/EditorContext.h"
+#include "mdl/LayerNode.h"
 #include "mdl/MapFormat.h"
+#include "mdl/SourceDisplacementFixture.h"
+#include "mdl/Tag.h"
+#include "mdl/VmfScene.h"
+#include "mdl/WorldNode.h"
 #include "render/BrushRenderer.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
@@ -342,6 +348,64 @@ TEST_CASE("BrushRenderer rendering")
   vboManager.destroyPendingVbos(gl);
 }
 
+TEST_CASE("Selected displacement brushes keep support faces hidden")
+{
+  const auto source = mdl::test::displacementBrushFixture(2);
+  auto scene = mdl::VmfScene::read(source, vm::bbox3d{4096});
+  REQUIRE(scene.world().defaultLayer()->children().size() == 1);
+  auto& node =
+    static_cast<mdl::BrushNode&>(*scene.world().defaultLayer()->children().front());
+  const auto top = node.brush().findFace(vm::vec3d{0, 0, 1});
+  REQUIRE(top);
+  REQUIRE(node.brush().face(*top).sourceDisplacement());
+  auto context = mdl::EditorContext{};
+  context.setShowDisplacementBrushSides(false);
+  auto filter = BrushRenderer::SelectedFilter{context};
+  node.select();
+  filter.markFaces(node);
+  for (const auto& face : node.brush().faces())
+  {
+    CHECK(face.isMarked() == bool(face.sourceDisplacement()));
+  }
+  node.deselect();
+  const auto support = (*top + 1) % node.brush().faceCount();
+  node.selectFace(support);
+  filter.markFaces(node);
+  for (const auto& face : node.brush().faces())
+  {
+    CHECK_FALSE(face.isMarked());
+  }
+  node.deselectFace(support);
+  node.selectFace(*top);
+  filter.markFaces(node);
+  CHECK(node.brush().face(*top).isMarked());
+  node.deselectFace(*top);
+  node.select();
+  context.setShowDisplacementBrushSides(true);
+  filter.markFaces(node);
+  for (const auto& face : node.brush().faces())
+  {
+    CHECK(face.isMarked()); // The explicit View option still works.
+  }
+  auto material = gl::Material{"material", gl::createTextureResource(gl::Texture{4, 4})};
+  auto ordinary = makeCubeBrushNode(material);
+  auto tagged = ordinary.brush();
+  auto tag = mdl::Tag{"hidden-face", {}};
+  tag.setIndex(0);
+  REQUIRE(tagged.face(0).addTag(tag));
+  ordinary.setBrush(std::move(tagged));
+  context.setHiddenTags(tag.type());
+  REQUIRE_FALSE(context.visible(ordinary, ordinary.brush().face(0)));
+  context.setShowDisplacementBrushSides(false);
+  ordinary.select();
+  filter.markFaces(ordinary);
+  for (const auto& face : ordinary.brush().faces())
+  {
+    CHECK(face.isMarked()); // Including selected faces bearing hidden tags.
+  }
+  CHECK(scene.serialize(scene.world()) == source);
+}
+
 TEST_CASE("BrushRenderer")
 {
   SECTION("triIndicesCountForPolygon")
@@ -391,6 +455,37 @@ TEST_CASE("BrushRenderer")
       addTriIndicesForPolygon(dest.data(), 10, 4);
       CHECK(dest == std::vector<GLuint>{10, 11, 12, 10, 12, 13});
     }
+  }
+
+  SECTION("shouldRenderEdge draws a displacement's triangles only where it is marked")
+  {
+    using Policy = BrushRenderer::Filter::EdgeRenderPolicy;
+    auto material =
+      gl::Material{"material", gl::createTextureResource(gl::Texture{4, 4})};
+    const auto node = makeCubeBrushNode(material);
+    const auto& face = node.brush().faces().front();
+    const auto outline =
+      mdl::BrushRendererBrushCache::CachedEdge{&face, &face, 0, 1, false};
+    const auto inner = mdl::BrushRendererBrushCache::CachedEdge{&face, &face, 1, 2, true};
+
+    // Not selected: the brushes that draw every edge show the outline only.
+    face.setMarked(false);
+    CHECK(shouldRenderEdge(outline, Policy::RenderAll));
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderAll));
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderIfEitherFaceMarked));
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderNone));
+
+    // Selected: the selection filter marks the face, and its triangles are drawn.
+    face.setMarked(true);
+    CHECK(shouldRenderEdge(inner, Policy::RenderIfEitherFaceMarked));
+    CHECK(shouldRenderEdge(inner, Policy::RenderIfBothFacesMarked));
+    CHECK(shouldRenderEdge(outline, Policy::RenderIfEitherFaceMarked));
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderAll));
+
+    // With the wireframe turned off, a selected one shows only its outline too.
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderIfEitherFaceMarked, false));
+    CHECK_FALSE(shouldRenderEdge(inner, Policy::RenderIfBothFacesMarked, false));
+    CHECK(shouldRenderEdge(outline, Policy::RenderIfEitherFaceMarked, false));
   }
 }
 

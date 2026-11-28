@@ -11,15 +11,20 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QTimer>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "mdl/CommandProcessor.h"
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
 #include "mdl/WorldNode.h"
 #include "ui/MapDocument.h"
+#include "ui/NativeVisgroupMemberModel.h"
 
 #include <algorithm>
 #include <map>
@@ -30,31 +35,6 @@ namespace tb::ui
 {
 namespace
 {
-QString kindText(const mdl::NativeVisgroupMemberKind kind)
-{
-  switch (kind)
-  {
-  case mdl::NativeVisgroupMemberKind::WorldSolid:
-    return QObject::tr("World solid");
-  case mdl::NativeVisgroupMemberKind::PointEntity:
-    return QObject::tr("Point entity");
-  case mdl::NativeVisgroupMemberKind::BrushEntity:
-    return QObject::tr("Whole brush entity");
-  case mdl::NativeVisgroupMemberKind::InternalSolid:
-    return QObject::tr("Internal solid");
-  case mdl::NativeVisgroupMemberKind::Group:
-    return QObject::tr("Native group");
-  case mdl::NativeVisgroupMemberKind::Unsupported:
-    return QObject::tr("Unsupported");
-  }
-  return {};
-}
-QString flagText(const std::optional<bool> flag)
-{
-  return !flag   ? QObject::tr("not set")
-         : *flag ? QObject::tr("shown")
-                 : QObject::tr("hidden");
-}
 QString rgbText(const mdl::NativeVisgroupRecord& record)
 {
   if (!record.colorRefusalReason.empty())
@@ -74,29 +54,15 @@ std::string decimalKey(const std::string& id)
   const auto first = id.find_first_not_of('0');
   return first == std::string::npos ? "0" : id.substr(first);
 }
-QString causes(const mdl::NativeVisibility& mask)
-{
-  auto result = QStringList{};
-  if (mask.wrapper)
-  {
-    result << QObject::tr("wrapper");
-  }
-  if (mask.manual)
-  {
-    result << QObject::tr("manual");
-  }
-  if (mask.automatic)
-  {
-    result << QObject::tr("automatic");
-  }
-  return result.empty() ? QObject::tr("none") : result.join(", ");
-}
 } // namespace
 
 NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* parent)
   : QWidget{parent}
   , m_document{document}
 {
+  m_refreshTimer = new QTimer{this};
+  m_refreshTimer->setSingleShot(true);
+  connect(m_refreshTimer, &QTimer::timeout, this, [this] { refresh(); });
   auto* outer = new QVBoxLayout{this};
   outer->setContentsMargins(0, 0, 0, 0);
   auto* scroll = new QScrollArea{};
@@ -106,12 +72,13 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   scroll->setWidget(content);
   outer->addWidget(scroll);
   auto* layout = new QVBoxLayout{content};
-  auto* title = new QLabel{tr("LIVE native manual visgroups — includes UNSAVED changes")};
+  auto* title =
+    new QLabel{tr("Visibility groups saved in this map (including unsaved edits)")};
   title->setWordWrap(true);
   layout->addWidget(title);
   m_tree = new QTreeWidget{};
   m_tree->setObjectName("visgroupTree");
-  m_tree->setHeaderLabels({tr("Visgroup"), tr("Native ID / protection"), tr("RGB")});
+  m_tree->setHeaderLabels({tr("Group"), tr("ID / edit restrictions"), tr("Color")});
   m_tree->setMinimumHeight(100);
   layout->addWidget(m_tree);
   auto* form = new QFormLayout{};
@@ -165,11 +132,35 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   m_summary->setObjectName("visgroupSummary");
   m_summary->setWordWrap(true);
   layout->addWidget(m_summary);
-  m_members = new QTreeWidget{};
+  m_memberFilter = new QLineEdit{};
+  m_memberFilter->setObjectName("visgroupMemberFilter");
+  m_memberFilter->setAccessibleName(tr("Filter native members"));
+  m_memberFilter->setPlaceholderText(
+    tr("Native ID, owner ID or direct visgroup reference…"));
+  m_memberFilter->setClearButtonEnabled(true);
+  m_memberFilter->setToolTip(tr(
+    "Every term must match a native ID, owner ID or direct visgroup reference. "
+    "Only the list is filtered; actions still use their full native closures."));
+  auto* filterLabel = new QLabel{tr("Find native members")};
+  filterLabel->setBuddy(m_memberFilter);
+  layout->addWidget(filterLabel);
+  layout->addWidget(m_memberFilter);
+  m_memberCount = new QLabel{};
+  m_memberCount->setObjectName("visgroupMemberCount");
+  m_memberCount->setWordWrap(true);
+  layout->addWidget(m_memberCount);
+  m_members = new QTreeView{};
   m_members->setObjectName("visgroupMembers");
-  m_members->setHeaderLabels(
-    {tr("Member / owner"), tr("Direct references"), tr("Visibility / protection")});
+  m_members->setAccessibleName(tr("Native members"));
+  m_members->setRootIsDecorated(false);
+  m_members->setItemsExpandable(false);
+  m_members->setUniformRowHeights(true);
+  m_members->setVerticalScrollMode(QAbstractItemView::ScrollPerItem);
+  m_members->setSelectionBehavior(QAbstractItemView::SelectRows);
   m_members->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  m_members->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  m_memberModel = new NativeVisgroupMemberModel{m_members};
+  m_members->setModel(m_memberModel);
   m_members->setMinimumHeight(100);
   layout->addWidget(m_members);
   m_assignSelection = button(
@@ -187,10 +178,36 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   m_status->setWordWrap(true);
   layout->addWidget(m_status);
   connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] { showRows(); });
+  connect(m_memberFilter, &QLineEdit::textChanged, this, [this](const auto& text) {
+    rebindMembers([&] { m_memberModel->setFilter(text.toStdString()); });
+  });
+  // Highlighted handles are explicit action inputs. A keyboard/mouse change after
+  // press must not apply the previous handles on release; a fresh press is valid.
+  connect(
+    m_members->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+      ++m_rowRevision;
+      updateMemberActions();
+    });
+  connect(
+    m_members->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+      ++m_rowRevision;
+      updateMemberActions();
+    });
   m_connections += m_document.documentWasLoadedNotifier.connect([this] { refresh(); });
-  m_connections += m_document.documentDidChangeNotifier.connect([this] { refresh(); });
+  m_connections +=
+    m_document.documentDidChangeNotifier.connect([this] { requestRefresh(); });
+  const auto refreshAfterTransaction = [this](const auto&, bool, bool) {
+    // Session visibility is non-modifying and has no documentDidChange event.
+    // Finish its pending inspection too, but coalesce with any final edit event.
+    if (m_refreshPending && !m_document.map().commandProcessor().isTransactionActive())
+    {
+      requestRefresh();
+    }
+  };
+  m_connections += m_document.transactionDoneNotifier.connect(refreshAfterTransaction);
+  m_connections += m_document.transactionUndoneNotifier.connect(refreshAfterTransaction);
   m_connections += m_document.nodeVisibilityDidChangeNotifier.connect(
-    [this](const auto&) { refresh(); });
+    [this](const auto&) { requestRefresh(); });
   refresh();
 }
 
@@ -200,34 +217,108 @@ int NativeVisgroupEditor::recordIndex() const
   return item ? item->data(0, Qt::UserRole).toInt() : -1;
 }
 
+void NativeVisgroupEditor::showEvent(QShowEvent* event)
+{
+  QWidget::showEvent(event);
+  if (m_refreshOnShow)
+  {
+    refresh();
+  }
+}
+
+void NativeVisgroupEditor::deferRefresh(const QString& message)
+{
+  m_refreshPending = true;
+  m_pendingAction = {};
+  m_pendingButton = nullptr;
+  for (auto* button :
+       {m_create,
+        m_apply,
+        m_setColor,
+        m_delete,
+        m_show,
+        m_hide,
+        m_assignSelection,
+        m_unassignSelection,
+        m_assignMembers,
+        m_unassignMembers})
+  {
+    button->setDown(false);
+    button->setEnabled(false);
+  }
+  m_name->setEnabled(false);
+  m_parent->setEnabled(false);
+  for (auto* channel : m_color)
+  {
+    channel->setEnabled(false);
+  }
+  m_status->setText(message);
+}
+
+void NativeVisgroupEditor::requestRefresh()
+{
+  // Before first show there need not be an event loop. Hidden ancestor handling
+  // and format eligibility also belong to refresh(), not a queued stale snapshot.
+  if (!isVisible())
+  {
+    refresh();
+    return;
+  }
+  ++m_rowRevision;
+  deferRefresh(tr("Native member inspection is updating; actions are unavailable"));
+  // One owned zero-shot per event-loop turn, not a debounce that can starve under
+  // continuous input. Notifications retain no tree/pointers or edit authority.
+  // Replace the transaction poll on commit so it need not wait another 25ms.
+  if (!m_refreshTimer->isActive() || m_refreshTimer->interval() != 0)
+  {
+    m_refreshTimer->start(0);
+  }
+}
+
 void NativeVisgroupEditor::refresh()
 {
+  // Long-running drag transactions publish each observable intermediate step.
+  // Rebuilding/validating every native member there blocks every mouse move.
+  // Freeze stale actions immediately; refresh once the outer transaction ends.
+  // The timer also covers cancellation of an empty outer transaction, which has
+  // no final modification notification. It never grants model admission.
+  ++m_rowRevision;
+  m_refreshTimer->stop();
+  // A hidden ancestor inspector tab needs no member-tree rebuild on each nudge.
+  // Invalidate all action identities now, and rebuild synchronously before showing.
+  // This includes a window that is not shown yet: the Map inspector creates this
+  // editor inside a collapsed panel, and a large map's first inspection costs a
+  // significant part of opening the window.
+  // An explicitly hidden widget must still re-evaluate Source-format eligibility.
+  if (window() != this && !isVisible() && !isHidden())
+  {
+    m_refreshOnShow = true;
+    deferRefresh(tr("Native member inspection updates when this inspector is shown"));
+    return;
+  }
+  m_refreshOnShow = false;
+  if (m_document.map().commandProcessor().isTransactionActive())
+  {
+    deferRefresh(tr("Native member inspection updates when the active edit ends"));
+    m_refreshTimer->start(25);
+    return;
+  }
   const auto oldIndex = recordIndex();
   const auto oldId = oldIndex >= 0
-                       ? std::optional{m_view.metadata.records[size_t(oldIndex)].id}
+                       ? std::optional{m_view->metadata.records[size_t(oldIndex)].id}
                        : std::nullopt;
-  auto selectedMembers = std::set<mdl::NativeVisgroupMemberId>{};
-  auto currentMember = std::optional<mdl::NativeVisgroupMemberId>{};
-  if (const auto* item = m_members->currentItem())
-  {
-    currentMember =
-      m_view.metadata.members[size_t(item->data(0, Qt::UserRole).toInt())].id;
-  }
-  for (const auto* item : m_members->selectedItems())
-  {
-    selectedMembers.insert(
-      m_view.metadata.members[size_t(item->data(0, Qt::UserRole).toInt())].id);
-  }
-  m_view = mdl::nativeVisgroupView(m_document.map());
+  m_view = std::make_shared<const mdl::NativeVisgroupView>(
+    mdl::nativeVisgroupView(m_document.map()));
+  m_refreshPending = false;
   setVisible(m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF);
   const QSignalBlocker treeBlock{m_tree};
-  const QSignalBlocker memberBlock{m_members};
+  const auto& snapshot = m_view->metadata;
   m_tree->clear();
   auto items = std::vector<QTreeWidgetItem*>{};
   auto treeIndices = std::map<mdl::NativeVisgroupId, size_t>{};
-  for (size_t i = 0; i < m_view.metadata.records.size(); ++i)
+  for (size_t i = 0; i < snapshot.records.size(); ++i)
   {
-    const auto& record = m_view.metadata.records[i];
+    const auto& record = snapshot.records[i];
     auto* item = new QTreeWidgetItem{QStringList{
       QString::fromUtf8(record.name),
       QString::fromStdString(
@@ -240,7 +331,7 @@ void NativeVisgroupEditor::refresh()
   }
   for (size_t i = 0; i < items.size(); ++i)
   {
-    const auto& parent = m_view.metadata.records[i].parent;
+    const auto& parent = snapshot.records[i].parent;
     const auto found = parent ? treeIndices.find(*parent) : treeIndices.end();
     if (found == treeIndices.end())
     {
@@ -257,75 +348,14 @@ void NativeVisgroupEditor::refresh()
   {
     for (size_t i = 0; i < items.size(); ++i)
     {
-      if (m_view.metadata.records[i].id == *oldId)
+      if (snapshot.records[i].id == *oldId)
       {
         current = items[i];
       }
     }
   }
   m_tree->setCurrentItem(current);
-  m_members->clear();
-  auto memberIndices = std::map<mdl::NativeVisgroupMemberId, size_t>{};
-  for (size_t i = 0; i < m_view.metadata.members.size(); ++i)
-  {
-    memberIndices.emplace(m_view.metadata.members[i].id, i);
-  }
-  for (size_t i = 0; i < m_view.metadata.members.size(); ++i)
-  {
-    const auto& member = m_view.metadata.members[i];
-    if (!member.active)
-    {
-      continue;
-    }
-    auto identity = kindText(member.kind) + " " + QString::fromStdString(member.nativeId);
-    if (member.owner)
-    {
-      const auto owner = memberIndices.find(*member.owner);
-      if (owner != memberIndices.end())
-      {
-        identity +=
-          tr(" / owner %1")
-            .arg(QString::fromStdString(m_view.metadata.members[owner->second].nativeId));
-      }
-    }
-    auto refs = QStringList{};
-    for (const auto& ref : member.memberships)
-    {
-      refs << QString::fromStdString(ref);
-    }
-    auto reason = tr("Own manual %1; auto %2; wrapper %3.")
-                    .arg(
-                      flagText(member.manualShown),
-                      flagText(member.autoShown),
-                      member.wrapperHidden ? tr("hidden") : tr("none"));
-    const auto& display = m_view.members[i];
-    reason += display.effectiveNativeVisibility
-                ? tr(" Effective native (including inherited): %1.")
-                    .arg(causes(*display.effectiveNativeVisibility))
-                : tr(" Effective native: unknown (unprojected).");
-    reason += display.sessionVisible ? (*display.sessionVisible ? tr(" Session shown.")
-                                                                : tr(" Session hidden."))
-                                     : tr(" Session unknown.");
-    if (!member.editable)
-    {
-      reason += tr(" Protected: %1 %2")
-                  .arg(
-                    QString::fromStdString(member.refusalReason),
-                    QString::fromStdString(member.contextRefusalReason));
-    }
-    auto* item =
-      new QTreeWidgetItem{m_members, QStringList{identity, refs.join(", "), reason}};
-    item->setData(0, Qt::UserRole, int(i));
-    item->setToolTip(2, reason);
-    if (currentMember == member.id)
-    {
-      m_members->setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);
-    }
-    if (selectedMembers.contains(member.id))
-    {
-      item->setSelected(true);
-    }
-  }
+  rebindMembers([this] { m_memberModel->setView(m_view); });
   showRows();
   if (m_pendingAction)
   {
@@ -334,10 +364,83 @@ void NativeVisgroupEditor::refresh()
   }
 }
 
+void NativeVisgroupEditor::rebindMembers(const std::function<void()>& update)
+{
+  ++m_rowRevision;
+  const auto vertical = m_members->verticalScrollBar()->value();
+  const auto horizontal = m_members->horizontalScrollBar()->value();
+  const auto topMember = vertical > 0
+                           ? m_memberModel->memberId(m_memberModel->index(vertical, 0))
+                           : std::nullopt;
+  auto selectedMembers = std::vector<mdl::NativeVisgroupMemberId>{};
+  const auto currentMember = m_memberModel->memberId(m_members->currentIndex());
+  for (const auto& index : m_members->selectionModel()->selectedRows())
+  {
+    if (const auto id = m_memberModel->memberId(index))
+    {
+      selectedMembers.push_back(*id);
+    }
+  }
+  const auto blocker = QSignalBlocker{m_members->selectionModel()};
+  // Both snapshot refresh and list-only filtering restore only visible handles.
+  // No backend work occurs for filtering and hidden candidates never resurrect.
+  update();
+  auto selection = QItemSelection{};
+  for (const auto& id : selectedMembers)
+  {
+    const auto index = m_memberModel->indexForMember(id);
+    if (index.isValid())
+    {
+      selection.select(index, index.siblingAtColumn(2));
+    }
+  }
+  m_members->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+  m_members->selectionModel()->setCurrentIndex(
+    currentMember ? m_memberModel->indexForMember(*currentMember) : QModelIndex{},
+    QItemSelectionModel::NoUpdate);
+  if (topMember || horizontal > 0)
+  {
+    // A model reset must not jump a scrolled inspector back to its first row.
+    // Anchor to the old top handle when it survives; clamp if it was removed.
+    m_members->doItemsLayout();
+    const auto top =
+      topMember ? m_memberModel->indexForMember(*topMember) : QModelIndex{};
+    m_members->verticalScrollBar()->setValue(top.isValid() ? top.row() : vertical);
+    m_members->horizontalScrollBar()->setValue(horizontal);
+  }
+  m_memberCount->setText(
+    tr("Showing %1 of %2 active members. Highlight rows to assign or unassign.")
+      .arg(m_memberModel->rowCount())
+      .arg(m_memberModel->activeMemberCount()));
+  updateMemberActions();
+}
+
+void NativeVisgroupEditor::updateMemberActions()
+{
+  const auto index = recordIndex();
+  const auto enabled = !m_refreshPending && !m_refreshOnShow
+                       && !m_document.map().commandProcessor().isTransactionActive()
+                       && index >= 0 && size_t(index) < m_view->metadata.records.size()
+                       && m_view->metadata.refusalReason.empty()
+                       && m_view->metadata.records[size_t(index)].refusalReason.empty()
+                       && m_members->selectionModel()->hasSelection();
+  m_assignMembers->setEnabled(enabled);
+  m_unassignMembers->setEnabled(enabled);
+}
+
 void NativeVisgroupEditor::showRows()
 {
   ++m_rowRevision;
-  const auto& snapshot = m_view.metadata;
+  if (m_refreshPending || m_document.map().commandProcessor().isTransactionActive())
+  {
+    deferRefresh(tr("Native member inspection is updating; actions are unavailable"));
+    if (!m_refreshTimer->isActive() && !m_refreshOnShow)
+    {
+      m_refreshTimer->start(25);
+    }
+    return;
+  }
+  const auto& snapshot = m_view->metadata;
   const auto index = recordIndex();
   const bool valid = index >= 0 && size_t(index) < snapshot.records.size();
   const bool available = snapshot.refusalReason.empty();
@@ -395,6 +498,7 @@ void NativeVisgroupEditor::showRows()
   {
     button->setEnabled(editable);
   }
+  updateMemberActions();
   m_status->setText(
     QString::fromStdString(
       !available ? snapshot.refusalReason
@@ -487,11 +591,11 @@ void NativeVisgroupEditor::showRows()
     {
       ++protectedCount;
     }
-    if (!m_view.members[i].effectiveNativeVisibility)
+    if (!m_view->members[i].effectiveNativeVisibility)
     {
       ++unknown;
     }
-    else if (m_view.members[i].effectiveNativeVisibility->hidden())
+    else if (m_view->members[i].effectiveNativeVisibility->hidden())
     {
       ++stillHidden;
     }
@@ -508,31 +612,52 @@ void NativeVisgroupEditor::showRows()
       .arg(qulonglong(stillHidden))
       .arg(qulonglong(unknown)));
 
-  const auto state = std::make_shared<const mdl::NativeVisgroupSnapshot>(snapshot);
+  // Aliasing ownership avoids copying all member metadata for every row switch.
+  // Requests still take their own expected snapshot at the explicit press.
+  const auto state =
+    std::shared_ptr<const mdl::NativeVisgroupSnapshot>{m_view, &m_view->metadata};
   const auto bind = [&](QPushButton* button, auto build) {
     disconnect(button, nullptr, this, nullptr);
-    connect(
-      button,
-      &QPushButton::pressed,
-      this,
-      [this, button, build, state, revision = m_rowRevision] {
-        m_pendingButton = button;
-        auto request = mdl::NativeVisgroupRequest{*state};
-        if (!build(request))
+    connect(button, &QPushButton::pressed, this, [this, button, build, state] {
+      if (
+        m_refreshPending || !button->isEnabled()
+        || m_document.map().commandProcessor().isTransactionActive())
+      {
+        m_pendingAction = {};
+        m_pendingButton = nullptr;
+        m_status->setText(tr("Stale visgroup action: wait for current inspection"));
+        return;
+      }
+      const auto revision = m_rowRevision;
+      // Qt can cancel the first button's click when a second button is pressed.
+      // Reject both identities now; do not rely on that first click to invalidate
+      // the second request later.
+      if (m_pendingButton && m_pendingButton != button)
+      {
+        m_pendingAction = {};
+        m_pendingButton = nullptr;
+        m_status->setText(tr("Stale visgroup action: overlapping button presses"));
+        return;
+      }
+      m_pendingButton = button;
+      auto request = mdl::NativeVisgroupRequest{*state};
+      if (!build(request))
+      {
+        m_pendingAction = {};
+        return;
+      }
+      m_pendingAction = [this, request = std::move(request), revision] {
+        if (
+          m_refreshPending || revision != m_rowRevision
+          || m_document.map().commandProcessor().isTransactionActive())
         {
-          m_pendingAction = {};
+          m_status->setText(
+            tr("Stale visgroup action: review current identities and try again"));
           return;
         }
-        m_pendingAction = [this, request = std::move(request), revision] {
-          if (revision != m_rowRevision)
-          {
-            m_status->setText(
-              tr("Stale visgroup action: review current identities and try again"));
-            return;
-          }
-          dispatch(request);
-        };
-      });
+        dispatch(request);
+      };
+    });
     connect(button, &QPushButton::clicked, this, [this, button] {
       if (m_pendingButton != button)
       {
@@ -643,9 +768,12 @@ void NativeVisgroupEditor::showRows()
                            : std::vector<mdl::NativeVisgroupMemberId>{};
     if (!selection)
     {
-      for (const auto* item : m_members->selectedItems())
+      for (const auto& memberIndex : m_members->selectionModel()->selectedRows())
       {
-        roots.push_back(state->members[size_t(item->data(0, Qt::UserRole).toInt())].id);
+        if (const auto id = m_memberModel->memberId(memberIndex))
+        {
+          roots.push_back(*id);
+        }
       }
     }
     if (roots.empty())

@@ -114,9 +114,40 @@ void MapInspector::createGui(MapDocument& document, NativeCameraCapture capture)
   sizer->addWidget(createLayerEditor(document), 1);
   sizer->addWidget(new BorderLine{}, 0);
   sizer->addWidget(m_mapPropertiesEditor, 0);
-  sizer->addWidget(new NativeCameraEditor{document, nullptr, std::move(capture)}, 0);
-  sizer->addWidget(new NativeCordonEditor{document}, 0);
-  sizer->addWidget(new NativeVisgroupEditor{document}, 0);
+  // Keep optional Source metadata out of the everyday mapping workflow.
+  const auto section = [&](const QString& title, QWidget* editor) {
+    auto* panel = new CollapsibleTitledPanel{title, false, this};
+    panel->setExpanded(false);
+    auto* layout = new QVBoxLayout{};
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(editor);
+    panel->getPanel()->setLayout(layout);
+    sizer->addWidget(panel, 0);
+    return panel;
+  };
+  auto* cameras = section(
+    tr("Camera bookmarks"), new NativeCameraEditor{document, this, std::move(capture)});
+  auto* cordons =
+    section(tr("Compile region (cordon)"), new NativeCordonEditor{document, this});
+  auto* visgroups =
+    section(tr("Visibility groups"), new NativeVisgroupEditor{document, this});
+  cameras->setObjectName("sourceMapCamerasSection");
+  cordons->setObjectName("sourceMapCordonsSection");
+  visgroups->setObjectName("sourceMapVisgroupsSection");
+  const auto updateSourceSections = [this, &document, cameras, cordons, visgroups]() {
+    const auto source =
+      document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+    cameras->setVisible(source);
+    cordons->setVisible(source);
+    visgroups->setVisible(source);
+    // Quake mod directories are not Source content mounts. Source has its own
+    // game/content browsers; do not offer controls that imply otherwise.
+    m_modEditor->setVisible(!source);
+    m_mapPropertiesEditor->setVisible(!source);
+  };
+  m_connections += document.documentWasLoadedNotifier.connect(updateSourceSections);
+  m_connections += document.documentDidChangeNotifier.connect(updateSourceSections);
+  updateSourceSections();
   sizer->addWidget(new BorderLine{}, 0);
   sizer->addWidget(m_modEditor, 0);
   auto* content = new QWidget{};

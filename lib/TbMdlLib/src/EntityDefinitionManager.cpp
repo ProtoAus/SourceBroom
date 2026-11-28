@@ -19,6 +19,7 @@
 
 #include "mdl/EntityDefinitionManager.h"
 
+#include "mdl/CatalogueRevision.h"
 #include "mdl/Entity.h"
 #include "mdl/EntityDefinitionUtils.h"
 #include "mdl/EntityNodeBase.h"
@@ -31,6 +32,11 @@
 namespace tb::mdl
 {
 
+EntityDefinitionManager::EntityDefinitionManager()
+  : m_revision{nextCatalogueRevision()}
+{
+}
+
 EntityDefinitionManager::~EntityDefinitionManager()
 {
   clear();
@@ -38,6 +44,7 @@ EntityDefinitionManager::~EntityDefinitionManager()
 
 void EntityDefinitionManager::setDefinitions(std::vector<EntityDefinition> newDefinitions)
 {
+  m_revision = nextCatalogueRevision();
   clearGroups();
 
   m_definitions = std::move(newDefinitions);
@@ -48,8 +55,14 @@ void EntityDefinitionManager::setDefinitions(std::vector<EntityDefinition> newDe
 
 void EntityDefinitionManager::clear()
 {
+  m_revision = nextCatalogueRevision();
   m_definitions.clear();
   clearGroups();
+}
+
+uint64_t EntityDefinitionManager::revision() const
+{
+  return m_revision;
 }
 
 const EntityDefinition* EntityDefinitionManager::definition(

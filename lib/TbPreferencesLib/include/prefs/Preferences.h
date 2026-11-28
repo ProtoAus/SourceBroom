@@ -198,8 +198,9 @@ inline auto GridAlpha = Preference<float>{"render/Grid/Alpha", 0.5f};
 inline auto GridColor2D =
   Preference<Color>{"render/Grid/Color2D", RgbaF{0.8f, 0.8f, 0.8f, 0.8f}};
 
-inline auto TextureMinFilter = Preference<int>{"render/Texture mode min filter", 0x2700};
-inline auto TextureMagFilter = Preference<int>{"render/Texture mode mag filter", 0x2600};
+// Trilinear minification and bilinear magnification. Pixel-art modes remain selectable.
+inline auto TextureMinFilter = Preference<int>{"render/Texture mode min filter", 0x2703};
+inline auto TextureMagFilter = Preference<int>{"render/Texture mode mag filter", 0x2601};
 inline auto EnableMSAA = Preference<bool>{"render/Enable multisampling", true};
 
 inline auto AlignmentLock = Preference<bool>{"Editor/Texture lock", true};
@@ -229,6 +230,13 @@ inline auto MaterialBrowserSelectedColor =
   Preference<Color>{"Texture Browser/Selected color", RgbF{1.0f, 0.0f, 0.0f}};
 inline auto MaterialBrowserUsedColor =
   Preference<Color>{"Texture Browser/Used color", RgbF{1.0f, 0.7f, 0.0f}};
+// Bit set of mdl::SourceMaterialCategory values a Source material browser leaves out.
+// The default hides every category that is not a world (brush-face) material.
+inline auto SourceMaterialBrowserHiddenCategories =
+  Preference<int>{"Texture Browser/Source hidden categories", 0x7e};
+// Leave out Source materials whose preview could not be loaded, once that is known.
+inline auto SourceMaterialBrowserHideUnavailable =
+  Preference<bool>{"Texture Browser/Source hide unavailable previews", true};
 
 inline auto CameraLookSpeed = Preference<float>{"Controls/Camera/Look speed", 0.5f};
 inline auto CameraLookInvertH =
@@ -290,14 +298,22 @@ inline auto FaceRenderMode =
   Preference<std::string>{"Map view/Face render mode", FaceRenderModeTextured};
 
 inline auto ShadeFaces = Preference<bool>{"Map view/Shade faces", true};
+inline auto ShowSourceLightmapScale = Preference<bool>{"Map view/Show lightmap scale", false};
 inline auto ShowFog = Preference<bool>{"Map view/Show fog", false};
 inline auto ShowEdges = Preference<bool>{"Map view/Show edges", true};
+// The triangles of selected Source displacements; others only ever show their outline.
+inline auto ShowSourceDisplacementWireframe =
+  Preference<bool>{"Map view/Show Source displacement wireframe", true};
 
 inline auto ShowSoftMapBounds = Preference<bool>{"Map view/Show soft map bounds", true};
 
 inline auto ShowPointEntities = Preference<bool>{"Map view/Show point entities", true};
 inline auto ShowBrushes = Preference<bool>{"Map view/Show brushes", true};
 inline auto ShowPatches = Preference<bool>{"Map view/Show patches", true};
+// Source compiles only the displacement faces of a displacement brush; like the game, the
+// other sides are not drawn by default (they stay selectable).
+inline auto ShowDisplacementBrushSides =
+  Preference<bool>{"Map view/Show displacement brush sides", false};
 
 inline constexpr auto EntityLinkModeAll = "all";
 inline constexpr auto EntityLinkModeTransitive = "transitive";

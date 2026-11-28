@@ -646,6 +646,11 @@ void EntityModelData::setBodyParts(
     EntityModelFrame{m_bodySelections[defaultIndex].frame->bounds(), std::move(frames)};
 }
 
+const std::vector<EntityModelBodyPart>& EntityModelData::bodyParts() const
+{
+  return m_bodyParts;
+}
+
 bool EntityModelData::surfaceActive(const size_t surfaceIndex, const uint32_t body) const
 {
   if (m_bodyParts.empty())

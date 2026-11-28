@@ -19,11 +19,16 @@
 
 #include "ui/MapView3D.h"
 
+#include <QMouseEvent>
+#include <QPointer>
+
 #include "base/PreferenceManager.h"
 #include "gl/PerspectiveCamera.h"
 #include "mdl/BezierPatch.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
+#include "mdl/CommandProcessor.h"
+#include "mdl/EditorContext.h"
 #include "mdl/EntityNode.h"
 #include "mdl/Grid.h"
 #include "mdl/GroupNode.h"
@@ -31,6 +36,7 @@
 #include "mdl/HitFilter.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map_Picking.h"
+#include "mdl/Map_SourceProps.h"
 #include "mdl/PatchNode.h"
 #include "mdl/PickResult.h"
 #include "mdl/PointTrace.h"
@@ -59,12 +65,20 @@
 #include "ui/FlyModeHelper.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewToolBox.h"
+#include "ui/MapWindow.h"
+#include "ui/InputState.h"
+#include "ui/ToolController.h"
 #include "ui/MoveObjectsToolController.h"
 #include "ui/RotateToolController.h"
 #include "ui/ScaleToolController.h"
 #include "ui/SelectionTool.h"
 #include "ui/SetBrushFaceAttributesTool.h"
 #include "ui/ShearToolController.h"
+#include "ui/SourceDisplacementBrushTool.h"
+#include "ui/SourceLightmapBrushTool.h"
+#include "ui/SourceEntityDirectionTool.h"
+#include "ui/SourcePropBrowser.h"
+#include "ui/SurfRampTool.h"
 #include "ui/SweepToolController.h"
 #include "ui/VertexTool.h"
 #include "ui/VertexToolController.h"
@@ -78,6 +92,75 @@
 
 namespace tb::ui
 {
+namespace
+{
+// Remain inside the normal controller dispatch: ToolBoxConnector must still
+// perform its double-click mouse-button cleanup even when we consume a gesture.
+class SourceModelPickerController : public Tool, public ToolController
+{
+  MapDocument& m_document;
+  MapViewToolBox& m_toolBox;
+  QWidget& m_view;
+
+public:
+  SourceModelPickerController(
+    MapDocument& document, MapViewToolBox& toolBox, QWidget& view)
+    : Tool{true}
+    , m_document{document}
+    , m_toolBox{toolBox}
+    , m_view{view}
+  {
+  }
+  Tool& tool() override { return *this; }
+  const Tool& tool() const override { return *this; }
+  bool mouseDoubleClick(const InputState& input) override
+  {
+    auto& map = m_document.map();
+    if (
+      !input.mouseButtonsPressed(MouseButtons::Left)
+      || input.modifierKeys() != ModifierKeys::None || m_toolBox.anyModalToolActive()
+      || m_document.lightmapPainterActive() || map.editorContext().blockSelection()
+      || !map.isCurrentDocumentStateObservable())
+    {
+      return false;
+    }
+    const auto* target = mdl::selectedSourceProp(map);
+    if (!target)
+    {
+      return false;
+    }
+    auto picks = mdl::PickResult::byDistance();
+    mdl::pick(map, input.pickRay(), picks);
+    if (mdl::hitToNode(picks.first(mdl::HitFilters::any())) != target)
+    {
+      return false;
+    }
+    const auto generation = m_document.mapGeneration();
+    const auto transaction = map.commandProcessor().transactionGeneration();
+    auto* document = &m_document;
+    auto* toolBox = &m_toolBox;
+    auto* view = &m_view;
+    QMetaObject::invokeMethod(
+      view,
+      [document, toolBox, view, target, generation, transaction] {
+        if (
+          generation == document->mapGeneration() && !toolBox->dragging()
+          && !toolBox->anyModalToolActive() && !document->lightmapPainterActive()
+          && !document->map().editorContext().blockSelection()
+          && transaction == document->map().commandProcessor().transactionGeneration()
+          && target == mdl::selectedSourceProp(document->map()))
+        {
+          if (auto* owner = qobject_cast<MapWindow*>(view->window()))
+          {
+            owner->browseSourceProps();
+          }
+        }
+      },
+      Qt::QueuedConnection); // Do not create/show dialogs from paintGL input processing.
+    return true;
+  }
+};
+} // namespace
 
 MapView3D::MapView3D(
   AppController& appController, MapDocument& document, MapViewToolBox& toolBox)
@@ -110,9 +193,14 @@ void MapView3D::initializeCamera()
 
 void MapView3D::initializeToolChain(MapViewToolBox& toolBox)
 {
+  addToolController(std::make_unique<SourceLightmapBrushTool>(m_document));
+  addToolController(std::make_unique<SourceDisplacementBrushTool>(m_document));
   addToolController(std::make_unique<CameraTool3D>(*m_camera));
+  addToolController(createSurfRampToolController(toolBox.surfRampTool()));
   addToolController(
     std::make_unique<MoveObjectsToolController>(toolBox.moveObjectsTool()));
+  addToolController(
+    createSourceEntityDirectionToolController(toolBox.entityDirectionTool()));
   addToolController(std::make_unique<RotateToolController3D>(toolBox.rotateTool()));
   addToolController(std::make_unique<SweepToolController3D>(toolBox.sweepTool()));
   addToolController(std::make_unique<ScaleToolController3D>(toolBox.scaleTool()));
@@ -129,6 +217,8 @@ void MapView3D::initializeToolChain(MapViewToolBox& toolBox)
   addToolController(
     std::make_unique<CreateEntityToolController3D>(toolBox.createEntityTool()));
   addToolController(std::make_unique<SetBrushFaceAttributesTool>(m_document));
+  addToolController(
+    std::make_unique<SourceModelPickerController>(m_document, toolBox, *this));
   addToolController(std::make_unique<SelectionTool>(m_document));
   addToolController(
     std::make_unique<DrawShapeToolController3D>(toolBox.drawShapeTool(), m_document));
@@ -136,6 +226,20 @@ void MapView3D::initializeToolChain(MapViewToolBox& toolBox)
 
 void MapView3D::connectObservers()
 {
+  setProperty(
+    "sourceEntityDirectionActive", !m_document.entityDirectionProperty().empty());
+  m_notifierConnection +=
+    m_document.entityDirectionPropertyDidChangeNotifier.connect([this] {
+      setProperty(
+        "sourceEntityDirectionActive", !m_document.entityDirectionProperty().empty());
+      update();
+    });
+  setProperty("sourceLightmapPainterActive", m_document.lightmapPainterActive());
+  m_notifierConnection += m_document.lightmapBrushDidChangeNotifier.connect([this] {
+    setProperty("sourceLightmapPainterActive", m_document.lightmapPainterActive());
+    setCursor(m_document.lightmapPainterActive() ? Qt::CrossCursor : Qt::ArrowCursor);
+    update();
+  });
   m_notifierConnection +=
     m_camera->cameraDidChangeNotifier.connect(this, &MapView3D::cameraDidChange);
 
@@ -534,6 +638,60 @@ size_t MapView3D::flipAxis(const vm::direction direction) const
   return vm::find_abs_max_component(moveDirection(direction));
 }
 
+bool MapView3D::event(QEvent* event)
+{
+  if (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonPress)
+  {
+    const auto point = static_cast<QMouseEvent*>(event)->position();
+    if (rect().contains(point.toPoint()))
+      m_lastGroundViewportPosition = vm::vec2f{float(point.x()), float(point.y())};
+  }
+  return MapViewBase::event(event);
+}
+
+std::optional<SourcePropGroundPlacement> MapView3D::querySourcePropGround(
+  const vm::bbox3d& bounds) const
+{
+  if (!m_lastGroundViewportPosition || !isVisible())
+    return std::nullopt;
+  const auto point = *m_lastGroundViewportPosition;
+  const auto ray = vm::ray3d{m_camera->pickRay(point.x(), point.y())};
+  const auto proof = mdl::sourcePropGroundSupport(m_document.map(), ray, bounds);
+  if (!proof)
+    return std::nullopt;
+  const auto self = QPointer<const MapView3D>{this};
+  const auto generation = m_document.mapGeneration();
+  const auto cameraPosition = m_camera->position();
+  const auto direction = m_camera->direction();
+  const auto up = m_camera->up();
+  const auto viewSize = size();
+  const auto projection = m_camera->projectionMatrix();
+  return SourcePropGroundPlacement{
+    proof->position,
+    [self,
+     generation,
+     point,
+     cameraPosition,
+     direction,
+     up,
+     viewSize,
+     projection,
+     bounds,
+     proof] {
+      if (
+        !self || !self->isVisible() || self->m_document.mapGeneration() != generation
+        || self->m_lastGroundViewportPosition != std::optional{point}
+        || self->size() != viewSize || self->m_camera->projectionMatrix() != projection
+        || self->m_camera->position() != cameraPosition
+        || self->m_camera->direction() != direction || self->m_camera->up() != up)
+        return false;
+      const auto freshRay = vm::ray3d{self->m_camera->pickRay(point.x(), point.y())};
+      const auto fresh =
+        mdl::sourcePropGroundSupport(self->m_document.map(), freshRay, bounds);
+      return fresh && *fresh == *proof;
+    }};
+}
+
 vm::vec3d MapView3D::computePointEntityPosition(const vm::bbox3d& bounds) const
 {
   using namespace mdl::HitFilters;
@@ -580,8 +738,9 @@ void MapView3D::renderMap(
   renderer.render(renderContext, renderBatch);
 
   const auto& map = m_document.map();
-  if (const auto& bounds = map.selectionBounds();
-      bounds && renderContext.showSelectionGuide())
+  if (
+    const auto& bounds = map.selectionBounds();
+    bounds && renderContext.showSelectionGuide())
   {
     auto boundsRenderer = render::SelectionBoundsRenderer{*bounds};
     boundsRenderer.render(renderContext, renderBatch);

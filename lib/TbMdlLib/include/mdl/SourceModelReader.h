@@ -34,6 +34,7 @@ struct SourceModelVariant
   size_t vertexCount = 0;
   size_t firstMesh = 0;
   size_t meshCount = 0;
+  std::string name;
 };
 struct SourceModelBodyPart
 {
@@ -41,6 +42,7 @@ struct SourceModelBodyPart
   // A single-model part always selects zero; its on-disk base may be zero.
   uint32_t base = 0;
   std::vector<SourceModelVariant> models;
+  std::string name;
 };
 struct SourceModelGeometry
 {
@@ -51,10 +53,22 @@ struct SourceModelGeometry
   // Union of all emitted variants, not the bounds of an entity selection.
   std::array<float, 3> min;
   std::array<float, 3> max;
+  // Compiled with $staticprop. Other models are read in their reference (bind) pose.
+  bool staticProp = true;
 };
-// Classic static-prop LOD0 only. Throws std::runtime_error with a Source diagnostic.
+// Classic LOD0 geometry in the reference pose; eyeball meshes are omitted and flexes
+// are not applied. Throws std::runtime_error with a Source diagnostic.
 // Byte views need only remain alive for this call; the result owns all data.
 SourceModelGeometry readSourceModel(
   std::string_view mdl, std::string_view vvd, std::string_view vtx);
+// MDL-only catalogue classification. Unrecognized headers/invalid body tables
+// stay discoverable; hide only proven empty geometry across all body variants.
+enum class SourceModelGeometryKind
+{
+  Unknown,
+  Empty,
+  Renderable
+};
+SourceModelGeometryKind classifySourceModelGeometry(std::string_view mdl);
 constexpr size_t SourceModelMaxFileSize = 64u * 1024u * 1024u;
 } // namespace tb::mdl

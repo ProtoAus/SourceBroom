@@ -18,6 +18,7 @@
  */
 
 #include "ui/MapViewBar.h"
+#include "ui/SourceLightmapControls.h"
 
 #include <QHBoxLayout>
 #include <QResizeEvent>
@@ -52,6 +53,7 @@ void MapViewBar::createGui(MapDocument& document)
   m_toolBook->setContentsMargins(0, 0, 0, 0);
 
   m_viewEditor = new ViewPopupEditor{document};
+  m_viewEditor->setObjectName("viewOptionsControl");
 
 #if defined(Q_OS_MACOS)
   const auto vMargin = pref(Preferences::Theme) == Preferences::DarkTheme
@@ -66,6 +68,7 @@ void MapViewBar::createGui(MapDocument& document)
     LayoutConstants::WideHMargin, vMargin, LayoutConstants::WideHMargin, vMargin);
   layout->setSpacing(LayoutConstants::WideHMargin);
   layout->addLayout(m_toolBook, 1);
+  layout->addWidget(new SourceLightmapControls{document}, 0, Qt::AlignVCenter);
   layout->addWidget(m_viewEditor, 0, Qt::AlignVCenter);
 
   setLayout(layout);

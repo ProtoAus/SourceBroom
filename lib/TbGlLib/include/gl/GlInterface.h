@@ -193,6 +193,9 @@ public:
     GLsizei imageSize,
     const GLvoid* data) = 0;
 
+  // Backends without the extension must not receive anisotropy texture parameters.
+  virtual GLfloat maxTextureAnisotropy() { return 1.0f; }
+
   virtual void texParameterf(GLenum target, GLenum pname, GLfloat param) = 0;
   virtual void texParameteri(GLenum target, GLenum pname, GLint param) = 0;
 

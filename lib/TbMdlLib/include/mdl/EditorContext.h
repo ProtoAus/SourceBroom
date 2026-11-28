@@ -47,6 +47,7 @@ private:
   bool m_showPointEntities = true;
   bool m_showBrushes = true;
   bool m_showPatches = true;
+  bool m_showDisplacementBrushSides = true;
 
   bool m_blockSelection = false;
 
@@ -79,6 +80,10 @@ public:
 
   bool showPatches() const;
   void setShowPatches(bool showPatches);
+
+  // Whether non-displacement faces of brushes with a displacement face are drawn.
+  bool showDisplacementBrushSides() const;
+  void setShowDisplacementBrushSides(bool showDisplacementBrushSides);
 
   bool blockSelection() const;
   void setBlockSelection(bool blockSelection);

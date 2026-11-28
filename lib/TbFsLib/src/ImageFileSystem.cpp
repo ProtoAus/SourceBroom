@@ -23,7 +23,6 @@
 #include "fs/PathInfo.h"
 #include "fs/TraversalMode.h"
 
-#include "kd/overload.h"
 #include "kd/path_utils.h"
 
 #include <fmt/format.h>
@@ -87,10 +86,19 @@ void ImageFileSystemBase::addFile(const std::filesystem::path& path, GetImageFil
   auto& directoryEntry = findOrCreateCachedDirectory(
     path.parent_path(), std::get<ImageDirectoryEntry>(m_root));
 
-  auto name = path.filename();
+  addFile(directoryEntry, path.filename(), std::move(getFile));
+}
+
+void ImageFileSystemBase::addFile(
+  ImageDirectoryEntry& directoryEntry,
+  const std::filesystem::path& filename,
+  GetImageFile getFile)
+{
+  auto name = filename;
   auto nameLC = kdl::path_to_lower(name);
-  if (const auto entryIt = findChildEntry(directoryEntry, nameLC);
-      entryIt != directoryEntry.entries.end())
+  if (
+    const auto entryIt = findChildEntry(directoryEntry, nameLC);
+    entryIt != directoryEntry.entries.end())
   {
     *entryIt = ImageFileEntry{std::move(name), std::move(getFile)};
   }
@@ -125,15 +133,31 @@ const FileSystemMetadata* ImageFileSystemBase::metadata(
 Result<std::vector<std::filesystem::path>> ImageFileSystemBase::doFind(
   const std::filesystem::path& path, const TraversalMode& traversalMode) const
 {
+  return doFind(path, traversalMode, {});
+}
+
+Result<std::vector<std::filesystem::path>> ImageFileSystemBase::doFind(
+  const std::filesystem::path& path,
+  const TraversalMode& traversalMode,
+  const std::stop_token stopToken) const
+{
   const auto lock = std::shared_lock{*m_mutex};
   auto result = std::vector<std::filesystem::path>{};
+  const auto progress = stopToken.stop_possible()
+                          ? std::function<void()>{[this] { queryTraversalProgress(); }}
+                          : std::function<void()>{};
   withCachedEntry(
     kdl::path_to_lower(path),
     m_root,
     {},
     [&](const ImageEntry& entry, const std::filesystem::path& entryPath) {
-      collectCachedEntries(entry, entryPath, 0, traversalMode, result);
+      collectCachedEntries(
+        entry, entryPath, 0, traversalMode, result, stopToken, progress);
     });
+  if (stopToken.stop_requested())
+  {
+    return Error{"File system query cancelled"};
+  }
   return result;
 }
 
@@ -141,21 +165,16 @@ Result<std::shared_ptr<File>> ImageFileSystemBase::doOpenFile(
   const std::filesystem::path& path) const
 {
   const auto lock = std::shared_lock{*m_mutex};
-  return withCachedEntry(
-    kdl::path_to_lower(path),
-    m_root,
-    std::filesystem::path{},
-    [&](const ImageEntry& entry, const std::filesystem::path&) {
-      return std::visit(
-        kdl::overload(
-          [&](const ImageDirectoryEntry&) {
-            return Result<std::shared_ptr<File>>{
-              Error{fmt::format("Cannot open directory entry at {}", path)}};
-          },
-          [](const ImageFileEntry& fileEntry) { return fileEntry.payload(); }),
-        entry);
-    },
-    Result<std::shared_ptr<File>>{Error{fmt::format("{} not found", path)}});
+  const auto* entry = findCachedEntry(kdl::path_to_lower(path), m_root);
+  if (!entry)
+  {
+    return Error{fmt::format("{} not found", path)};
+  }
+  if (const auto* fileEntry = std::get_if<ImageFileEntry>(entry))
+  {
+    return fileEntry->payload();
+  }
+  return Error{fmt::format("Cannot open directory entry at {}", path)};
 }
 
 std::unordered_map<std::string, FileSystemMetadata> makeImageFileSystemMetadata(

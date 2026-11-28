@@ -6,6 +6,9 @@
 #include "mdl/SourceEditorMetadata.h"
 
 #include <algorithm>
+#include <map>
+#include <random>
+#include <set>
 #include <stdexcept>
 
 #include <catch2/catch_test_macros.hpp>
@@ -85,6 +88,192 @@ void apply(
   model.apply(*change, NativeVisgroupDirection::Forward, context);
 }
 } // namespace
+
+TEST_CASE("NativeVisgroups contextual ownership keeps exact admission boundaries")
+{
+  auto text = std::string{};
+  for (size_t i = 0; i < NativeVisgroups::MaxDepth + 3; ++i)
+  {
+    text += "entity { id " + std::to_string(i + 1) + " classname info_target }\n";
+  }
+  const auto document = VmfDocument::parse(text);
+  auto model = NativeVisgroups{document};
+  const auto original = model.snapshot();
+  auto context = NativeVisgroupContext{};
+  for (const auto& member : original.members)
+  {
+    context.members.push_back({member.id, {}, member.kind, true, true, true, {}});
+  }
+  auto valid = true;
+  SECTION("exact depth limit, including a shared completed ancestor chain")
+  {
+    for (size_t i = 0; i < NativeVisgroups::MaxDepth; ++i)
+    {
+      context.members[i].owner = context.members[i + 1].id;
+    }
+    // Process the deep suffix first so the limit must include cached depths.
+    std::ranges::reverse(context.members);
+  }
+  SECTION("one edge beyond depth limit")
+  {
+    for (size_t i = 0; i <= NativeVisgroups::MaxDepth; ++i)
+    {
+      context.members[i].owner = context.members[i + 1].id;
+    }
+    std::ranges::reverse(context.members);
+    valid = false;
+  }
+  SECTION("short ownership cycle")
+  {
+    context.members[0].owner = context.members[1].id;
+    context.members[1].owner = context.members[2].id;
+    context.members[2].owner = context.members[0].id;
+    valid = false;
+  }
+  SECTION("self ownership")
+  {
+    context.members[0].owner = context.members[0].id;
+    valid = false;
+  }
+  SECTION("repeated row")
+  {
+    context.members.push_back(context.members[0]);
+    valid = false;
+  }
+  SECTION("foreign row with colliding serial")
+  {
+    auto other = NativeVisgroups{document};
+    context.members[0].id = other.snapshot().members[0].id;
+    valid = false;
+  }
+  SECTION("foreign owner with colliding serial")
+  {
+    auto other = NativeVisgroups{document};
+    context.members[0].owner = other.snapshot().members[1].id;
+    valid = false;
+  }
+  SECTION("member budget before any indexing")
+  {
+    context.members.resize(NativeVisgroups::MaxMembers + 1, context.members[0]);
+    valid = false;
+  }
+  SECTION("registered owner without a context row remains an unbound terminal")
+  {
+    context.members[0].owner = context.members[1].id;
+    context.members.resize(1);
+    const auto snapshot = model.snapshot(context);
+    CHECK(snapshot.members[0].owner == original.members[1].id);
+    CHECK(snapshot.members[0].editable);
+    CHECK_FALSE(snapshot.members[1].editable);
+    CHECK(snapshot.members[1].contextRefusalReason == "unbound member");
+  }
+  SECTION("empty context")
+  {
+    context.members.clear();
+  }
+  if (valid)
+  {
+    CHECK_NOTHROW(model.snapshot(context));
+  }
+  else
+  {
+    CHECK_THROWS_AS(model.snapshot(context), std::invalid_argument);
+    CHECK_THROWS_AS(
+      model.prepare(NativeVisgroupRequest{original}, context), std::invalid_argument);
+  }
+  CHECK(model.snapshot().members == original.members);
+  CHECK(model.snapshot().revision == original.revision);
+  CHECK(serialized(document, model) == text);
+}
+
+TEST_CASE("NativeVisgroups contextual rows match an independent ownership walk")
+{
+  auto text = std::string{};
+  for (auto i = 0; i < 137; ++i)
+  {
+    text += "entity { id " + std::to_string(i + 1) + " classname info_target }\n";
+  }
+  const auto document = VmfDocument::parse(text);
+  auto model = NativeVisgroups{document};
+  const auto original = model.snapshot();
+  auto random = std::mt19937{0x5a55};
+  for (auto trial = 0; trial < 200; ++trial)
+  {
+    CAPTURE(trial);
+    auto context = NativeVisgroupContext{};
+    context.editable = trial % 3 != 0;
+    context.refusalReason = context.editable ? "" : "global refusal";
+    auto parents = std::map<NativeVisgroupMemberId, NativeVisgroupMemberId>{};
+    for (size_t i = 0; i < original.members.size(); ++i)
+    {
+      if (random() % 4 == 0)
+      {
+        continue; // A registered but unbound owner is a valid terminal.
+      }
+      const auto& member = original.members[i];
+      auto row = NativeVisgroupMemberContext{
+        member.id,
+        {},
+        member.kind,
+        random() % 2 == 0,
+        random() % 2 == 0,
+        random() % 2 == 0,
+        "row refusal"};
+      if (random() % 3 != 0)
+      {
+        // Alternate arbitrary graphs and ordered DAGs with shared suffixes.
+        const auto owner = trial % 2 == 0 ? random() % original.members.size()
+                                          : i + random() % (original.members.size() - i);
+        if (owner != i)
+        {
+          row.owner = original.members[owner].id;
+          parents.emplace(row.id, *row.owner);
+        }
+      }
+      context.members.push_back(row);
+    }
+    std::shuffle(context.members.begin(), context.members.end(), random);
+    auto valid = true;
+    for (const auto& row : context.members)
+    {
+      auto seen = std::set<NativeVisgroupMemberId>{};
+      auto current = row.id;
+      while (parents.contains(current))
+      {
+        if (!seen.insert(current).second || seen.size() > NativeVisgroups::MaxDepth)
+        {
+          valid = false;
+          break;
+        }
+        current = parents.at(current);
+      }
+    }
+    if (!valid)
+    {
+      CHECK_THROWS_AS(model.snapshot(context), std::invalid_argument);
+    }
+    else
+    {
+      auto expected = original.members;
+      for (const auto& row : context.members)
+      {
+        auto& member = *std::ranges::find(expected, row.id, &NativeVisgroupMember::id);
+        member.owner = row.owner;
+        member.active = row.active;
+        member.projected = row.projected;
+        member.editable = context.editable && row.active && row.projected && row.editable
+                          && member.refusalReason.empty();
+        member.contextRefusalReason =
+          context.editable ? row.refusalReason : context.refusalReason;
+        member.kind = row.kind;
+      }
+      CHECK(model.snapshot(context).members == expected);
+    }
+    CHECK(model.snapshot().members == original.members);
+    CHECK(model.snapshot().revision == original.revision);
+  }
+  CHECK(serialized(document, model) == text);
+}
 
 TEST_CASE("NativeVisgroups loaded state and acted manual membership emission")
 {

@@ -306,7 +306,11 @@ void ControlListBox::updateItems()
 {
   for (int i = 0; i < m_listWidget->count(); ++i)
   {
-    renderer(i)->updateItem();
+    auto* itemRenderer = renderer(i);
+    itemRenderer->updateItem();
+    auto* item = m_listWidget->item(i);
+    item->setData(Qt::AccessibleTextRole, itemRenderer->accessibleName());
+    item->setData(Qt::AccessibleDescriptionRole, itemRenderer->accessibleDescription());
   }
 }
 
@@ -368,6 +372,10 @@ void ControlListBox::addItemRenderer(ControlListBoxItemRenderer* renderer)
   m_listWidget->setItemWidget(widgetItem, wrapper);
   widgetItem->setSizeHint(renderer->minimumSizeHint());
   renderer->updateItem();
+  // These rows paint custom widgets, so DisplayRole intentionally stays empty.
+  // Expose their real, unelided labels to accessibility clients independently.
+  widgetItem->setData(Qt::AccessibleTextRole, renderer->accessibleName());
+  widgetItem->setData(Qt::AccessibleDescriptionRole, renderer->accessibleDescription());
   renderer->setSelected(m_listWidget->currentItem() == widgetItem, m_listWidget);
 }
 

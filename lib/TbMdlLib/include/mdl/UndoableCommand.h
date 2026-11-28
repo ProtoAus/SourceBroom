@@ -45,6 +45,8 @@ public:
 
   /** Only opt in when the last failed do left map and replay contents unchanged. */
   virtual bool canRetryFailedRedo() const;
+  /** Separate opt-in: failed undo must leave map and replay contents unchanged. */
+  virtual bool canRetryFailedUndo() const;
 
   virtual bool collateWith(UndoableCommand& command);
 

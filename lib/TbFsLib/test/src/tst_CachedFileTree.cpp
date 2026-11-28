@@ -55,6 +55,43 @@ void insertFile(TestEntry& root, const std::filesystem::path& path, const int pa
 
 TEST_CASE("CachedFileTree")
 {
+  SECTION("cancelled cached traversal leaves the warm tree reusable")
+  {
+    auto root = makeRoot();
+    insertFile(root, "Dir/File.txt", 1);
+    auto stop = std::stop_source{};
+    stop.request_stop();
+    auto result = std::vector<std::filesystem::path>{};
+    collectCachedEntries(root, {}, 0, TraversalMode::Recursive, result, stop.get_token());
+    CHECK(result.empty());
+    collectCachedEntries(root, {}, 0, TraversalMode::Recursive, result);
+    CHECK(result.size() == 2);
+  }
+
+  SECTION("cached traversal observes a mid-walk stop before visiting the remainder")
+  {
+    auto root = makeRoot();
+    insertFile(root, "Dir/First.txt", 1);
+    insertFile(root, "Dir/Second.txt", 2);
+    insertFile(root, "Other.txt", 3);
+    auto stop = std::stop_source{};
+    auto visited = size_t{0};
+    auto result = std::vector<std::filesystem::path>{};
+    collectCachedEntries(
+      root, {}, 0, TraversalMode::Recursive, result, stop.get_token(), [&] {
+        if (++visited == 3)
+        {
+          stop.request_stop();
+        }
+      });
+    CHECK(stop.stop_requested());
+    CHECK(visited == 3);
+    CHECK((result == std::vector<std::filesystem::path>{"Dir", "Dir/First.txt"}));
+    result.clear();
+    collectCachedEntries(root, {}, 0, TraversalMode::Recursive, result);
+    CHECK(result.size() == 4);
+  }
+
   SECTION("findOrCreateCachedDirectory")
   {
     SECTION("builds intermediate directories")
@@ -121,6 +158,61 @@ TEST_CASE("CachedFileTree")
     CHECK(getEntryName(*entry) == "File.txt");
 
     CHECK(findCachedEntry(kdl::path_to_lower("somedir/missing.txt"), root) == nullptr);
+  }
+
+  SECTION("entry-only lookup agrees with true-path traversal")
+  {
+    auto root = makeRoot();
+    insertFile(root, "Mixed/Deep/File.txt", 42);
+    findOrCreateCachedDirectory("Empty/", std::get<TestDirectoryEntry>(root));
+    for (const auto* name :
+         {"",
+          "Mixed",
+          "mixed/",
+          "MIXED/DEEP",
+          "mixed/deep/FILE.TXT",
+          "mixed/deep/file.txt/",
+          "mixed/deep/file.txt/child",
+          "mixed/missing",
+          "Empty",
+          "empty/",
+          "/mixed",
+          "./mixed",
+          "mixed/../Empty"})
+    {
+      const auto path = kdl::path_to_lower(name);
+      const auto* expected = withCachedEntry(
+        path,
+        root,
+        {},
+        [](const TestEntry& entry, const std::filesystem::path&) { return &entry; },
+        static_cast<const TestEntry*>(nullptr));
+      CAPTURE(name);
+      CHECK(findCachedEntry(path, root) == expected);
+    }
+  }
+
+  SECTION("directory growth preserves case, payloads and collision indexes")
+  {
+    auto root = makeRoot();
+    auto& rootDir = std::get<TestDirectoryEntry>(root);
+    for (int i = 0; i < 512; ++i)
+    {
+      insertFile(root, "Materials/Pack" + std::to_string(i) + "/Sub/File.txt", i);
+    }
+    for (int i = 0; i < 512; ++i)
+    {
+      const auto path =
+        std::filesystem::path{"materials/pack" + std::to_string(i) + "/sub/file.txt"};
+      const auto* file = findCachedEntry(path, root);
+      REQUIRE(file);
+      CHECK(std::get<TestFileEntry>(*file).payload == i);
+    }
+    auto& directory =
+      findOrCreateCachedDirectory("MATERIALS/pack0/sub/file.txt/", rootDir);
+    CHECK(directory.name == "file.txt");
+    CHECK(isDirectoryEntry(*findCachedEntry("materials/pack0/sub/file.txt", root)));
+    CHECK(getEntryName(*findCachedEntry("materials", root)) == "Materials");
   }
 
   SECTION("findChildEntry")
@@ -238,13 +330,14 @@ TEST_CASE("CachedFileTree")
 
       CHECK_THAT(
         result,
-        Catch::Matchers::UnorderedEquals(std::vector<std::filesystem::path>{
-          "SomeDir",
-          "SomeDir/File1.txt",
-          "SomeDir/NestedDir",
-          "SomeDir/NestedDir/File2.txt",
-          "OtherFile.txt",
-        }));
+        Catch::Matchers::UnorderedEquals(
+          std::vector<std::filesystem::path>{
+            "SomeDir",
+            "SomeDir/File1.txt",
+            "SomeDir/NestedDir",
+            "SomeDir/NestedDir/File2.txt",
+            "OtherFile.txt",
+          }));
     }
 
     SECTION("respects TraversalMode::Flat / depth limits")
@@ -259,10 +352,11 @@ TEST_CASE("CachedFileTree")
 
       CHECK_THAT(
         result,
-        Catch::Matchers::UnorderedEquals(std::vector<std::filesystem::path>{
-          "SomeDir",
-          "OtherFile.txt",
-        }));
+        Catch::Matchers::UnorderedEquals(
+          std::vector<std::filesystem::path>{
+            "SomeDir",
+            "OtherFile.txt",
+          }));
     }
   }
 }

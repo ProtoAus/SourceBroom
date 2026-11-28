@@ -123,6 +123,10 @@ enum class IOParameterType
   Float,
   Boolean,
   EHandle,
+  Vector,
+  Color255,
+  TargetDestination,
+  Script,
 };
 
 std::ostream& operator<<(std::ostream& lhs, IOParameterType rhs);

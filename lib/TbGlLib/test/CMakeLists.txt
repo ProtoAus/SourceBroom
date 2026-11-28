@@ -15,6 +15,8 @@ target_sources(TbGlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ShaderManager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ShaderProgram.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Resource.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ResourceAdmission.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ResourceId.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ResourceManager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Texture.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_TextureBuffer.cpp

@@ -26,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <shared_mutex>
+#include <stop_token>
 #include <string>
 #include <variant>
 
@@ -58,12 +59,18 @@ protected:
    * Guards m_cacheRoot against concurrent reload() and reads.
    */
   mutable std::shared_mutex m_mutex;
+  std::stop_token m_initialStopToken;
+  std::function<void()> m_indexingProgress;
 
 public:
   // Reports constructor reload errors synchronously; the callback is not retained.
+  // indexingProgress runs per entry during construction under the cache lock, must
+  // not reenter the filesystem, and is not retained after construction.
   explicit DiskFileSystem(
     const std::filesystem::path& root,
-    const std::function<void(const Error&)>& logInitialError = {});
+    const std::function<void(const Error&)>& logInitialError = {},
+    std::stop_token initialStopToken = {},
+    const std::function<void()>& indexingProgress = {});
   ~DiskFileSystem() override;
 
   const std::filesystem::path& root() const;
@@ -79,6 +86,10 @@ public:
     const std::filesystem::path& path, const std::string& key) const override;
 
 protected:
+  Result<std::vector<std::filesystem::path>> doFind(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::stop_token stopToken) const override;
   Result<std::vector<std::filesystem::path>> doFind(
     const std::filesystem::path& path, const TraversalMode& traversalMode) const override;
   Result<std::shared_ptr<File>> doOpenFile(

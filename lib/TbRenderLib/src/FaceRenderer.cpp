@@ -173,6 +173,8 @@ void FaceRenderer::render(RenderContext& context)
     shader.set("CameraPosition", context.camera().position());
     shader.set("ShadeFaces", shadeFaces);
     shader.set("ShowFog", showFog);
+    shader.set(
+      "ShowLightmapScale", context.render3D() && context.showSourceLightmapScale());
     shader.set("Alpha", m_alpha);
     shader.set("EnableMasked", false);
     shader.set("AlphaFuncCompare", size_t{0});

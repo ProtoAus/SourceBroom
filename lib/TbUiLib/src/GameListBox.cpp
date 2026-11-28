@@ -19,11 +19,15 @@
 
 #include "ui/GameListBox.h"
 
+#include <QIcon>
+#include <QPainter>
+
 #include "base/PreferenceManager.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameManager.h"
 #include "ui/AppController.h"
 #include "ui/ImageUtils.h"
+#include "ui/SourceAssetPicker.h"
 
 #include "kd/contracts.h"
 #include "kd/range_utils.h"
@@ -34,9 +38,29 @@
 
 namespace tb::ui
 {
-namespace
+QPixmap gameListIcon(const QPixmap& image)
 {
-auto makeGameDisplayInfo(const mdl::GameInfo& gameInfo)
+  if (image.isNull())
+    return {};
+  if (image.deviceIndependentSize() == QSizeF{32, 32})
+    return image; // Keep the existing CSS raster byte-for-byte and avoid resampling.
+  const auto ratio = image.devicePixelRatio();
+  const auto extent = qRound(32 * ratio);
+  auto result = QPixmap{extent, extent};
+  result.setDevicePixelRatio(ratio);
+  result.fill(Qt::transparent);
+  const auto fitted =
+    image.width() <= extent && image.height() <= extent
+      ? image
+      : image.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  auto painter = QPainter{&result};
+  painter.drawPixmap(
+    QPointF{(32 - fitted.width() / ratio) / 2, (32 - fitted.height() / ratio) / 2},
+    fitted);
+  return result;
+}
+
+GameDisplayInfo gameListDisplayInfo(const mdl::GameInfo& gameInfo)
 {
   auto gameName = gameInfo.gameConfig.name;
 
@@ -46,22 +70,42 @@ auto makeGameDisplayInfo(const mdl::GameInfo& gameInfo)
     iconPath = std::filesystem::path{"DefaultGameIcon.svg"};
   }
 
-  auto title = QString::fromStdString(
-    gameInfo.gameConfig.name
-    + (gameInfo.gameConfig.experimental ? " (experimental)" : ""));
+  auto title = QString::fromStdString(gameInfo.gameConfig.name);
 
-  const auto gamePath = pref(gameInfo.gamePathPreference);
+  auto gamePath = pref(gameInfo.gamePathPreference);
+  auto image = loadPixmap(iconPath);
+  // Explicit custom artwork wins. Otherwise use the same installed artwork as
+  // the material browser, with Generic Source identifying the engine as HL2.
+  if (
+    gameInfo.gameConfig.icon.empty()
+    && gameInfo.gameConfig.fileSystemConfig.packageFormat.format == "vpk")
+  {
+    auto installedPath = gamePath;
+    if (gameInfo.gameConfig.name == "Source 1 (Generic)")
+    {
+      installedPath = gameInfo.gamePathPreference.defaultValue;
+      if (installedPath.empty())
+      {
+        installedPath = "hl2";
+      }
+    }
+    const auto installed = sourceAssetGameIcon(installedPath).pixmap(64, 64);
+    if (!installed.isNull())
+      image = installed;
+  }
   auto subTitle = QString::fromStdString(
     gamePath.empty() ? std::string("Game not found") : gamePath.string());
 
+  const auto sourceProfile = std::ranges::any_of(
+    gameInfo.gameConfig.fileFormats,
+    [](const auto& format) { return format.format == "Source VMF"; });
   return GameDisplayInfo{
     std::move(gameName),
-    loadPixmap(iconPath),
+    sourceProfile ? gameListIcon(image) : std::move(image),
     std::move(title),
     std::move(subTitle),
   };
 }
-} // namespace
 
 GameListBox::GameListBox(
   AppController& appController, QWidget* parent, const bool sourceOnly)
@@ -100,7 +144,7 @@ void GameListBox::reloadGameInfos()
       [](const auto& format) { return format.format == "Source VMF"; });
     if (!m_sourceOnly || supportsSource)
     {
-      m_displayInfos.push_back(makeGameDisplayInfo(game));
+      m_displayInfos.push_back(gameListDisplayInfo(game));
     }
   }
 
@@ -124,7 +168,7 @@ void GameListBox::updateGameInfos()
   {
     if (const auto* gameInfo = gameManager.gameInfo(displayInfo.name))
     {
-      displayInfo = makeGameDisplayInfo(*gameInfo);
+      displayInfo = gameListDisplayInfo(*gameInfo);
     }
   }
   updateItems();

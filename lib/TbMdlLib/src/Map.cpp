@@ -104,9 +104,11 @@
 #include "version/Version.h"
 
 #include "kd/contracts.h"
+#include "kd/set_temp.h"
 #include "kd/filesystem_utils.h"
 #include "kd/path_utils.h"
 #include "kd/ranges/to.h"
+#include "kd/string_format.h"
 #include "kd/task_manager.h"
 
 #include <fmt/format.h>
@@ -150,22 +152,44 @@ auto createGameFileSystem(
   const GameInfo& gameInfo,
   const std::filesystem::path& gamePath,
   const std::vector<std::filesystem::path>& searchPaths,
-  Logger& logger)
+  Logger& logger,
+  const MapLoadContext& loadContext)
 {
   auto fs = std::make_unique<GameFileSystem>();
-  updateGameFileSystem(*fs, environmentConfig, gameInfo, gamePath, searchPaths, logger);
+  fs->setDisabledSourceMounts(loadContext.disabledSourceMounts);
+  loadContext.perform("Indexing game content", [&] {
+    fs->initialize(
+      environmentConfig,
+      gameInfo.gameConfig,
+      gamePath,
+      searchPaths,
+      logger,
+      loadContext.stopToken);
+  });
   return fs;
 }
 
 template <typename Resource>
 auto makeCreateResource(
   gl::ResourceManager& resourceManager,
-  const gl::ResourceLoadingPolicy policy = gl::ResourceLoadingPolicy::Eager)
+  const gl::ResourceLoadingPolicy policy = gl::ResourceLoadingPolicy::Eager,
+  std::function<void(std::function<void()>)> registerResource = {})
 {
-  return [&resourceManager, policy](auto resourceLoader) {
+  return [&resourceManager, policy, registerResource = std::move(registerResource)](
+           auto resourceLoader) {
     auto resource = std::make_shared<Resource>(std::move(resourceLoader));
     resource->setLoadingPolicy(policy);
-    resourceManager.addResource(resource);
+    auto registration = [&resourceManager, resource] {
+      resourceManager.addResource(resource);
+    };
+    if (registerResource)
+    {
+      registerResource(std::move(registration));
+    }
+    else
+    {
+      registration();
+    }
     return resource;
   };
 }
@@ -442,6 +466,19 @@ auto makeSetEntityModelsVisitor(EntityModelManager& manager, Logger& logger)
         });
       const auto* model = manager.model(modelSpec.path);
       entityNode.setModel(model);
+      if (!model && manager.missing(modelSpec.path))
+      {
+        // A default model of the game's definitions that the install lacks is not
+        // the mapper's concern. A model this entity names itself is.
+        const auto* named = entityNode.entity().property("model");
+        auto wanted = named ? kdl::str_to_lower(*named) : std::string{};
+        std::ranges::replace(wanted, '\\', '/');
+        if (
+          !wanted.empty() && wanted == kdl::str_to_lower(modelSpec.path.generic_string()))
+        {
+          manager.warnMissing(modelSpec.path);
+        }
+      }
     },
     [](BrushNode&) {},
     [](PatchNode&) {});
@@ -528,7 +565,8 @@ Map::Map(
   const vm::bbox3d& worldBounds,
   kdl::task_manager& taskManager,
   gl::ResourceManager& resourceManager,
-  Logger& logger)
+  Logger& logger,
+  const MapLoadContext& loadContext)
   : Map{
       environmentConfig,
       gameInfo,
@@ -538,7 +576,8 @@ Map::Map(
       DefaultDocumentName,
       taskManager,
       resourceManager,
-      logger}
+      logger,
+      loadContext}
 {
   setWorldDefaultProperties(
     *m_worldNode,
@@ -556,12 +595,19 @@ Map::Map(
   std::filesystem::path path,
   kdl::task_manager& taskManager,
   gl::ResourceManager& resourceManager,
-  Logger& logger)
+  Logger& logger,
+  const MapLoadContext& loadContext)
   : m_environmentConfig{environmentConfig}
   , m_gameInfo{gameInfo}
   , m_gamePath{gamePath}
+  , m_sourceDisabledMounts{loadContext.disabledSourceMounts}
   , m_gameFileSystem{createGameFileSystem(
-      m_environmentConfig, m_gameInfo, m_gamePath, searchPaths(*worldNode), logger)}
+      m_environmentConfig,
+      m_gameInfo,
+      m_gamePath,
+      searchPaths(*worldNode),
+      logger,
+      loadContext)}
   , m_taskManager{taskManager}
   , m_resourceManager{resourceManager}
   , m_logger{logger}
@@ -569,7 +615,10 @@ Map::Map(
   , m_entityModelManager{std::make_unique<EntityModelManager>(
       m_gameInfo,
       *m_gameFileSystem,
-      makeCreateResource<EntityModelDataResource>(m_resourceManager),
+      makeCreateResource<EntityModelDataResource>(
+        m_resourceManager,
+        gl::ResourceLoadingPolicy::Eager,
+        [this](auto registration) { registerAssetResource(std::move(registration)); }),
       logger)}
   , m_materialManager{std::make_unique<gl::MaterialManager>(logger)}
   , m_tagManager{std::make_unique<TagManager>()}
@@ -596,13 +645,24 @@ Map::Map(
 
   entityModelManager().reloadShaders(m_taskManager);
 
-  loadAssets();
+  loadAssets(loadContext);
   registerValidators();
+  // Configuration validation stays on the caller, retaining its existing error type.
   registerSmartTags();
-
-  initializeAllNodeTags();
-  initializeNodeIndex();
-  initializeEntityLinks();
+  loadContext.perform("Preparing editor scene", [&] {
+    initializeAllNodeTags();
+    loadContext.checkCancelled();
+    initializeNodeIndex();
+    loadContext.checkCancelled();
+    initializeEntityLinks();
+  });
+  loadContext.checkCancelled();
+  m_gameFileSystem->finishInitialLoad();
+  // Existing documents may process GL resources while the worker/event loop runs.
+  // Subscribe and publish this candidate's resources only after all jobs succeed.
+  m_notifierConnection += m_resourceManager.resourcesWereProcessedNotifier.connect(
+    this, &Map::resourcesWereProcessed);
+  publishAssetResources();
 }
 
 Map::~Map() = default;
@@ -615,7 +675,8 @@ Result<std::unique_ptr<Map>> Map::createMap(
   const vm::bbox3d& worldBounds,
   kdl::task_manager& taskManager,
   gl::ResourceManager& resourceManager,
-  Logger& logger)
+  Logger& logger,
+  const MapLoadContext& loadContext)
 {
   logger.info() << "Creating new document";
 
@@ -637,7 +698,9 @@ Result<std::unique_ptr<Map>> Map::createMap(
              initial,
              taskManager,
              resourceManager,
-             logger)
+             logger,
+             false,
+             loadContext)
            | kdl::transform([](auto map) {
                map->setPath(DefaultDocumentName);
                map->m_vmfSavedPath.clear();
@@ -656,7 +719,8 @@ Result<std::unique_ptr<Map>> Map::createMap(
                worldBounds,
                taskManager,
                resourceManager,
-               logger);
+               logger,
+               loadContext);
            });
 }
 
@@ -670,8 +734,13 @@ Result<std::unique_ptr<Map>> Map::loadMap(
   kdl::task_manager& taskManager,
   gl::ResourceManager& resourceManager,
   Logger& logger,
-  const bool readOnlyVmfPreview)
+  const bool readOnlyVmfPreview,
+  const MapLoadContext& loadContext)
 {
+  if (loadContext.stopToken.stop_requested())
+  {
+    return Error{std::string{MapLoadCancelledMessage}};
+  }
   if (!path.is_absolute())
   {
     return Error{"Path must be absolute"};
@@ -679,94 +748,150 @@ Result<std::unique_ptr<Map>> Map::loadMap(
 
   logger.info() << "Loading document from " << path;
 
+  // A Source-only profile is unambiguous even for an older extensionless save.
+  // Never send native bytes through the legacy MAP autodetect readers.
+  const auto& formats = gameInfo.gameConfig.fileFormats;
+  const auto sourceOnly =
+    formats.size() == 1 && formatFromName(formats.front().format) == MapFormat::SourceVMF;
   const auto nativeFormat =
     mapFormat == MapFormat::SourceVMF
-    || (mapFormat == MapFormat::Unknown && kdl::path_to_lower(path.extension()) == ".vmf");
+    || (mapFormat == MapFormat::Unknown && (sourceOnly || kdl::path_to_lower(path.extension()) == ".vmf"));
   if (readOnlyVmfPreview && !nativeFormat)
   {
     return Error{"Read-only compatibility preview requires a native VMF document"};
   }
   if (nativeFormat)
   {
-    return fs::Disk::openFile(path)
-           | kdl::and_then([&](auto file) -> Result<std::unique_ptr<Map>> {
-               try
-               {
-                 auto reader = file->reader().buffer();
-                 const auto config = EntityPropertyConfig{
-                   gameInfo.gameConfig.entityConfig.scaleExpression,
-                   gameInfo.gameConfig.entityConfig.setDefaultProperties};
-                 auto state = std::make_unique<VmfScene>(
-                   readOnlyVmfPreview
-                     ? VmfScene::readReadOnlyPreview(
-                         std::string{reader.stringView()}, worldBounds, config)
-                     : VmfScene::read(
-                         std::string{reader.stringView()}, worldBounds, config));
-                 if (readOnlyVmfPreview)
-                 {
-                   logger.warn()
-                     << "READ ONLY: partial native VMF compatibility preview; "
-                     << state->unprojectedSolidCount()
-                     << " native solids not projected. No repairs or edits; "
-                        "only an unchanged native copy may be saved.";
-                 }
-                 else
-                 {
-                   logger.warn()
-                     << "SourceBroom native VMF alpha: bounded brush/point "
-                        "authoring. Displacements are hull previews; "
-                        "unsupported attachments remain preserved and guarded.";
-                 }
-                 logger.warn()
-                   << "Source viewport: base-texture preview only. Source lighting, "
-                      "transparency and shader effects are not reproduced.";
-                 const auto& diagnostics = state->diagnostics();
-                 for (size_t i = 0; i < std::min(size_t{12}, diagnostics.size()); ++i)
-                 {
-                   logger.warn() << diagnostics[i].message;
-                 }
-                 if (diagnostics.size() > 12)
-                 {
-                   logger.warn()
-                     << (diagnostics.size() - 12)
-                     << " additional preserved native blocks/capability diagnostics";
-                 }
-                 auto world = state->takeWorld();
-                 auto map = std::make_unique<Map>(
-                   environmentConfig,
-                   gameInfo,
-                   std::move(gamePath),
-                   std::move(world),
-                   worldBounds,
-                   path,
-                   taskManager,
-                   resourceManager,
-                   logger);
-                 map->m_vmfSavedPath = path;
-                 map->m_vmfSavedBytes = state->document().source();
-                 map->m_vmfScene = std::move(state);
-                 return map;
-               }
-               catch (const std::exception& e)
-               {
-                 return Error{std::string{"Native VMF load refused: "} + e.what()};
-               }
-             });
+    try
+    {
+      auto state = std::unique_ptr<VmfScene>{};
+      auto fileError = std::optional<Error>{};
+      auto nativeFailure = std::exception_ptr{};
+      loadContext.perform("Reading native VMF", [&] {
+        auto opened = fs::Disk::openFile(path);
+        if (opened.is_error())
+        {
+          fileError = std::get<Error>(opened.error());
+          return;
+        }
+        try
+        {
+          auto file = std::move(opened) | kdl::value();
+          auto reader = file->reader().buffer();
+          const auto config = EntityPropertyConfig{
+            gameInfo.gameConfig.entityConfig.scaleExpression,
+            gameInfo.gameConfig.entityConfig.setDefaultProperties};
+          state = std::make_unique<VmfScene>(
+            readOnlyVmfPreview ? VmfScene::readReadOnlyPreview(
+                                   std::string{reader.stringView()},
+                                   worldBounds,
+                                   config,
+                                   loadContext.stopToken)
+                               : VmfScene::read(
+                                   std::string{reader.stringView()},
+                                   worldBounds,
+                                   config,
+                                   loadContext.stopToken));
+        }
+        catch (const MapLoadCancelled&)
+        {
+          throw;
+        }
+        catch (const std::exception&)
+        {
+          // Keep genuine parser/geometry refusals distinct from executor failures.
+          nativeFailure = std::current_exception();
+        }
+      });
+      if (fileError)
+      {
+        return *fileError;
+      }
+      if (nativeFailure)
+      {
+        std::rethrow_exception(nativeFailure);
+      }
+      if (readOnlyVmfPreview)
+      {
+        logger.warn() << "READ ONLY: partial native VMF compatibility preview; "
+                      << state->unprojectedSolidCount()
+                      << " native solids not projected. No repairs or edits; "
+                         "only an unchanged native copy may be saved.";
+      }
+      else
+      {
+        logger.warn() << "SourceBroom native VMF alpha: bounded brush/point "
+                         "authoring. Displacements are hull previews; "
+                         "unsupported attachments remain preserved and guarded.";
+      }
+      logger.warn() << "Source viewport: base-texture preview only. Source lighting, "
+                       "transparency and shader effects are not reproduced.";
+      const auto& diagnostics = state->diagnostics();
+      for (size_t i = 0; i < std::min(size_t{12}, diagnostics.size()); ++i)
+      {
+        logger.warn() << diagnostics[i].message;
+      }
+      if (diagnostics.size() > 12)
+      {
+        logger.warn() << (diagnostics.size() - 12)
+                      << " additional preserved native blocks/capability diagnostics";
+      }
+      auto world = state->takeWorld();
+      auto map = std::make_unique<Map>(
+        environmentConfig,
+        gameInfo,
+        std::move(gamePath),
+        std::move(world),
+        worldBounds,
+        path,
+        taskManager,
+        resourceManager,
+        logger,
+        loadContext);
+      map->m_vmfSavedPath = path;
+      map->m_vmfSavedBytes = state->document().source();
+      map->m_vmfScene = std::move(state);
+      return map;
+    }
+    catch (const MapLoadCancelled&)
+    {
+      return Error{std::string{MapLoadCancelledMessage}};
+    }
+    catch (const MapLoadWorkError& e)
+    {
+      return Error{e.what()};
+    }
+    catch (const std::exception& e)
+    {
+      return Error{std::string{"Native VMF load refused: "} + e.what()};
+    }
   }
 
   return loadWorldNode(
            mapFormat, gameInfo.gameConfig, worldBounds, path, taskManager, logger)
-         | kdl::transform([&](auto worldNode) {
-             return std::make_unique<Map>(
-               environmentConfig,
-               gameInfo,
-               std::move(gamePath),
-               std::move(worldNode),
-               worldBounds,
-               std::move(path),
-               taskManager,
-               resourceManager,
-               logger);
+         | kdl::and_then([&](auto worldNode) -> Result<std::unique_ptr<Map>> {
+             try
+             {
+               return std::make_unique<Map>(
+                 environmentConfig,
+                 gameInfo,
+                 std::move(gamePath),
+                 std::move(worldNode),
+                 worldBounds,
+                 std::move(path),
+                 taskManager,
+                 resourceManager,
+                 logger,
+                 loadContext);
+             }
+             catch (const MapLoadCancelled&)
+             {
+               return Error{std::string{MapLoadCancelledMessage}};
+             }
+             catch (const MapLoadWorkError& e)
+             {
+               return Error{e.what()};
+             }
            });
 }
 
@@ -855,6 +980,11 @@ const Grid& Map::grid() const
   return *m_grid;
 }
 
+const GameFileSystem& Map::gameFileSystem() const
+{
+  return *m_gameFileSystem;
+}
+
 const EnvironmentConfig& Map::environmentConfig() const
 {
   return m_environmentConfig;
@@ -934,7 +1064,10 @@ void Map::setGamePath(std::filesystem::path gamePath)
 {
   if (gamePath != m_gamePath)
   {
+    const auto notify = NotifyBeforeAndAfter{
+      gameFileSystemWillChangeNotifier, gameFileSystemDidChangeNotifier};
     m_gamePath = std::move(gamePath);
+    m_sourceMaterialLibraries.reset();
 
     updateGameFileSystem();
 
@@ -946,6 +1079,124 @@ void Map::setGamePath(std::filesystem::path gamePath)
   }
 }
 
+std::vector<std::filesystem::path> Map::sourceMaterialLibraries() const
+{
+  return m_sourceMaterialLibraries.value_or(
+    std::vector<std::filesystem::path>{m_gamePath});
+}
+
+Result<void> Map::setSourceMaterialLibraries(
+  std::vector<std::filesystem::path> directories)
+{
+  return setSourceContent(std::move(directories), m_sourceDisabledMounts);
+}
+
+const std::vector<std::string>& Map::sourceDisabledMounts() const
+{
+  return m_sourceDisabledMounts;
+}
+
+Result<void> Map::setSourceDisabledMounts(std::vector<std::string> appIds)
+{
+  return setSourceContent(m_sourceMaterialLibraries, std::move(appIds));
+}
+
+Result<void> Map::setSourceContent(
+  std::optional<std::vector<std::filesystem::path>> libraries,
+  std::vector<std::string> disabledMounts)
+{
+  if (m_worldNode->mapFormat() != MapFormat::SourceVMF)
+  {
+    return Error{"Game material libraries are only available for Source maps"};
+  }
+  if (commandProcessor().isTransactionActive())
+  {
+    return Error{"Finish or cancel the current edit before changing game libraries"};
+  }
+  auto normalized = std::optional<std::vector<std::filesystem::path>>{};
+  if (libraries)
+  {
+    normalized.emplace();
+    for (const auto& directory : *libraries)
+    {
+      auto error = std::error_code{};
+      auto path = std::filesystem::weakly_canonical(directory, error);
+      if (
+        error || !directory.is_absolute()
+        || !std::filesystem::is_regular_file(path / "gameinfo.txt", error) || error)
+      {
+        return Error{
+          "Each Source library must be an installed game directory containing "
+          "gameinfo.txt"};
+      }
+#ifdef _WIN32
+      path = kdl::path_to_lower(path);
+#endif
+      if (std::ranges::find(*normalized, path) == normalized->end())
+      {
+        normalized->push_back(std::move(path));
+      }
+    }
+  }
+  for (const auto& appId : disabledMounts)
+  {
+    if (appId.empty() || !std::ranges::all_of(appId, [](const unsigned char c) {
+          return c >= '0' && c <= '9';
+        }))
+    {
+      return Error{"A mounted game is named by its Steam app ID"};
+    }
+  }
+  std::ranges::sort(disabledMounts);
+  const auto [duplicates, last] = std::ranges::unique(disabledMounts);
+  disabledMounts.erase(duplicates, last);
+
+  const auto sameLibraries = libraries ? m_sourceMaterialLibraries == normalized
+                                       : !m_sourceMaterialLibraries.has_value();
+  if (sameLibraries && disabledMounts == m_sourceDisabledMounts)
+  {
+    return kdl::void_success;
+  }
+  // Build and validate before replacing any live resources. Bad gameinfo/includes
+  // must leave the existing catalogue, world bindings and user selection intact.
+  auto candidate = std::unique_ptr<GameFileSystem>{};
+  if (normalized)
+  {
+    candidate = std::make_unique<GameFileSystem>();
+    candidate->setDisabledSourceMounts(disabledMounts);
+    auto mounted = candidate->initializeSourceLibraries(*normalized, logger());
+    if (mounted.is_error())
+      return mounted;
+    candidate->finishInitialLoad();
+  }
+  const auto notify = NotifyBeforeAndAfter{
+    gameFileSystemWillChangeNotifier, gameFileSystemDidChangeNotifier};
+  invalidateSourceMaterialCatalogue();
+  m_sourceMaterialLibraries = std::move(normalized);
+  m_sourceDisabledMounts = std::move(disabledMounts);
+  m_gameFileSystem->setDisabledSourceMounts(m_sourceDisabledMounts);
+  clearEntityModels();
+  entityModelManager().clear();
+  if (candidate)
+  {
+    // EntityModelManager retains a reference to this outer filesystem. Keep its
+    // address stable; publish the already-validated replacement as a nested mount.
+    m_gameFileSystem->unmountAll();
+    m_gameFileSystem->mount("", std::move(candidate));
+    entityModelManager().reloadShaders(m_taskManager);
+  }
+  else
+  {
+    // The game's own content, as at load, in place.
+    updateGameFileSystem();
+    m_gameFileSystem->finishInitialLoad();
+  }
+  setEntityModels();
+  reloadMaterials();
+  setMaterials();
+  return kdl::void_success;
+}
+
 Result<std::unique_ptr<Map>> Map::reload()
 {
   if (!persistent())
@@ -953,6 +1204,8 @@ Result<std::unique_ptr<Map>> Map::reload()
     return Error{"Cannot reload transient document"};
   }
 
+  auto loadContext = MapLoadContext{};
+  loadContext.disabledSourceMounts = m_sourceDisabledMounts;
   return loadMap(
     environmentConfig(),
     gameInfo(),
@@ -963,7 +1216,8 @@ Result<std::unique_ptr<Map>> Map::reload()
     taskManager(),
     m_resourceManager,
     logger(),
-    isReadOnlyVmfPreview());
+    isReadOnlyVmfPreview(),
+    loadContext);
 }
 
 Result<void> Map::save()
@@ -1257,10 +1511,24 @@ void Map::updateAllFaceTags()
 void Map::updateFaceTagsAfterResourcesWhereProcessed(
   const std::vector<gl::ResourceId>& resourceIds)
 {
-  // Some textures contain embedded default values for surface flags and such, so we
-  // must update the face tags after the resources have been processed.
+  // Embedded texture defaults can affect face tags, but no registered matchers
+  // means this update cannot change any face tag/attribute. Redraw and other
+  // document observers still receive the resource notification.
+  if (resourceIds.empty() || m_tagManager->smartTags().empty())
+  {
+    return;
+  }
 
   const auto materials = m_materialManager->findMaterialsByTextureResourceId(resourceIds);
+  if (std::ranges::none_of(materials, [](const auto* material) {
+        return material->usageCount() != 0;
+      }))
+  {
+    // The manager also reports browser-only textures and other asset/document
+    // resources. No face can reference these materials when all usage counts are
+    // zero, so avoid traversing every brush for an unrelated notification.
+    return;
+  }
   const auto materialSet =
     std::unordered_set<const gl::Material*>{materials.begin(), materials.end()};
 
@@ -1331,15 +1599,41 @@ void Map::setIssueHidden(const Issue& issue, const bool hidden)
 }
 
 
-void Map::loadAssets()
+void Map::registerAssetResource(std::function<void()> registration)
 {
-  loadEntityDefinitions();
-  setEntityDefinitions();
-  setEntityModels();
+  if (m_stagingAssetResources)
+  {
+    m_pendingAssetResources.push_back(std::move(registration));
+  }
+  else
+  {
+    registration();
+  }
+}
+
+void Map::publishAssetResources()
+{
+  m_stagingAssetResources = false;
+  for (const auto& registration : m_pendingAssetResources)
+  {
+    registration();
+  }
+  m_pendingAssetResources.clear();
+}
+
+void Map::loadAssets(const MapLoadContext& loadContext)
+{
+  loadContext.perform("Loading entity definitions", [&] {
+    loadEntityDefinitions();
+    loadContext.checkCancelled();
+    // The candidate graph/managers and model registrations are still private.
+    setEntityDefinitions();
+    setEntityModels();
+  });
   // Source content was just indexed by createGameFileSystem. Explicit reloads
   // below still rescan loose files and archives; no cross-document cache is used.
-  loadMaterials(m_worldNode->mapFormat() != MapFormat::SourceVMF);
-  setMaterials();
+  loadMaterials(m_worldNode->mapFormat() != MapFormat::SourceVMF, loadContext);
+  loadContext.perform("Binding face materials", [&] { setMaterials(); });
 }
 
 void Map::clearAssets()
@@ -1397,14 +1691,122 @@ void Map::clearEntityDefinitions()
   m_entityDefinitionManager->clear();
 }
 
+bool Map::sourceMaterialCatalogueCurrent() const
+{
+  return m_sourceMaterialCatalogueCurrent;
+}
+
+void Map::invalidateSourceMaterialCatalogue()
+{
+  ++m_sourceMaterialRefreshEpoch;
+  m_sourceMaterialCatalogueCurrent = false;
+}
+
+Result<void> Map::prepareSourceMaterialRefresh()
+{
+  // Provenance belongs to the retained Map, not to any particular tool instance.
+  // Even preparation refusal or root reload failure cannot certify the old data.
+  invalidateSourceMaterialCatalogue();
+  const auto& config = gameInfo().gameConfig.materialConfig;
+  if (
+    m_worldNode->mapFormat() != MapFormat::SourceVMF || !config.shaderSearchPath.empty()
+    || !config.palette.empty() || m_worldNode->entity().property(EntityPropertyKeys::Wad))
+  {
+    return Error{
+      "Background refresh requires native Source materials without WAD, shader or "
+      "palette configuration"};
+  }
+  const auto notify = NotifyBeforeAndAfter{
+    gameFileSystemWillChangeNotifier, gameFileSystemDidChangeNotifier};
+  return m_gameFileSystem->reload();
+}
+
+Result<void> Map::commitSourceMaterialCatalogue(
+  const PreparedSourceMaterialPaths& prepared, const uint64_t expectedRevision)
+{
+  const auto& config = gameInfo().gameConfig.materialConfig;
+  const auto& input = prepared.config;
+  if (
+    m_worldNode->mapFormat() != MapFormat::SourceVMF
+    || m_worldNode->entity().property(EntityPropertyKeys::Wad)
+    || materialManager().catalogueRevision() != expectedRevision
+    || config.root != input.root || config.extensions != input.extensions
+    || config.palette != input.palette || config.property != input.property
+    || config.shaderSearchPath != input.shaderSearchPath
+    || config.excludes != input.excludes || m_preparedMaterialCollections
+    || !isCurrentDocumentStateObservable() || commandProcessor().isTransactionActive())
+  {
+    return Error{"Source material catalogue context changed; refresh again"};
+  }
+  const auto refreshEpoch = m_sourceMaterialRefreshEpoch;
+  // Build every material and register its resources on the owner thread BEFORE
+  // unbinding the old manager. No discovery or filesystem reload occurs here.
+  return loadPreparedSourceMaterialCollections(
+           *m_gameFileSystem,
+           prepared,
+           [create = makeCreateResource<gl::TextureResource>(
+              m_resourceManager,
+              gl::ResourceLoadingPolicy::OnDemand,
+              [this](auto registration) {
+                registerAssetResource(std::move(registration));
+              }),
+            fileSystem = m_gameFileSystem](auto loader) {
+             return create([loader = std::move(loader), fileSystem]() {
+               (void)fileSystem;
+               return loader();
+             });
+           })
+         | kdl::and_then([&](auto collections) -> Result<void> {
+             if (
+               refreshEpoch != m_sourceMaterialRefreshEpoch
+               || materialManager().catalogueRevision() != expectedRevision)
+             {
+               return Error{"Source material catalogue changed during preparation"};
+             }
+             m_preparedMaterialCollections.emplace(std::move(collections));
+             m_preparedSourceMaterialEpoch = refreshEpoch;
+             try
+             {
+               const auto nodes = std::vector<Node*>{&worldNode()};
+               const auto notifyNodes = NotifyBeforeAndAfter{
+                 nodesWillChangeNotifier, nodesDidChangeNotifier, nodes};
+               const auto notify = NotifyBeforeAndAfter{
+                 materialCollectionsWillChangeNotifier,
+                 materialCollectionsDidChangeNotifier};
+             }
+             catch (...)
+             {
+               m_preparedMaterialCollections.reset();
+               m_preparedSourceMaterialEpoch.reset();
+               throw;
+             }
+             m_preparedMaterialCollections.reset();
+             m_preparedSourceMaterialEpoch.reset();
+             if (
+               refreshEpoch != m_sourceMaterialRefreshEpoch
+               || !m_sourceMaterialCatalogueCurrent)
+             {
+               return Error{"Source material catalogue changed during commit"};
+             }
+             return kdl::void_success;
+           });
+}
+
 void Map::reloadMaterials()
 {
   clearMaterials();
   loadMaterials();
 }
 
-void Map::loadMaterials(const bool rescanFileSystems)
+void Map::loadMaterials(const bool rescanFileSystems, const MapLoadContext& loadContext)
 {
+  invalidateSourceMaterialCatalogue();
+  const auto refreshEpoch = m_sourceMaterialRefreshEpoch;
+  auto rootsReloaded = true;
+  const auto notify = NotifyBeforeAndAfter{
+    rescanFileSystems || m_worldNode->entity().property(EntityPropertyKeys::Wad),
+    gameFileSystemWillChangeNotifier,
+    gameFileSystemDidChangeNotifier};
   if (const auto* wadStr = m_worldNode->entity().property(EntityPropertyKeys::Wad))
   {
     const auto searchPaths = std::vector<std::filesystem::path>{
@@ -1426,36 +1828,45 @@ void Map::loadMaterials(const bool rescanFileSystems)
   if (rescanFileSystems)
   {
     m_gameFileSystem->reload() | kdl::transform_error([&](auto e) {
+      rootsReloaded = false;
       m_logger.error() << "Could not reload game file systems: " + e.msg;
     });
   }
 
   m_materialManager->clear();
 
-  loadMaterialCollections(
-    *m_gameFileSystem,
-    gameInfo().gameConfig.materialConfig,
-    [create = makeCreateResource<gl::TextureResource>(
-       m_resourceManager,
-       m_worldNode->mapFormat() == MapFormat::SourceVMF
-         ? gl::ResourceLoadingPolicy::OnDemand
-         : gl::ResourceLoadingPolicy::Eager),
-     fileSystem = m_gameFileSystem](auto loader) {
-      // A pending texture task may finish after its document/window is closed.
-      auto resource = create([loader = std::move(loader), fileSystem]() {
-        (void)fileSystem;
-        return loader();
-      });
-      return resource;
-    },
-    taskManager(),
-    m_logger)
-    | kdl::transform([&](auto materialCollections) {
-        m_materialManager->setMaterialCollections(std::move(materialCollections));
-      })
-    | kdl::transform_error([&](auto e) {
-        m_logger.error() << "Could not reload material collections: " + e.msg;
-      });
+  loadContext.perform("Building material catalogue", [&] {
+    loadMaterialCollections(
+      *m_gameFileSystem,
+      gameInfo().gameConfig.materialConfig,
+      [create = makeCreateResource<gl::TextureResource>(
+         m_resourceManager,
+         m_worldNode->mapFormat() == MapFormat::SourceVMF
+           ? gl::ResourceLoadingPolicy::OnDemand
+           : gl::ResourceLoadingPolicy::Eager,
+         [this](auto registration) { registerAssetResource(std::move(registration)); }),
+       fileSystem = m_gameFileSystem](auto loader) {
+        // A pending texture task may finish after its document/window is closed.
+        auto resource = create([loader = std::move(loader), fileSystem]() {
+          (void)fileSystem;
+          return loader();
+        });
+        return resource;
+      },
+      taskManager(),
+      m_logger,
+      loadContext.stopToken)
+      | kdl::transform([&](auto materialCollections) {
+          m_materialManager->setMaterialCollections(std::move(materialCollections));
+          if (rootsReloaded && refreshEpoch == m_sourceMaterialRefreshEpoch)
+          {
+            m_sourceMaterialCatalogueCurrent = true;
+          }
+        })
+      | kdl::transform_error([&](auto e) {
+          m_logger.error() << "Could not reload material collections: " + e.msg;
+        });
+  });
 }
 
 void Map::clearMaterials()
@@ -1553,13 +1964,24 @@ void Map::updateGameSearchPaths()
 
 void Map::updateGameFileSystem()
 {
-  mdl::updateGameFileSystem(
-    *m_gameFileSystem,
-    environmentConfig(),
-    gameInfo(),
-    gamePath(),
-    searchPaths(*m_worldNode),
-    logger());
+  invalidateSourceMaterialCatalogue();
+  const auto notify = NotifyBeforeAndAfter{
+    gameFileSystemWillChangeNotifier, gameFileSystemDidChangeNotifier};
+  if (m_sourceMaterialLibraries)
+  {
+    m_gameFileSystem->initializeSourceLibraries(*m_sourceMaterialLibraries, logger())
+      | kdl::transform_error([&](const Error& error) { logger().error() << error.msg; });
+  }
+  else
+  {
+    mdl::updateGameFileSystem(
+      *m_gameFileSystem,
+      environmentConfig(),
+      gameInfo(),
+      gamePath(),
+      searchPaths(*m_worldNode),
+      logger());
+  }
 
   entityModelManager().reloadShaders(m_taskManager);
 }
@@ -1718,6 +2140,14 @@ void Map::clearRepeatableCommands()
   m_repeatStack->clear();
 }
 
+void Map::notifyTransactionScopeDidClose()
+{
+  if (m_notifyingScopeClose)
+    return;
+  const auto guard = kdl::set_temp{m_notifyingScopeClose, true};
+  transactionScopeDidCloseNotifier();
+}
+
 void Map::startTransaction(std::string name, const TransactionScope scope)
 {
   logger().debug() << "Starting transaction '" + name + "'";
@@ -1742,7 +2172,14 @@ bool Map::commitTransaction()
     return false;
   }
 
-  if (m_vmfScene)
+  // Nested interactive commits are provisional steps of the outer gesture. Each
+  // command still validates its candidate before mutation. Certify the complete
+  // native scene once when that gesture commits, not on every mouse sample.
+  // One-shot edits, outer commits and the independent save checks remain strict.
+  const auto interactivePreview =
+    m_commandProcessor->outerLongRunningTransactionId().has_value()
+    && m_commandProcessor->transactionDepth() > 1;
+  if (m_vmfScene && !interactivePreview)
   {
     try
     {
@@ -1758,6 +2195,7 @@ bool Map::commitTransaction()
 
   m_commandProcessor->commitTransaction();
   m_repeatStack->commitTransaction();
+  notifyTransactionScopeDidClose();
   return true;
 }
 
@@ -1768,6 +2206,7 @@ void Map::cancelTransaction()
   m_repeatStack->rollbackTransaction();
   m_commandProcessor->commitTransaction();
   m_repeatStack->commitTransaction();
+  notifyTransactionScopeDidClose();
 }
 
 bool Map::isCurrentDocumentStateObservable() const
@@ -1819,9 +2258,6 @@ void Map::connectObservers()
 
   m_notifierConnection += m_editorContext->editorContextDidChangeNotifier.connect(
     editorContextDidChangeNotifier);
-
-  m_notifierConnection += m_resourceManager.resourcesWereProcessedNotifier.connect(
-    this, &Map::resourcesWereProcessed);
 }
 
 namespace
@@ -1962,9 +2398,35 @@ void Map::materialCollectionsWillChange()
 
 void Map::materialCollectionsDidChange()
 {
-  loadMaterials();
+  const auto preparedEpoch = m_preparedSourceMaterialEpoch;
+  if (m_preparedMaterialCollections)
+  {
+    // A distinct nodes-will/FS observer can invalidate the prepared epoch after
+    // the caller's guard. Check at the actual swap, not only after publication.
+    if (preparedEpoch && *preparedEpoch == m_sourceMaterialRefreshEpoch)
+    {
+      m_materialManager->clear();
+      m_materialManager->setMaterialCollections(
+        std::move(*m_preparedMaterialCollections));
+    }
+    else
+    {
+      m_sourceMaterialCatalogueCurrent = false;
+    }
+    // Discard without falling through to ordinary loading. The will handler
+    // already unbound faces; the common tail rebinds/tags the retained manager.
+    m_preparedMaterialCollections.reset();
+  }
+  else
+  {
+    loadMaterials();
+  }
   setMaterials();
   updateAllFaceTags();
+  if (preparedEpoch && *preparedEpoch == m_sourceMaterialRefreshEpoch)
+  {
+    m_sourceMaterialCatalogueCurrent = true;
+  }
 }
 
 void Map::entityDefinitionsWillChange()

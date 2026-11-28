@@ -82,6 +82,18 @@ std::ostream& operator<<(std::ostream& lhs, IOParameterType rhs)
   case IOParameterType::EHandle:
     lhs << "EHandle";
     break;
+  case IOParameterType::Vector:
+    lhs << "Vector";
+    break;
+  case IOParameterType::Color255:
+    lhs << "Color255";
+    break;
+  case IOParameterType::TargetDestination:
+    lhs << "TargetDestination";
+    break;
+  case IOParameterType::Script:
+    lhs << "Script";
+    break;
   }
   return lhs;
 }

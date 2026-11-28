@@ -27,6 +27,8 @@ varying vec3 modelNormal;
 varying vec4 faceColor;
 varying vec3 viewVector;
 varying float sourceBlendWeight;
+varying float sourceLightmapScale;
+varying vec2 sourceLightmapCoordinates;
 
 void main(void)
 {
@@ -37,4 +39,6 @@ void main(void)
   faceColor = Color;
   viewVector = CameraPosition - gl_Vertex.xyz;
   sourceBlendWeight = gl_MultiTexCoord1.x;
+  sourceLightmapScale = gl_MultiTexCoord1.y;
+  sourceLightmapCoordinates = gl_MultiTexCoord1.zw;
 }

@@ -50,6 +50,25 @@ TEST_CASE("SystemPaths")
     // cleanup
     SystemPaths::setPortable(false);
   }
+
+  SECTION("an override redirects the log and games but not portable mode")
+  {
+    const auto runnerDirectory = SystemPaths::userDataDirectory();
+    // The test runner itself must not use the owner's directory.
+    CHECK(runnerDirectory.filename() == "user-data");
+
+    const auto overridden = std::filesystem::path{"owned"} / "data";
+    SystemPaths::setUserDataDirectoryOverride(overridden);
+    CHECK(SystemPaths::userDataDirectory() == overridden);
+    CHECK(SystemPaths::logFilePath() == overridden / "SourceBroom.log");
+    CHECK(SystemPaths::userGamesDirectory() == overridden / "games");
+    SystemPaths::setPortable();
+    CHECK(SystemPaths::userDataDirectory() != overridden);
+    SystemPaths::setPortable(false);
+
+    SystemPaths::setUserDataDirectoryOverride(runnerDirectory);
+    CHECK(SystemPaths::userDataDirectory() == runnerDirectory);
+  }
 }
 
 } // namespace tb::ui

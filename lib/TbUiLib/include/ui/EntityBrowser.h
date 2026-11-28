@@ -23,10 +23,19 @@
 
 #include "base/NotifierConnection.h"
 
+#include <string>
+#include <unordered_set>
+#include <vector>
+
 class QPushButton;
 class QComboBox;
 class QLineEdit;
 class QScrollBar;
+
+namespace tb::mdl
+{
+class Node;
+}
 
 namespace tb::ui
 {
@@ -45,6 +54,14 @@ private:
   QLineEdit* m_filterBox = nullptr;
   QScrollBar* m_scrollBar = nullptr;
   EntityBrowserView* m_view = nullptr;
+  // Point entity classes placed most recently in maps of this game, most recent
+  // first. Stored per game, so they are there again in the next session.
+  std::vector<std::string> m_recentClassnames;
+  bool m_recentClassnamesUnsaved = false;
+  // Nodes that left the map. One that comes back (a move to another layer or group,
+  // an undone deletion) was not placed anew and does not count as recently used.
+  // Compared by address only, never dereferenced.
+  std::unordered_set<const mdl::Node*> m_removedNodes;
 
   NotifierConnection m_notifierConnection;
 
@@ -58,6 +75,9 @@ private:
   void createGui(AppController& appController);
 
   void connectObservers();
+  // Source maps group by kind of entity by default; other formats are unchanged.
+  void applyFormatDefaults();
+  void nodesWereAdded(const std::vector<mdl::Node*>& nodes);
 };
 
 } // namespace tb::ui

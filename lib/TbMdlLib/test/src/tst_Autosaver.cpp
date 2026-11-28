@@ -32,6 +32,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/TestFactory.h"
 #include "mdl/Transaction.h"
+#include "mdl/TransactionScope.h"
 #include "mdl/WorldNode.h"
 #include "version/Version.h"
 
@@ -228,6 +229,39 @@ TEST_CASE("Autosaver")
     autosaver.triggerAutosave();
 
     CHECK(env.fileExists("autosave/test.2.map"));
+  }
+
+  SECTION("Native VMF autosave waits for the outer drag transaction")
+  {
+    const auto source = std::string{R"(versioninfo { "formatversion" "100" }
+world { "id" "1" "classname" "worldspawn" "message" "original" })"};
+    env.createFile("drag.vmf", source);
+    auto nativeFixture = MapFixture{};
+    auto& nativeMap = nativeFixture.load(env.dir() / "drag.vmf");
+    auto autosaver = Autosaver{nativeMap, 0s};
+    nativeMap.startTransaction("Native drag", TransactionScope::LongRunning);
+    for (auto step = 1; step <= 4; ++step)
+    {
+      REQUIRE(setEntityProperty(nativeMap, "message", std::to_string(step)));
+      autosaver.triggerAutosave();
+      CHECK_FALSE(env.directoryExists("autosave"));
+      CHECK(env.loadFile("drag.vmf") == source);
+    }
+    REQUIRE(nativeMap.commitTransaction());
+    autosaver.triggerAutosave();
+    REQUIRE(env.fileExists("autosave/drag.1.vmf"));
+    const auto committed = env.loadFile("autosave/drag.1.vmf");
+    CHECK(committed.find("\"4\"") != std::string::npos);
+    CHECK(env.loadFile("drag.vmf") == source);
+    nativeMap.startTransaction("Cancelled drag", TransactionScope::LongRunning);
+    REQUIRE(setEntityProperty(nativeMap, "message", "cancelled"));
+    autosaver.triggerAutosave();
+    CHECK_FALSE(env.fileExists("autosave/drag.2.vmf"));
+    nativeMap.cancelTransaction();
+    autosaver.triggerAutosave();
+    CHECK_FALSE(env.fileExists("autosave/drag.2.vmf"));
+    CHECK(env.loadFile("autosave/drag.1.vmf") == committed);
+    CHECK(env.loadFile("drag.vmf") == source);
   }
 
   SECTION("Native VMF backups rotate as VMF and reopen without changing the source")

@@ -10,6 +10,7 @@ target_sources(TbFsLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FileSystemMetadata.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/IdPakFileSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ImageFileSystem.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/LazyDiskFileSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PathInfo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PathMatcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Reader.cpp

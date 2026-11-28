@@ -19,8 +19,10 @@
 
 #include "gl/Material.h"
 #include "gl/MaterialManager.h"
+#include "gl/ResourceManager.h"
 #include "gl/TextureResource.h"
 #include "mdl/Brush.h"
+#include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
@@ -34,6 +36,7 @@
 #include "mdl/Map_Geometry.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/NodeVisitor.h"
 #include "mdl/PatchNode.h"
 #include "mdl/TagManager.h"
 #include "mdl/TagMatcher.h"
@@ -43,6 +46,10 @@
 #include "kd/flat_set.h"
 #include "kd/vector_utils.h"
 
+#include <chrono>
+#include <iostream>
+#include <memory>
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::mdl
@@ -50,6 +57,27 @@ namespace tb::mdl
 
 namespace
 {
+
+// Count real model visits without adding production instrumentation or relying
+// on a wall-clock threshold for the unrelated-resource fast path.
+class VisitingBrushNode : public BrushNode
+{
+public:
+  using BrushNode::BrushNode;
+  mutable size_t visits = 0;
+
+private:
+  void doAccept(NodeVisitor& visitor) override
+  {
+    ++visits;
+    visitor.visit(*this);
+  }
+  void doAccept(ConstNodeVisitor& visitor) const override
+  {
+    ++visits;
+    visitor.visit(*this);
+  }
+};
 
 class TestCallback : public TagMatcherCallback
 {
@@ -778,6 +806,164 @@ TEST_CASE("Map_TagManagement")
       CHECK(!tag.matches(*patchNode));
     }
   }
+}
+
+TEST_CASE("Map resource notifications skip unrelated face traversals", "[resources]")
+{
+  auto config = Quake2FixtureConfig;
+  config.gameInfo.gameConfig.smartTags = {
+    SmartTag{"embedded", {}, std::make_unique<SurfaceFlagsTagMatcher>(1)}};
+  auto fixture = MapFixture{};
+  auto& map = fixture.create(config);
+  const auto shared = gl::createTextureResource(gl::Texture{16, 16});
+  const auto gallery = gl::createTextureResource(gl::Texture{16, 16});
+  const auto foreign = gl::createTextureResource(gl::Texture{16, 16});
+  map.materialManager().setMaterialCollections(
+    kdl::vec_from(
+      gl::MaterialCollection{kdl::vec_from(
+        gl::Material{"used", shared},
+        gl::Material{"shared_alias", shared},
+        gl::Material{"gallery", gallery})}));
+  auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+  auto* brush = new VisitingBrushNode{builder.createCube(64, "used") | kdl::value()};
+  addNodes(map, {{&parentForNodes(map), {brush}}});
+  const auto& tag = map.tagManager().smartTag("embedded");
+  REQUIRE(map.materialManager().material("used")->usageCount() == 6);
+  REQUIRE(map.materialManager().material("shared_alias")->usageCount() == 0);
+  REQUIRE(map.materialManager().material("gallery")->usageCount() == 0);
+  for (const auto& face : brush->brush().faces())
+  {
+    REQUIRE_FALSE(face.hasTag(tag));
+  }
+  const auto count = map.modificationCount();
+  brush->visits = 0;
+  SECTION("empty processing batches do not traverse the world")
+  {
+    map.resourceManager().resourcesWereProcessedNotifier(std::vector<gl::ResourceId>{});
+    CHECK(brush->visits == 0);
+  }
+  SECTION("resources from another document or asset family do not traverse the world")
+  {
+    map.resourceManager().resourcesWereProcessedNotifier(
+      std::vector<gl::ResourceId>{foreign->id()});
+    CHECK(brush->visits == 0);
+  }
+  SECTION("unreferenced browser materials do not traverse the world")
+  {
+    map.resourceManager().resourcesWereProcessedNotifier(
+      std::vector<gl::ResourceId>{gallery->id()});
+    CHECK(brush->visits == 0);
+  }
+  SECTION("used resources still update embedded face tags, including shared IDs")
+  {
+    shared->get()->setEmbeddedDefaults(gl::Q2EmbeddedDefaults{1, 0, 0});
+    map.resourceManager().resourcesWereProcessedNotifier(
+      std::vector<gl::ResourceId>{shared->id()});
+    CHECK(brush->visits == 1);
+    for (const auto& face : brush->brush().faces())
+    {
+      CHECK(face.hasTag(tag));
+    }
+    brush->visits = 0;
+    shared->get()->setEmbeddedDefaults(gl::Q2EmbeddedDefaults{0, 0, 0});
+    map.resourceManager().resourcesWereProcessedNotifier(
+      std::vector<gl::ResourceId>{
+        gallery->id(), shared->id(), shared->id(), foreign->id()});
+    CHECK(brush->visits == 1);
+    for (const auto& face : brush->brush().faces())
+    {
+      CHECK_FALSE(face.hasTag(tag));
+    }
+  }
+  CHECK(map.modificationCount() == count);
+}
+
+TEST_CASE("Map resource notifications skip maps without smart tags", "[resources]")
+{
+  auto config = Quake2FixtureConfig;
+  config.gameInfo.gameConfig.smartTags.clear();
+  auto fixture = MapFixture{};
+  auto& map = fixture.create(config);
+  REQUIRE(map.tagManager().smartTags().empty());
+  const auto image = gl::createTextureResource(gl::Texture{16, 16});
+  map.materialManager().setMaterialCollections(
+    kdl::vec_from(gl::MaterialCollection{kdl::vec_from(gl::Material{"used", image})}));
+  auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+  auto* brush = new VisitingBrushNode{builder.createCube(64, "used") | kdl::value()};
+  addNodes(map, {{&parentForNodes(map), {brush}}});
+  REQUIRE(map.materialManager().material("used")->usageCount() == 6);
+  const auto count = map.modificationCount();
+  image->get()->setEmbeddedDefaults(gl::Q2EmbeddedDefaults{1, 0, 0});
+  brush->visits = 0;
+  map.resourceManager().resourcesWereProcessedNotifier(
+    std::vector<gl::ResourceId>{image->id()});
+  CHECK(brush->visits == 0);
+  for (const auto& face : brush->brush().faces())
+  {
+    CHECK(face.tagMask() == 0);
+    CHECK(face.resolvedSurfaceFlags() == 1);
+  }
+  CHECK(map.modificationCount() == count);
+}
+
+TEST_CASE("Map resource notification profiling opt-in", "[.][resources][profiling]")
+{
+  auto config = Quake2FixtureConfig;
+  config.gameInfo.gameConfig.smartTags.clear();
+  auto fixture = MapFixture{};
+  auto& map = fixture.create(config);
+  const auto used = gl::createTextureResource(gl::Texture{16, 16});
+  const auto gallery = gl::createTextureResource(gl::Texture{16, 16});
+  const auto foreign = gl::createTextureResource(gl::Texture{16, 16});
+  map.materialManager().setMaterialCollections(
+    kdl::vec_from(
+      gl::MaterialCollection{
+        kdl::vec_from(gl::Material{"used", used}, gl::Material{"gallery", gallery})}));
+  auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+  const auto cube = builder.createCube(64, "used") | kdl::value();
+  auto nodes = std::vector<Node*>{};
+  auto brushes = std::vector<VisitingBrushNode*>{};
+  for (auto i = 0; i < 8192; ++i)
+  {
+    auto* brush = new VisitingBrushNode{cube};
+    nodes.push_back(brush);
+    brushes.push_back(brush);
+  }
+  addNodes(map, {{&parentForNodes(map), nodes}});
+  const auto count = map.modificationCount();
+  REQUIRE(map.materialManager().material("used")->usageCount() == 8192 * 6);
+  const auto batches = std::vector<std::pair<std::string, std::vector<gl::ResourceId>>>{
+    {"empty", {}},
+    {"foreign", {foreign->id()}},
+    {"gallery", {gallery->id()}},
+    {"used", {used->id()}}};
+  for (const auto& [name, ids] : batches)
+  {
+    for (auto sample = 0; sample < 3; ++sample)
+    {
+      for (auto* brush : brushes)
+      {
+        brush->visits = 0;
+      }
+      const auto start = std::chrono::steady_clock::now();
+      for (auto i = 0; i < 100; ++i)
+      {
+        map.resourceManager().resourcesWereProcessedNotifier(ids);
+      }
+      const auto ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+      auto visits = size_t{0};
+      for (const auto* brush : brushes)
+      {
+        visits += brush->visits;
+      }
+      std::cout << "RESOURCE_TAG_PROFILE brushes=8192 faces=49152 notifications=100 case="
+                << name << " sample=" << sample << " ms=" << ms
+                << " brush_visits=" << visits << '\n';
+    }
+  }
+  CHECK(map.modificationCount() == count);
 }
 
 } // namespace tb::mdl

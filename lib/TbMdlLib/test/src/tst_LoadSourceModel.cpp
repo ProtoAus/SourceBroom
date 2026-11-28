@@ -713,4 +713,35 @@ TEST_CASE("Source VMT alpha and culling control brush and prop render policy")
     }
   }
 }
+
+TEST_CASE("findSourceSpriteMaterial")
+{
+  auto entries = std::vector<fs::Entry>{};
+  entries.push_back(
+    fs::DirectoryEntry{
+      "materials",
+      {fs::DirectoryEntry{
+        "sprites",
+        {fs::FileEntry{"glow01.vmt", file("Sprite { $basetexture sprites/glow01 }")}}}}});
+  auto fs = fs::TestFileSystem{fs::DirectoryEntry{"", std::move(entries)}, {}};
+
+  using Path = std::filesystem::path;
+  CHECK(
+    findSourceSpriteMaterial("sprites/glow01", fs)
+    == Path{"materials/sprites/glow01.vmt"});
+  CHECK(
+    findSourceSpriteMaterial("sprites/glow01.vmt", fs)
+    == Path{"materials/sprites/glow01.vmt"});
+  CHECK(
+    findSourceSpriteMaterial("materials/sprites/glow01.vmt", fs)
+    == Path{"materials/sprites/glow01.vmt"});
+  // The GoldSrc spelling that FGD defaults (env_sprite) and many maps still use.
+  CHECK(
+    findSourceSpriteMaterial("sprites/glow01.spr", fs)
+    == Path{"materials/sprites/glow01.vmt"});
+
+  CHECK_FALSE(findSourceSpriteMaterial("sprites/missing.spr", fs));
+  CHECK_FALSE(findSourceSpriteMaterial("models/props/crate.mdl", fs));
+  CHECK_FALSE(findSourceSpriteMaterial("", fs));
+}
 } // namespace tb::mdl

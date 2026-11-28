@@ -114,6 +114,29 @@ TEST_CASE("EntityDefinitionManager")
     CHECK(manager.definition("alpha_one") == nullptr);
   }
 
+  SECTION("revision")
+  {
+    // A view that borrows definition pointers compares revisions to see that they are
+    // stale. Reads leave it alone; every replacement changes it.
+    const auto loaded = manager.revision();
+    CHECK(manager.definition("alpha_one") != nullptr);
+    CHECK(
+      manager.definitions(EntityDefinitionType::Point, EntityDefinitionSortOrder::Name)
+        .size()
+      == 4);
+    CHECK(manager.revision() == loaded);
+
+    manager.setDefinitions({{"other", {}, "", {}, PointEntityDefinition{}}});
+    const auto replaced = manager.revision();
+    CHECK(replaced != loaded);
+    manager.clear();
+    CHECK(manager.revision() != replaced);
+    CHECK(manager.revision() != loaded);
+
+    // Another manager never repeats a revision, even at a reused address.
+    CHECK(EntityDefinitionManager{}.revision() != manager.revision());
+  }
+
   SECTION("definition")
   {
     CHECK(manager.definition("alpha_one") != nullptr);

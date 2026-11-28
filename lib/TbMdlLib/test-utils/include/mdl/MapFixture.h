@@ -82,6 +82,8 @@ private:
 
 public:
   explicit MapFixture();
+  // Optional diagnostic sink for opt-in/native qualification; default stays quiet.
+  explicit MapFixture(std::unique_ptr<Logger> logger);
   ~MapFixture();
 
   defineMove(MapFixture);

@@ -58,31 +58,6 @@ namespace tb::render
 namespace
 {
 
-class SelectedBrushRendererFilter : public BrushRenderer::DefaultFilter
-{
-public:
-  explicit SelectedBrushRendererFilter(const mdl::EditorContext& context)
-    : DefaultFilter{context}
-  {
-  }
-
-  RenderSettings markFaces(const mdl::BrushNode& brushNode) const override
-  {
-    if (!(visible(brushNode) && editable(brushNode)))
-    {
-      return renderNothing();
-    }
-
-    const auto brushSelected = selected(brushNode);
-    const auto& brush = brushNode.brush();
-    for (const auto& face : brush.faces())
-    {
-      face.setMarked(brushSelected || selected(brushNode, face));
-    }
-    return {FaceRenderPolicy::RenderMarked, EdgeRenderPolicy::RenderIfEitherFaceMarked};
-  }
-};
-
 class LockedBrushRendererFilter : public BrushRenderer::DefaultFilter
 {
 public:
@@ -176,7 +151,7 @@ std::unique_ptr<ObjectRenderer> createSelectionRenderer(mdl::Map& map)
     map.logger(),
     map.entityModelManager(),
     map.editorContext(),
-    SelectedBrushRendererFilter{map.editorContext()});
+    BrushRenderer::SelectedFilter{map.editorContext()});
 }
 
 std::unique_ptr<ObjectRenderer> createLockRenderer(mdl::Map& map)
@@ -362,6 +337,8 @@ void MapRenderer::setupSelectionRenderer(ObjectRenderer& renderer)
   renderer.setOverlayBackgroundColor(
     pref(Preferences::SelectedInfoOverlayBackgroundColor));
   renderer.setShowBrushEdges(true);
+  renderer.setShowDisplacementTriangles(
+    pref(Preferences::ShowSourceDisplacementWireframe));
   renderer.setShowOccludedObjects(true);
   renderer.setOccludedEdgeColor(RgbaF{
     pref(Preferences::SelectedEdgeColor).to<RgbF>(),
@@ -376,6 +353,7 @@ void MapRenderer::setupSelectionRenderer(ObjectRenderer& renderer)
   renderer.setEntityBoundsColor(pref(Preferences::SelectedEdgeColor));
   renderer.setShowEntityAngles(true);
   renderer.setEntityAngleColor(pref(Preferences::AngleIndicatorColor));
+  renderer.setShowEntityHelpers(true);
 
   renderer.setBrushFaceColor(pref(Preferences::FaceColor));
   renderer.setBrushEdgeColor(pref(Preferences::SelectedEdgeColor));
@@ -671,6 +649,10 @@ void MapRenderer::connectObservers()
     m_map.selectionDidChangeNotifier.connect(this, &MapRenderer::selectionDidChange);
   m_notifierConnection += m_map.materialCollectionsWillChangeNotifier.connect(
     this, &MapRenderer::materialCollectionsWillChange);
+  m_notifierConnection += m_map.gameFileSystemWillChangeNotifier.connect(
+    this, &MapRenderer::gameFileSystemWillChange);
+  m_notifierConnection += m_map.gameFileSystemDidChangeNotifier.connect(
+    this, &MapRenderer::gameFileSystemDidChange);
   m_notifierConnection += m_map.entityDefinitionsDidChangeNotifier.connect(
     this, &MapRenderer::entityDefinitionsDidChange);
   m_notifierConnection +=
@@ -823,6 +805,23 @@ void MapRenderer::resourcesWereProcessed(const std::vector<gl::ResourceId>& reso
 void MapRenderer::materialCollectionsWillChange()
 {
   invalidateRenderers(Renderer::All);
+}
+
+void MapRenderer::gameFileSystemWillChange()
+{
+  // The mounted content is about to be replaced, and with it the materials the
+  // renderers have borrowed. A game path change reaches them as a preference change;
+  // a change of game libraries or mounts does not.
+  invalidateRenderers(Renderer::All);
+  invalidateEntityDecalRenderer();
+}
+
+void MapRenderer::gameFileSystemDidChange()
+{
+  reloadEntityModels();
+  invalidateRenderers(Renderer::All);
+  invalidateEntityDecalRenderer();
+  invalidateEntityLinkRenderer();
 }
 
 void MapRenderer::entityDefinitionsDidChange()

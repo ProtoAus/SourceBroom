@@ -87,6 +87,7 @@
 #include "ui/QKeySequenceUtils.h"
 #include "ui/SelectionTool.h"
 #include "ui/SignalDelayer.h"
+#include "ui/SourcePropBrowser.h"
 
 #include "kd/contracts.h"
 #include "kd/ranges/to.h"
@@ -132,6 +133,12 @@ void MapViewBase::mapViewBaseVirtualInit()
   createActionsAndUpdatePicking();
 }
 
+std::optional<SourcePropGroundPlacement> MapViewBase::querySourcePropGround(
+  const vm::bbox3d& /* bounds */) const
+{
+  return std::nullopt;
+}
+
 MapViewBase::~MapViewBase()
 {
   // Deleting m_compass will access the VBO so we need to be current
@@ -159,6 +166,8 @@ void MapViewBase::connectObservers()
     m_document.documentWasLoadedNotifier.connect(this, &MapViewBase::documentWasLoaded);
   m_notifierConnection +=
     m_document.documentDidChangeNotifier.connect(this, &MapViewBase::documentDidChange);
+  m_notifierConnection +=
+    m_document.lightmapBrushDidChangeNotifier.connect([this] { update(); });
   m_notifierConnection +=
     m_document.selectionDidChangeNotifier.connect(this, &MapViewBase::selectionDidChange);
 
@@ -654,6 +663,12 @@ void MapViewBase::resetCameraZoom()
 
 void MapViewBase::cancel()
 {
+  if (m_document.lightmapPainterActive())
+  {
+    ToolBoxConnector::cancelDrag();
+    m_document.setLightmapPainterActive(false);
+    return;
+  }
   if (!ToolBoxConnector::cancel())
   {
     auto& map = m_document.map();
@@ -926,6 +941,7 @@ ActionContext::Type MapViewBase::actionContext() const
     : m_toolBox.controlPointToolActive() ? ActionContext::ControlPointTool
     : m_toolBox.rotateToolActive()       ? ActionContext::RotateTool
     : m_toolBox.sweepToolActive()        ? ActionContext::SweepTool
+    : m_toolBox.surfRampToolActive()     ? ActionContext::SurfRampTool
     : m_toolBox.scaleToolActive()        ? ActionContext::ScaleTool
     : m_toolBox.shearToolActive()        ? ActionContext::ShearTool
                                          : ActionContext::NoTool;
@@ -1010,6 +1026,8 @@ void MapViewBase::renderContents(gl::Gl& gl)
     pref(Preferences::FaceRenderMode) != Preferences::FaceRenderModeSkip);
   renderContext.setShowEdges(pref(Preferences::ShowEdges));
   renderContext.setShadeFaces(pref(Preferences::ShadeFaces));
+  renderContext.setShowSourceLightmapScale(
+    bool(m_document.map().vmfScene()) && pref(Preferences::ShowSourceLightmapScale));
   renderContext.setShowPointEntities(pref(Preferences::ShowPointEntities));
   renderContext.setShowPointEntityModels(pref(Preferences::ShowPointEntityModels));
   renderContext.setShowEntityClassnames(pref(Preferences::ShowEntityClassnames));

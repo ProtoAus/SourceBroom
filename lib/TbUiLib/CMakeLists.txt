@@ -104,11 +104,13 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCameraEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCordonEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeVisgroupEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeVisgroupMemberModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapView2D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapView3D.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapViewActivationTracker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapViewBar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceLightmapControls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapViewBase.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapViewContainer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapViewToolBox.cpp
@@ -143,6 +145,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RenderView.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ReplaceMaterialDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotateToolPage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityDirectionToolPage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SurfRampDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SweepToolPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ScaleToolPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SearchBox.cpp
@@ -158,8 +162,21 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartWadEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceBuild.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceBuildDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceBuildOutput.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceToolInstaller.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDocumentReader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceLoadProgress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceToolsDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceMaterialBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceAssetPicker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SliderField.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDisplacementPaintBar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourcePropBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourcePropModelList.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourcePropCatalogueTask.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceMaterialCatalogueTask.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourcePropFolderList.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceModelPreview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SpinControl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Splitter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StandardShortcut.cpp
@@ -295,11 +312,13 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/NativeCameraEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/NativeCordonEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/NativeVisgroupEditor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/NativeVisgroupMemberModel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapView2D.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapView3D.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapViewActivationTracker.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapViewBar.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceLightmapControls.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapViewBase.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapViewContainer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/MapViewLayout.h
@@ -336,6 +355,8 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RenderView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ReplaceMaterialDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/RotateToolPage.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceEntityDirectionToolPage.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SurfRampDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SweepToolPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ScaleToolPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SearchBox.h
@@ -351,8 +372,19 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartWadEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceBuild.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceBuildDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceBuildOutput.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceToolInstaller.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceDocumentReader.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceLoadProgress.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceToolsDialog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceMaterialBrowser.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceAssetPicker.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SliderField.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceDisplacementPaintBar.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourcePropBrowser.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourcePropModelList.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourcePropFolderList.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceModelPreview.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SpinControl.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Splitter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/StandardShortcut.h
@@ -391,6 +423,7 @@ target_link_libraries(TbUiLib
     PrecompileStdHeaders
     cpptrace::cpptrace
     ctre::ctre
+    miniz
     Qt6::Svg
     TbVersionLib
   PUBLIC

@@ -78,6 +78,7 @@ class InfoPanel;
 class Inspector;
 enum class InspectorPage;
 class MapDocument;
+class SurfRampDialog;
 class MapViewBase;
 class MapViewToolBox;
 class ObjExportDialog;
@@ -115,6 +116,7 @@ private:
 
   QPointer<CompilationDialog> m_compilationDialog;
   QPointer<ObjExportDialog> m_objExportDialog;
+  QPointer<SurfRampDialog> m_surfRampDialog;
 
   std::optional<std::string> m_lastCompilationProfileName;
 
@@ -366,6 +368,11 @@ public:
   void toggleMaximizeCurrentView();
   bool currentViewMaximized() const;
 
+  bool canBuildSurfRamp() const;
+  void showSurfRampBuilder();
+  bool canBrowseSourceMaterials() const;
+  void browseSourceMaterials();
+  void browseSourceProps();
   bool canInspectSourceTools() const;
   void showSourceToolsDialog();
   void showCompileDialog();

@@ -21,6 +21,7 @@
 #include "fs/DiskFileSystem.h"
 #include "fs/File.h"
 #include "fs/FileSystemMetadata.h"
+#include "fs/LazyDiskFileSystem.h"
 #include "fs/PathInfo.h"
 #include "fs/TestEnvironment.h"
 #include "fs/TestFileSystem.h"
@@ -35,6 +36,9 @@
 #include <fmt/format.h>
 #include <fmt/std.h>
 
+#include <functional>
+#include <latch>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -1072,6 +1076,203 @@ TEST_CASE("WritableVirtualFileSystem")
     CHECK(wvfs.pathInfo("dir") == fs::PathInfo::Unknown);
     CHECK(wvfs.pathInfo("renamedDir") == fs::PathInfo::Directory);
   }
+}
+
+namespace
+{
+class ObservedVirtualFileSystem : public VirtualFileSystem
+{
+public:
+  using QueryPhase = VirtualFileSystem::QueryPhase;
+  std::function<void(QueryPhase)> observe;
+
+protected:
+  void doQueryProgress(const QueryPhase phase) const override
+  {
+    if (observe)
+    {
+      observe(phase);
+    }
+  }
+};
+
+class BlockingDestructionFileSystem : public TestFileSystem
+{
+private:
+  std::latch& m_entered;
+  std::latch& m_release;
+
+public:
+  BlockingDestructionFileSystem(std::latch& entered, std::latch& release)
+    : TestFileSystem{DirectoryEntry{"", {}}, {}}
+    , m_entered{entered}
+    , m_release{release}
+  {
+  }
+
+  ~BlockingDestructionFileSystem() override
+  {
+    m_entered.count_down();
+    m_release.wait();
+  }
+};
+} // namespace
+
+TEST_CASE("VirtualFileSystem legacy find skips a failed lazy overlay")
+{
+  auto healthy = TestEnvironment{[](auto& env) {
+    env.createDirectory("Materials/Sub");
+    env.createFile("Materials/Sub/ok.vmt", "healthy");
+  }};
+  auto failing = TestEnvironment{[](auto& env) {
+    env.createDirectory("Materials/Sub");
+    env.createSymLink("Materials/loop", "Materials/loop");
+  }};
+  auto vfs = ObservedVirtualFileSystem{};
+  auto observed = size_t{0};
+  vfs.observe = [&](const auto) { ++observed; };
+  vfs.mount("", std::make_unique<DiskFileSystem>(healthy.dir()));
+  vfs.mount("", std::make_unique<LazyDiskFileSystem>(failing.dir()));
+  CHECK_THAT(
+    vfs.find("materials/sub", TraversalMode::Recursive),
+    MatchesPathsResult({"Materials/Sub/ok.vmt"}));
+  CHECK(observed == 0);
+  // Explicitly passing even an empty token selects strict lookup semantics.
+  const auto strict =
+    vfs.find("materials/sub", TraversalMode::Recursive, matchAnyPath, std::stop_token{});
+  REQUIRE(strict.is_error());
+  CHECK(std::get<Error>(strict.error()).msg.find("cancelled") == std::string::npos);
+  CHECK(observed > 0);
+  CHECK_THAT(
+    vfs.find("materials/sub", TraversalMode::Recursive),
+    MatchesPathsResult({"Materials/Sub/ok.vmt"}));
+}
+
+TEST_CASE("VirtualFileSystem explicit-token find preserves casing and shadow results")
+{
+  auto earlier = TestEnvironment{[](auto& env) {
+    env.createDirectory("Materials/Sub");
+    env.createFile("Materials/Sub/Wall.VMT", "earlier");
+    env.createFile("Materials/Sub/Unique.vmt", "unique");
+  }};
+  auto later = TestEnvironment{[](auto& env) {
+    env.createDirectory("Materials/Sub");
+    env.createFile("Materials/Sub/Wall.VMT", "later");
+  }};
+  auto vfs = VirtualFileSystem{};
+  vfs.mount("", std::make_unique<DiskFileSystem>(earlier.dir()));
+  vfs.mount("", std::make_unique<LazyDiskFileSystem>(later.dir()));
+  auto stop = std::stop_source{};
+  const auto found =
+    vfs.find("mAtErIaLs/sUb", TraversalMode::Recursive, matchAnyPath, stop.get_token());
+  REQUIRE(found.is_success());
+  CHECK_THAT(
+    found, MatchesPathsResult({"Materials/Sub/Unique.vmt", "Materials/Sub/Wall.VMT"}));
+  CHECK(found == vfs.find("mAtErIaLs/sUb", TraversalMode::Recursive));
+  const auto opened = vfs.openFile("MATERIALS/SUB/wall.vmt");
+  REQUIRE(opened.is_success());
+  const auto file = opened | kdl::value();
+  CHECK(file->reader().readString(file->size()) == "later");
+  CHECK_FALSE(stop.stop_requested());
+}
+
+TEST_CASE("VirtualFileSystem cancels enumeration and merge without partial success")
+{
+  auto vfs = ObservedVirtualFileSystem{};
+  for (auto i = 0; i < 2; ++i)
+  {
+    vfs.mount(
+      "",
+      std::make_unique<TestFileSystem>(
+        DirectoryEntry{
+          "", {FileEntry{"one", makeObjectFile(i)}, FileEntry{"two", makeObjectFile(i)}}},
+        std::unordered_map<std::string, FileSystemMetadata>{}));
+  }
+  auto stop = std::stop_source{};
+  auto enumerated = size_t{0};
+  auto merged = size_t{0};
+  auto cancelAt = size_t{3};
+  auto cancelPhase = ObservedVirtualFileSystem::QueryPhase::EnumerateMount;
+  SECTION("cancel between child enumerations after collecting the first child") {}
+  SECTION("cancel in the duplicate-index merge pass")
+  {
+    cancelPhase = ObservedVirtualFileSystem::QueryPhase::MergePath;
+  }
+  SECTION("cancel in the result-publication merge pass")
+  {
+    cancelPhase = ObservedVirtualFileSystem::QueryPhase::MergePath;
+    cancelAt = 8;
+  }
+  // Four paths are visited during duplicate indexing. Cancel after one result has
+  // reached the local output vector in the publication section.
+  vfs.observe = [&](const auto phase) {
+    if (phase == ObservedVirtualFileSystem::QueryPhase::EnumerateMount)
+    {
+      ++enumerated;
+      if (phase == cancelPhase && enumerated == 2)
+      {
+        stop.request_stop();
+      }
+    }
+    if (phase == ObservedVirtualFileSystem::QueryPhase::MergePath)
+    {
+      ++merged;
+      if (phase == cancelPhase && merged == cancelAt)
+      {
+        stop.request_stop();
+      }
+    }
+  };
+  const auto found =
+    vfs.find("", TraversalMode::Recursive, matchAnyPath, stop.get_token());
+  REQUIRE(found.is_error());
+  CHECK(std::get<Error>(found.error()).msg.find("cancelled") != std::string::npos);
+  CHECK(enumerated == 2);
+  if (cancelPhase == ObservedVirtualFileSystem::QueryPhase::MergePath)
+  {
+    CHECK(merged == cancelAt);
+  }
+  else
+  {
+    CHECK(merged == 0);
+  }
+  vfs.observe = {};
+  CHECK_THAT(
+    vfs.find("", TraversalMode::Recursive, matchAnyPath, std::stop_token{}),
+    MatchesPathsResult({"one", "two"}));
+}
+
+TEST_CASE(
+  "VirtualFileSystem lookup observes cancellation after waiting for an emptied mount "
+  "lock")
+{
+  auto vfs = ObservedVirtualFileSystem{};
+  auto destroying = std::latch{1};
+  auto releaseDestruction = std::latch{1};
+  auto beforeLookupLock = std::latch{1};
+  vfs.mount(
+    "", std::make_unique<BlockingDestructionFileSystem>(destroying, releaseDestruction));
+  vfs.observe = [&](const auto phase) {
+    if (phase == ObservedVirtualFileSystem::QueryPhase::BeforeLock)
+    {
+      beforeLookupLock.count_down();
+    }
+  };
+  auto stop = std::stop_source{};
+  auto result = std::optional<Result<PathInfo>>{};
+  auto unmount = std::thread{[&] { vfs.unmountAll(); }};
+  destroying.wait(); // unmountAll holds the exclusive VFS lock in the destructor.
+  auto lookup = std::thread{[&] { result = vfs.queryPathInfo("", stop.get_token()); }};
+  beforeLookupLock.wait(); // the lookup passed its initial stop check.
+  stop.request_stop();
+  releaseDestruction.count_down();
+  unmount.join();
+  lookup.join();
+  REQUIRE(result.has_value());
+  REQUIRE(result->is_error());
+  CHECK(std::get<Error>(result->error()).msg.find("cancelled") != std::string::npos);
+  vfs.observe = {};
+  CHECK(vfs.queryPathInfo("", std::stop_token{}) == Result<PathInfo>{PathInfo::Unknown});
 }
 
 } // namespace tb::fs

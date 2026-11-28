@@ -23,6 +23,7 @@
 #include "gl/Resource.h"
 #include "gl/ResourceManager.h"
 #include "gl/TestGl.h"
+#include "gl/Texture.h"
 
 #include "kd/ranges/to.h"
 #include "kd/reflection_impl.h"
@@ -428,6 +429,82 @@ TEST_CASE("ResourceManager")
       CHECK(mockDropCalls[1]);
     }
   }
+}
+
+TEST_CASE("ResourceManager diagnostics preserve demand, state, bytes and notifications")
+{
+  auto runner = MockTaskRunner{};
+  auto taskRunner = [&](auto task) { return runner.run(std::move(task)); };
+  auto gl = TestGl{};
+  auto context = ProcessContext{gl, [](auto, auto) {}};
+  auto manager = ResourceManager{};
+  auto resource = std::make_shared<Resource<Texture>>([]() -> Result<Texture> {
+    return Texture{4, 4, RgbaF{}, GL_RGB, NoEmbeddedDefaults{}, TextureBuffer{48}};
+  });
+  resource->setLoadingPolicy(ResourceLoadingPolicy::OnDemand);
+  manager.addResource(resource);
+  auto notifications =
+    Observer<std::vector<ResourceId>>{manager.resourcesWereProcessedNotifier};
+  auto metrics = ResourceProcessMetrics{};
+  CHECK(manager.snapshot().dormant == 1);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
+  manager.process(taskRunner, context, std::nullopt, &metrics);
+  CHECK(metrics.visited == 1);
+  CHECK(metrics.changed == 0);
+  CHECK(runner.tasks.empty());
+
+  resource->requestLoading();
+  CHECK(manager.snapshot().requested == 1);
+  manager.process(taskRunner, context, std::nullopt, &metrics);
+  CHECK(metrics.loadsStarted == 1);
+  CHECK(metrics.changed == 1);
+  CHECK(metrics.uploads == 0);
+  CHECK(manager.snapshot().count(ResourcePhase::Loading) == 1);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
+  runner.resolveNextPromise();
+  // Completed futures can own unknown decoded bytes before main-thread collection.
+  CHECK(manager.snapshot().count(ResourcePhase::Loading) == 1);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
+  manager.process(taskRunner, context, std::nullopt, &metrics);
+  CHECK(manager.snapshot().count(ResourcePhase::Loaded) == 1);
+  CHECK(manager.snapshot().unknownPayloadResources == 0);
+  CHECK(manager.snapshot().cpuBufferBytes == 48);
+  CHECK(manager.snapshot().pendingUploadBytes == 48);
+  CHECK(metrics.uploads == 0);
+
+  manager.process(taskRunner, context, std::nullopt, &metrics);
+  CHECK(manager.snapshot().count(ResourcePhase::Ready) == 1);
+  CHECK(manager.snapshot().cpuBufferBytes == 0);
+  CHECK(manager.snapshot().pendingUploadBytes == 0);
+  CHECK(manager.snapshot().residentBytesEstimate == 64);
+  CHECK(metrics.uploads == 1);
+  CHECK(metrics.uploadBytes == 48);
+  CHECK(metrics.elapsed >= metrics.notificationElapsed);
+  CHECK(metrics.elapsed >= metrics.maxUploadElapsed);
+  REQUIRE(notifications.notifications.size() == 3);
+  CHECK(notifications.notifications.back() == std::vector{resource->id()});
+
+  resource->drop();
+  CHECK(manager.snapshot().count(ResourcePhase::Dropping) == 1);
+  CHECK(manager.snapshot().residentBytesEstimate == 64);
+  resource.reset();
+  manager.process(taskRunner, context, std::nullopt, &metrics);
+  CHECK(manager.resources().empty());
+  CHECK(manager.snapshot().residentBytesEstimate == 0);
+  CHECK(metrics.uploads == 0);
+  CHECK(metrics.uploadBytes == 0);
+
+  auto unknown = std::make_shared<ResourceT>(MockResource{});
+  manager.addResource(unknown);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
+  manager.process(taskRunner, context); // Existing uninstrumented API remains valid.
+  CHECK(unknown->phase() == ResourcePhase::Ready);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
+  manager.addResource(unknown);
+  CHECK(manager.snapshot().registeredEntries == 2);
+  CHECK(manager.snapshot().duplicateEntries == 1);
+  CHECK(manager.snapshot().count(ResourcePhase::Ready) == 1);
+  CHECK(manager.snapshot().unknownPayloadResources == 1);
 }
 
 } // namespace tb::gl

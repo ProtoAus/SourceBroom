@@ -21,6 +21,7 @@
 
 #include "base/Color.h"
 #include "gl/GlUtils.h"
+#include "gl/ResourceStats.h"
 #include "gl/TextureBuffer.h"
 #include "img/ImageAlphaDomain.h"
 
@@ -103,6 +104,8 @@ private:
   std::unique_ptr<Texture> m_sourceBlendMaskTexture;
 
   mutable TextureState m_state;
+  // Diagnostic estimate retained after CPU buffers are released, not actual VRAM.
+  size_t m_residentBytesEstimate = 0;
 
   kdl_reflect_decl(
     Texture,
@@ -170,6 +173,7 @@ public:
   void drop(Gl& gl);
 
   const std::vector<TextureBuffer>& buffersIfLoaded() const;
+  ResourceMemoryUsage memoryUsage() const;
 
 private:
   void setFilterMode(Gl& gl, int minFilter, int magFilter, bool useMipmap) const;

@@ -78,7 +78,18 @@ public:
   void setMetadata(std::unordered_map<std::string, FileSystemMetadata> metadata);
 
 protected:
+  // Synchronous progress for cancellable cached traversal. May run under the tree
+  // lock: observers may count/request stop, but must not mutate or reenter the FS.
+  // A non-stoppable query (including the legacy overload) does not call this hook.
+  virtual void queryTraversalProgress() const {}
+
   void addFile(const std::filesystem::path& path, GetImageFile getFile);
+  // Grouped archive formats can resolve a parent once while inserting its files.
+  // The caller must refresh the directory reference after changing any ancestor.
+  void addFile(
+    ImageDirectoryEntry& directory,
+    const std::filesystem::path& name,
+    GetImageFile getFile);
 
   PathInfo pathInfo(const std::filesystem::path& path) const override;
 
@@ -86,6 +97,10 @@ protected:
     const std::filesystem::path& path, const std::string& key) const override;
 
 private:
+  Result<std::vector<std::filesystem::path>> doFind(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::stop_token stopToken) const override;
   Result<std::vector<std::filesystem::path>> doFind(
     const std::filesystem::path& path, const TraversalMode& traversalMode) const override;
   Result<std::shared_ptr<File>> doOpenFile(

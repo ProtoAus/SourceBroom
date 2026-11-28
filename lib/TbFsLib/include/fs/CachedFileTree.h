@@ -26,6 +26,8 @@
 #include "kd/path_utils.h"
 
 #include <filesystem>
+#include <functional>
+#include <stop_token>
 #include <type_traits>
 #include <unordered_map>
 #include <variant>
@@ -172,49 +174,59 @@ template <typename Payload>
 const CachedEntry<Payload>* findCachedEntry(
   const std::filesystem::path& pathLC, const CachedEntry<Payload>& parent)
 {
-  return withCachedEntry(
-    pathLC,
-    parent,
-    std::filesystem::path{},
-    [](
-      const CachedEntry<Payload>& entry, const std::filesystem::path&) { return &entry; },
-    nullptr);
+  // The caller needs the entry, not its reconstructed true-cased path. Walking
+  // components directly avoids allocating every remaining suffix and prefix for
+  // every VPK/material lookup.
+  auto* current = &parent;
+  for (const auto& nameLC : pathLC)
+  {
+    if (nameLC.empty())
+    {
+      continue;
+    }
+    const auto* directory = std::get_if<CachedDirectoryEntry<Payload>>(current);
+    if (!directory)
+    {
+      return nullptr;
+    }
+    const auto entry = findChildEntry(*directory, nameLC);
+    if (entry == directory->entries.end())
+    {
+      return nullptr;
+    }
+    current = &*entry;
+  }
+  return current;
 }
 
 template <typename Payload>
 CachedDirectoryEntry<Payload>& findOrCreateCachedDirectory(
   const std::filesystem::path& path, CachedDirectoryEntry<Payload>& parent)
 {
-  if (path.empty())
+  auto* current = &parent;
+  for (const auto& name : path)
   {
-    return parent;
+    if (name.empty())
+    {
+      continue;
+    }
+    const auto nameLC = kdl::path_to_lower(name);
+    const auto entry = findChildEntry(*current, nameLC);
+    if (entry == current->entries.end())
+    {
+      current = &std::get<CachedDirectoryEntry<Payload>>(
+        addCachedEntry(*current, CachedDirectoryEntry<Payload>{name, {}, {}}));
+    }
+    else
+    {
+      if (!isDirectoryEntry(*entry))
+      {
+        *entry = CachedDirectoryEntry<Payload>{name, {}, {}};
+      }
+      current = &std::get<CachedDirectoryEntry<Payload>>(*entry);
+    }
   }
-
-  auto name = kdl::path_front(path);
-  auto nameLC = kdl::path_to_lower(name);
-  auto entryIt = findChildEntry(parent, nameLC);
-  if (entryIt != parent.entries.end())
-  {
-    return std::visit(
-      kdl::overload(
-        [&](CachedDirectoryEntry<Payload>& directoryEntry)
-          -> CachedDirectoryEntry<Payload>& {
-          return findOrCreateCachedDirectory(kdl::path_pop_front(path), directoryEntry);
-        },
-        [&](CachedFileEntry<Payload>&) -> CachedDirectoryEntry<Payload>& {
-          *entryIt = CachedDirectoryEntry<Payload>{std::move(name), {}, {}};
-          return findOrCreateCachedDirectory(
-            kdl::path_pop_front(path), std::get<CachedDirectoryEntry<Payload>>(*entryIt));
-        }),
-      *entryIt);
-  }
-  else
-  {
-    return findOrCreateCachedDirectory(
-      kdl::path_pop_front(path),
-      std::get<CachedDirectoryEntry<Payload>>(
-        addCachedEntry(parent, CachedDirectoryEntry<Payload>{std::move(name), {}, {}})));
-  }
+  return *current;
 }
 
 template <typename Payload>
@@ -223,8 +235,14 @@ void collectCachedEntries(
   const std::filesystem::path& entryPath,
   const size_t depth,
   const TraversalMode& traversalMode,
-  std::vector<std::filesystem::path>& result)
+  std::vector<std::filesystem::path>& result,
+  const std::stop_token stopToken = {},
+  const std::function<void()>& traversalProgress = {})
 {
+  if (stopToken.stop_requested())
+  {
+    return;
+  }
   if (!traversalMode.depth || depth <= *traversalMode.depth)
   {
     std::visit(
@@ -232,9 +250,31 @@ void collectCachedEntries(
         [&](const CachedDirectoryEntry<Payload>& directoryEntry) {
           for (const auto& childEntry : directoryEntry.entries)
           {
+            if (stopToken.stop_requested())
+            {
+              return;
+            }
+            // Optional synchronous observer for deterministic traversal controls.
+            // The caller still owns any tree lock; the observer must not mutate or
+            // reenter.
+            if (traversalProgress)
+            {
+              traversalProgress();
+            }
+            if (stopToken.stop_requested())
+            {
+              return;
+            }
             const auto childPath = entryPath / getEntryName(childEntry);
             result.push_back(childPath);
-            collectCachedEntries(childEntry, childPath, depth + 1, traversalMode, result);
+            collectCachedEntries(
+              childEntry,
+              childPath,
+              depth + 1,
+              traversalMode,
+              result,
+              stopToken,
+              traversalProgress);
           }
         },
         [](const CachedFileEntry<Payload>&) {}),

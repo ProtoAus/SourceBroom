@@ -293,6 +293,8 @@ struct EntityModelBodyPart
   uint32_t base;
   // Each model lists its surfaces; an empty list is a blank choice.
   std::vector<std::vector<size_t>> models;
+  std::string name;
+  std::vector<std::string> modelNames;
 };
 
 
@@ -354,6 +356,7 @@ public:
     std::vector<std::unique_ptr<EntityModelFrame>> surfaceFrames);
   // Stable, lazily interned identity of the selected models (not an animation frame).
   size_t bodySelectionIndex(uint32_t body) const;
+  const std::vector<EntityModelBodyPart>& bodyParts() const;
   bool surfaceActive(size_t surfaceIndex, uint32_t body = 0) const;
 
   /**

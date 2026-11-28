@@ -124,7 +124,7 @@ execute_process(
   COMMAND
     @CMAKE_COMMAND@ -E env
       QMAKE=@TB_QMAKE_PATH@
-      OUTPUT=TrenchBroom.AppImage
+      "OUTPUT=${CPACK_TOPLEVEL_DIRECTORY}/SourceBroom.AppImage"
       LD_LIBRARY_PATH=${QT_LIBS_DIR}:$ENV{LD_LIBRARY_PATH}
       EXTRA_PLATFORM_PLUGINS=libqwayland.so
       EXTRA_QT_MODULES=waylandcompositor
@@ -132,17 +132,27 @@ execute_process(
       "LINUXDEPLOY_EXCLUDED_LIBRARIES=${TB_LINUXDEPLOY_EXCLUDED_LIBRARIES}"
     @TB_LINUXDEPLOY_PATH@
     --appdir=${CPACK_TEMPORARY_DIRECTORY}
-    --desktop-file=@TB_RESOURCE_DIR@/linux/trenchbroom.desktop
+    "--custom-apprun=@TB_RESOURCE_DIR@/linux/AppRun"
+    --desktop-file=@SOURCEBROOM_LINUX_DESKTOP_FILE@
     --icon-file=@TB_RESOURCE_DIR@/graphics/images/AppIcon.png
-    --icon-filename=trenchbroom
+    --icon-filename=@SOURCEBROOM_DESKTOP_ID@
     --plugin qt
     --output=appimage
   COMMAND_ERROR_IS_FATAL ANY
 )
 
+# Local acceptance needs one runnable artifact, not an extra release archive.
+# Leave the existing CI distribution format unchanged unless explicitly requested.
+if(CPACK_SOURCEBROOM_APPIMAGE_ONLY)
+  set(CPACK_EXTERNAL_BUILT_PACKAGES "${CPACK_TOPLEVEL_DIRECTORY}/SourceBroom.AppImage")
+  return()
+endif()
+
 # Wrap the AppImage in a zip archive for distribution.
 execute_process(
   COMMAND
-    @CMAKE_COMMAND@ -E tar cv @CPACK_PACKAGE_FILE_NAME@.@CPACK_PACKAGE_FILE_EXT@ --format=zip TrenchBroom.AppImage
+    @CMAKE_COMMAND@ -E tar cv "${CPACK_TOPLEVEL_DIRECTORY}/@CPACK_PACKAGE_FILE_NAME@.@CPACK_PACKAGE_FILE_EXT@" --format=zip SourceBroom.AppImage
+  WORKING_DIRECTORY "${CPACK_TOPLEVEL_DIRECTORY}"
   COMMAND_ERROR_IS_FATAL ANY
 )
+set(CPACK_EXTERNAL_BUILT_PACKAGES "${CPACK_TOPLEVEL_DIRECTORY}/@CPACK_PACKAGE_FILE_NAME@.@CPACK_PACKAGE_FILE_EXT@")

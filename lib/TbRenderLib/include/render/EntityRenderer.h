@@ -74,6 +74,7 @@ private:
   Color m_occludedBoundsColor;
   bool m_showAngles = false;
   Color m_angleColor;
+  bool m_showHelpers = false;
   bool m_showHiddenEntities = false;
 
 public:
@@ -130,6 +131,9 @@ public:
   void setShowAngles(bool showAngles);
   void setAngleColor(const Color& angleColor);
 
+  // Hammer FGD helpers (spheres, lines, light cones, frustums) for these entities.
+  void setShowHelpers(bool showHelpers);
+
   void setShowHiddenEntities(bool showHiddenEntities);
 
 public: // rendering
@@ -137,6 +141,7 @@ public: // rendering
   void renderTransparent(RenderContext& renderContext, RenderBatch& renderBatch);
 
 private:
+  void renderHelpers(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderBounds(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderPointEntityWireframeBounds(RenderBatch& renderBatch);
   void renderBrushEntityWireframeBounds(RenderBatch& renderBatch);

@@ -23,11 +23,17 @@
 
 #include "base/NotifierConnection.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 class QListWidget;
 class QAbstractButton;
+class QLabel;
+class QTimer;
 
 namespace tb::ui
 {
@@ -47,9 +53,26 @@ private:
   QAbstractButton* m_reloadCollectionsButton = nullptr;
 
   NotifierConnection m_notifierConnection;
+  std::optional<std::string> m_enabledProperty;
+  bool m_catalogueDirty = true;
+  struct SourceLibraryState;
+  std::unique_ptr<SourceLibraryState> m_sourceLibraryState;
+  QWidget* m_sourceLibrariesPanel = nullptr;
+  QListWidget* m_sourceGames = nullptr;
+  // Games that the libraries' gameinfo.txt files mount by Steam app ID, each with a
+  // check box; the panel is hidden when there are none.
+  QWidget* m_sourceMountsPanel = nullptr;
+  QListWidget* m_sourceMounts = nullptr;
+  QLabel* m_sourceLibraryStatus = nullptr;
+  QTimer* m_sourceLibraryTimer = nullptr;
+  std::filesystem::path m_sourceLibraryGamePath;
+  uint64_t m_sourceLibraryGeneration = 0;
+  QString m_sourceLibrarySettingsKey;
 
 public:
   explicit MaterialCollectionEditor(MapDocument& document, QWidget* parent = nullptr);
+  ~MaterialCollectionEditor() override;
+  bool addSourceLibrary(const std::filesystem::path& directory, bool checked = false);
 
 private:
   void addSelectedMaterialCollections();
@@ -64,6 +87,10 @@ private:
 
 private:
   void createGui();
+  void updateSourceLibraries();
+  void updateSourceMounts();
+  void pollSourceLibraries();
+  void applySourceLibraries();
   void updateButtons();
 
   void connectObservers();

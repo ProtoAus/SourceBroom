@@ -29,12 +29,14 @@
 #include "mdl/Map.h"
 #include "mdl/Map_Brushes.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
+#include "mdl/WorldNode.h"
 #include "ui/BorderLine.h"
 #include "ui/FaceAttribsEditor.h"
 #include "ui/MapDocument.h"
 #include "ui/MaterialBrowser.h"
 #include "ui/MaterialCollectionEditor.h"
 #include "ui/QStyleUtils.h"
+#include "ui/SourceMaterialBrowser.h"
 #include "ui/Splitter.h"
 #include "ui/SwitchableTitledPanel.h"
 #include "ui/ViewConstants.h"
@@ -67,7 +69,10 @@ FaceInspector::FaceInspector(
 
 FaceInspector::~FaceInspector()
 {
-  saveWidgetState(m_splitter);
+  if (m_splitter)
+  {
+    saveWidgetState(m_splitter);
+  }
 }
 
 bool FaceInspector::cancelMouseDrag()
@@ -83,20 +88,23 @@ void FaceInspector::revealMaterial(const gl::Material* material)
 
 void FaceInspector::createGui(AppController& appController)
 {
-  m_splitter = new Splitter{Qt::Vertical};
-  m_splitter->setObjectName("FaceInspector_Splitter");
-
-  m_splitter->addWidget(createFaceAttribsEditor(appController));
-  m_splitter->addWidget(createMaterialBrowser(appController));
-
-  // when the window resizes, the browser should get extra space
-  m_splitter->setStretchFactor(0, 0);
-  m_splitter->setStretchFactor(1, 1);
-
   auto* layout = new QVBoxLayout{};
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
+  // Retain the normal inspector/browser sizing. Only the extra divider inside
+  // FaceAttribsEditor (between the UV view and offsets) is intentionally absent.
+  m_splitter = new Splitter{Qt::Vertical};
+  m_splitter->setObjectName("FaceInspector_Splitter");
+  m_splitter->addWidget(createFaceAttribsEditor(appController));
+  m_splitter->addWidget(createMaterialBrowser(appController));
+  m_splitter->setStretchFactor(0, 0);
+  m_splitter->setStretchFactor(1, 1);
+  if (m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    m_splitter->setCollapsible(0, false);
+  }
   layout->addWidget(m_splitter, 1);
+  restoreWidgetState(m_splitter);
   setLayout(layout);
 
   connect(
@@ -104,8 +112,6 @@ void FaceInspector::createGui(AppController& appController)
     &MaterialBrowser::materialSelected,
     this,
     &FaceInspector::materialSelected);
-
-  restoreWidgetState(m_splitter);
 }
 
 QWidget* FaceInspector::createFaceAttribsEditor(AppController& appController)
@@ -120,6 +126,11 @@ QWidget* FaceInspector::createMaterialBrowser(AppController& appController)
     new SwitchableTitledPanel{tr("Material Browser"), {{tr("Browser"), tr("Settings")}}};
 
   m_materialBrowser = new MaterialBrowser{appController, m_document};
+  m_materialBrowser->setShowBrowseButton(true);
+  connect(
+    m_materialBrowser, &MaterialBrowser::browseRequested, this, [this, &appController] {
+      showSourceMaterialBrowser(appController, m_document, window());
+    });
 
   auto* materialBrowserLayout = new QVBoxLayout{};
   materialBrowserLayout->setContentsMargins(0, 0, 0, 0);
@@ -176,21 +187,39 @@ void FaceInspector::materialSelected(const gl::Material* material)
   {
     if (!faces.empty())
     {
-      const auto allFacesHaveMaterial = std::ranges::all_of(
-        faces,
-        [&](const auto& faceHandle) { return faceHandle.face().material() == material; });
+      const auto allFacesHaveMaterial =
+        std::ranges::all_of(faces, [&](const auto& faceHandle) {
+          return map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+                   ? faceHandle.face().materialName() == material->name()
+                   : faceHandle.face().material() == material;
+        });
 
-      const auto materialNameToSet =
-        !allFacesHaveMaterial ? material->name() : mdl::BrushFace::NoMaterialName;
-
-      map.setCurrentMaterialName(materialNameToSet);
-      setBrushFaceAttributes(map, {.materialName = materialNameToSet});
+      if (map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+      {
+        // Source materials are explicit VMT paths, not toggleable Quake swatches.
+        // Never clear a valid face by selecting its material a second time.
+        if (
+          allFacesHaveMaterial
+          || setBrushFaceAttributes(map, {.materialName = material->name()}))
+        {
+          map.setCurrentMaterialName(material->name());
+        }
+      }
+      else
+      {
+        const auto materialNameToSet =
+          !allFacesHaveMaterial ? material->name() : mdl::BrushFace::NoMaterialName;
+        map.setCurrentMaterialName(materialNameToSet);
+        setBrushFaceAttributes(map, {.materialName = materialNameToSet});
+      }
     }
     else
     {
       map.setCurrentMaterialName(
-        map.currentMaterialName() != material->name() ? material->name()
-                                                      : mdl::BrushFace::NoMaterialName);
+        map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+            || map.currentMaterialName() != material->name()
+          ? material->name()
+          : mdl::BrushFace::NoMaterialName);
     }
   }
 }

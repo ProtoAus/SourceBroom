@@ -78,6 +78,11 @@ bool UndoableCommand::canRetryFailedRedo() const
   return false;
 }
 
+bool UndoableCommand::canRetryFailedUndo() const
+{
+  return false;
+}
+
 bool UndoableCommand::collateWith(UndoableCommand& command)
 {
   contract_pre(&command != this);

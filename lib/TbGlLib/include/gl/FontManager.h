@@ -59,6 +59,7 @@ public:
 
   void clearCache();
 
+  bool hasPendingDestruction() const { return !m_fontsToDestroy.empty(); }
   void destroyPendingFonts(Gl& gl);
 
   deleteCopyAndMove(FontManager);

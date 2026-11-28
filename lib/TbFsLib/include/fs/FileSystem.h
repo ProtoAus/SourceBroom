@@ -26,6 +26,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -84,11 +85,26 @@ public:
    * @param path the path to the directory to search
    * @param traversalMode the traversal mode
    * @param pathMatcher only return paths that satisfy this path matcher
+   * @param stopToken cooperative query cancellation, including deferred indexing and
+   * filtering. Cancellation returns an Error, never a partial or empty success. The
+   * token is not retained. Blocking OS calls and mutex acquisition must finish first.
    */
   Result<std::vector<std::filesystem::path>> find(
     const std::filesystem::path& path,
     const TraversalMode& traversalMode,
     const PathMatcher& pathMatcher = matchAnyPath) const;
+
+  Result<std::vector<std::filesystem::path>> find(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    const PathMatcher& pathMatcher,
+    std::stop_token stopToken) const;
+
+  /** Query-side lookup, including deferred indexing. Cancellation and indexing failures
+   * are errors rather than Unknown. No query token is retained.
+   */
+  virtual Result<PathInfo> queryPathInfo(
+    const std::filesystem::path& path, std::stop_token stopToken) const;
 
   /** Open a file at the given path and return it. The given path is matched case
    * insensitively.
@@ -96,6 +112,10 @@ public:
   Result<std::shared_ptr<File>> openFile(const std::filesystem::path& path) const;
 
 protected:
+  virtual Result<std::vector<std::filesystem::path>> doFind(
+    const std::filesystem::path& path,
+    const TraversalMode& traversalMode,
+    std::stop_token stopToken) const;
   virtual Result<std::vector<std::filesystem::path>> doFind(
     const std::filesystem::path& path, const TraversalMode& traversalMode) const = 0;
   virtual Result<std::shared_ptr<File>> doOpenFile(

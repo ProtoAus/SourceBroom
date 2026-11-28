@@ -15,10 +15,28 @@
 int main(int argc, char** argv)
 {
   auto app = QCoreApplication{argc, argv};
-  const auto args = app.arguments();
+  const auto originalArgs = app.arguments();
+  auto args = originalArgs;
+  if (args.size() == 5
+      && QFileInfo{app.applicationFilePath()}.completeBaseName() == "vrad++"
+      && args[1] == "-cpu")
+  {
+    args.removeAt(1);
+  }
   if (args.size() != 4 || args[1] != "-game")
   {
     return 11;
+  }
+  auto modeFile = QFile{args[2] + "/gameinfo.txt"};
+  if (!modeFile.open(QIODevice::ReadOnly))
+  {
+    return 13;
+  }
+  const auto mode = modeFile.readAll();
+  if (mode == "startup-timeout")
+  {
+    // Deterministic control for a child killed before it can produce its calls file.
+    QThread::msleep(3000);
   }
   auto log = QFile{args[2] + "/calls.txt"};
   qsizetype previousCalls = 0;
@@ -31,14 +49,8 @@ int main(int argc, char** argv)
   {
     return 12;
   }
-  log.write((QDir::currentPath() + "\n" + args.mid(1).join('\n') + "\n").toUtf8());
+  log.write((QDir::currentPath() + "\n" + originalArgs.mid(1).join('\n') + "\n").toUtf8());
   log.close();
-  auto modeFile = QFile{args[2] + "/gameinfo.txt"};
-  if (!modeFile.open(QIODevice::ReadOnly))
-  {
-    return 13;
-  }
-  const auto mode = modeFile.readAll();
   if (mode == "timeout")
   {
     QThread::msleep(3000);
@@ -52,9 +64,34 @@ int main(int argc, char** argv)
       auto leak = QFile{QFileInfo(args[3]).dir().filePath(
         QFileInfo(args[3]).completeBaseName() + ".lin")};
       if (!leak.open(QIODevice::WriteOnly))
+      {
         return 15;
+      }
       leak.write("128 -64 32\n256 -64 32\n");
     }
+  }
+  if (mode == "formatted-output")
+  {
+    // Incomplete stdout control while stderr has its own complete controls.
+    std::fputs("\x1b[", stdout);
+    std::fflush(stdout);
+    std::fputs("\x1b[93mWarning: missing synthetic light file\x1b[0m\r\n", stderr);
+    std::fflush(stderr);
+    std::fputs("37mBounce 1 added RGB(10, 20, 30)\x1b[0m\r\n", stdout);
+    std::fputs("\x1b[93mWARNING: entity 2 brush 3 at (128 -64 32)\x1b[0m\n", stdout);
+    if (previousCalls == 0)
+    {
+      // Process-local state must not hide the next compiler's first text.
+      std::fputs("\x1b[", stdout);
+      std::fputs("\x1b]0;unfinished title", stderr);
+    }
+    else
+    {
+      std::fputs("Next compiler text\n", stdout);
+      std::fputs("Next compiler warning\n", stderr);
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
   }
   if (mode != "missing")
   {

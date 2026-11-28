@@ -97,11 +97,19 @@ bool ReparentNodesCommand::preflight(Map& map, const bool forward)
           forward ? *m_beforeVisgroups : *m_afterVisgroups, m_bindings);
         if (rows.size() != expected.size())
           throw std::invalid_argument{"reparent closure changed"};
+        // Undoing a removal in the same transaction (an owner emptied by Make
+        // Structural) re-appends that node, so sibling order is not identity.
+        // Native emission follows bindings and document order, never child order.
+        const auto sameChildren = [](std::vector<Node*> a, std::vector<Node*> b) {
+          std::ranges::sort(a);
+          std::ranges::sort(b);
+          return a == b;
+        };
         for (size_t i = 0; i < rows.size(); ++i)
           if (
             rows[i].node != expected[i].node || rows[i].binding != expected[i].binding
             || rows[i].parent != expected[i].parent
-            || rows[i].children != expected[i].children)
+            || !sameChildren(rows[i].children, expected[i].children))
             throw std::invalid_argument{"reparent owner/children/identity changed"};
         auto roots = std::vector<Node*>{};
         for (const auto& [parent, children] : m_nodesToRemove)

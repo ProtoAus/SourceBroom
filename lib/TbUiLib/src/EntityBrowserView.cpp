@@ -41,6 +41,7 @@
 #include "mdl/EntityModel.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/Map.h"
+#include "mdl/SourceEntityCategory.h"
 #include "prefs/Preferences.h"
 #include "render/Transformation.h"
 #include "ui/MapDocument.h"
@@ -55,7 +56,9 @@
 #include "vm/vec.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tb::ui
@@ -106,6 +109,29 @@ void EntityBrowserView::setGroup(const bool group)
   }
 }
 
+void EntityBrowserView::setGroupByKind(const bool groupByKind)
+{
+  if (groupByKind != m_groupByKind)
+  {
+    m_groupByKind = groupByKind;
+    invalidate();
+    update();
+  }
+}
+
+void EntityBrowserView::setRecentClassnames(std::vector<std::string> classnames)
+{
+  if (classnames != m_recentClassnames)
+  {
+    m_recentClassnames = std::move(classnames);
+    if (m_group && m_groupByKind)
+    {
+      invalidate();
+      update();
+    }
+  }
+}
+
 void EntityBrowserView::setHideUnused(const bool hideUnused)
 {
   if (hideUnused != m_hideUnused)
@@ -145,8 +171,53 @@ void EntityBrowserView::doReloadLayout(Layout& layout)
 
   const auto& entityDefinitionManager = m_document.map().entityDefinitionManager();
   const auto font = gl::FontDescriptor{fontPath, static_cast<size_t>(fontSize)};
+  m_layoutRevisions = std::pair{
+    entityDefinitionManager.revision(), m_document.map().entityModelManager().revision()};
 
-  if (m_group)
+  m_groupTitles.clear();
+  const auto addGroup = [&](
+                          const std::string& title,
+                          const std::vector<const mdl::EntityDefinition*>& definitions) {
+    m_groupTitles.push_back(title);
+    layout.addGroup(title, static_cast<float>(fontSize) + 2.0f);
+    addEntitiesToLayout(layout, definitions, font);
+  };
+  if (m_group && m_groupByKind)
+  {
+    // Only what the filters let through, so no heading stands over an empty group.
+    auto listed =
+      entityDefinitionManager.definitions(mdl::EntityDefinitionType::Point, m_sortOrder);
+    std::erase_if(listed, [&](const auto* definition) { return !lists(*definition); });
+
+    auto recent = std::vector<const mdl::EntityDefinition*>{};
+    for (const auto& classname : m_recentClassnames)
+    {
+      const auto found = std::ranges::find_if(listed, [&](const auto* definition) {
+        return kdl::ci::str_is_equal(definition->name, classname);
+      });
+      if (found != listed.end())
+      {
+        recent.push_back(*found);
+      }
+    }
+    if (!recent.empty())
+    {
+      addGroup(tr("Recently used").toStdString(), recent);
+    }
+    for (const auto category : mdl::SourceEntityCategories)
+    {
+      auto definitions = std::vector<const mdl::EntityDefinition*>{};
+      std::ranges::copy_if(
+        listed, std::back_inserter(definitions), [&](const auto* definition) {
+          return mdl::sourceEntityCategory(definition->name) == category;
+        });
+      if (!definitions.empty())
+      {
+        addGroup(std::string{mdl::sourceEntityCategoryName(category)}, definitions);
+      }
+    }
+  }
+  else if (m_group)
   {
     for (const auto& group : entityDefinitionManager.groups())
     {
@@ -155,9 +226,7 @@ void EntityBrowserView::doReloadLayout(Layout& layout)
           filterAndSort(group.definitions, mdl::EntityDefinitionType::Point, m_sortOrder);
         !definitions.empty())
       {
-        layout.addGroup(displayName(group), static_cast<float>(fontSize) + 2.0f);
-
-        addEntitiesToLayout(layout, definitions, font);
+        addGroup(displayName(group), definitions);
       }
     }
   }
@@ -167,6 +236,19 @@ void EntityBrowserView::doReloadLayout(Layout& layout)
       entityDefinitionManager.definitions(mdl::EntityDefinitionType::Point, m_sortOrder);
     addEntitiesToLayout(layout, definitions, font);
   }
+}
+
+bool EntityBrowserView::doLayoutIsCurrent() const
+{
+  // Cells borrow EntityDefinition references and model renderer pointers. Both can be
+  // replaced (definition reload, game change, another map) before the notification
+  // that invalidates this view arrives, as happened to the material browser.
+  const auto& map = m_document.map();
+  return !m_layoutRevisions
+         || *m_layoutRevisions
+              == std::pair{
+                map.entityDefinitionManager().revision(),
+                map.entityModelManager().revision()};
 }
 
 bool EntityBrowserView::dndEnabled()
@@ -210,16 +292,21 @@ bool matchesFilterText(
 }
 } // namespace
 
+bool EntityBrowserView::lists(const mdl::EntityDefinition& definition) const
+{
+  return (!m_hideUnused || definition.usageCount() > 0)
+         && matchesFilterText(definition, m_filterText);
+}
+
 void EntityBrowserView::addEntityToLayout(
   Layout& layout, const mdl::EntityDefinition& definition, const gl::FontDescriptor& font)
 {
   auto& map = m_document.map();
-  const auto name =
-    m_group ? std::string{mdl::getShortName(definition)} : definition.name;
+  // A group named after the first word shows the rest; a kind shows the whole name.
+  const auto name = m_group && !m_groupByKind ? std::string{mdl::getShortName(definition)}
+                                              : definition.name;
 
-  if (
-    (!m_hideUnused || definition.usageCount() > 0)
-    && matchesFilterText(definition, m_filterText))
+  if (lists(definition))
   {
     contract_assert(definition.pointEntityDefinition != std::nullopt);
     const auto& pointEntityDefinition = *definition.pointEntityDefinition;
@@ -289,7 +376,10 @@ void EntityBrowserView::addEntityToLayout(
   }
 }
 
-void EntityBrowserView::doClear() {}
+void EntityBrowserView::doClear()
+{
+  m_layoutRevisions.reset();
+}
 
 void EntityBrowserView::doRender(
   gl::Gl& gl, Layout& layout, const float y, const float height)

@@ -18,7 +18,9 @@
 #include "mdl/SourceEditorMetadata.h"
 #include "mdl/WorldNode.h"
 #include "ui/MapDocument.h"
+#include "ui/SwitchableMapViewContainer.h"
 
+#include <cmath>
 #include <locale>
 #include <sstream>
 #include <utility>
@@ -56,9 +58,9 @@ NativeCameraEditor::NativeCameraEditor(
   setObjectName("nativeCameraEditor");
   auto* layout = new QVBoxLayout{this};
   auto* warning = new QLabel{tr(
-    "LIVE native cameras (including UNSAVED changes). Read the active 3D view into "
-    "the eye/look draft, then explicitly Add/Apply. No viewport movement or "
-    "projection/FOV import.")};
+    "Camera bookmarks saved in this map. Capture reads the current 3D view. "
+    "Add/Apply saves the bookmark; Go to view moves the editor camera without "
+    "changing the map. Projection/FOV are not imported.")};
   warning->setWordWrap(true);
   layout->addWidget(warning);
   auto* form = new QFormLayout{};
@@ -81,7 +83,37 @@ NativeCameraEditor::NativeCameraEditor(
     layout->addWidget(result);
     return result;
   };
-  m_captureView = button("nativeCameraCapture", tr("Read current 3D view into draft"));
+  m_captureView = button("nativeCameraCapture", tr("Capture current 3D view"));
+  auto* goToView = button("cameraGoToView", tr("Go to view"));
+  connect(goToView, &QPushButton::clicked, this, [this] {
+    const auto eye = parseVector(m_eye->text());
+    const auto look = parseVector(m_look->text());
+    auto* view = window()->findChild<SwitchableMapViewContainer*>();
+    if (!eye || !look || vm::is_zero(*look - *eye, vm::Cd::almost_zero()))
+    {
+      m_status->setText(tr("Enter a position and a different look-at point."));
+      return;
+    }
+    const auto position = vm::vec3f{*eye};
+    const auto delta = *look - *eye;
+    const auto length = std::hypot(delta.x(), delta.y(), delta.z());
+    if (!std::isfinite(length) || length <= 0)
+    {
+      m_status->setText(tr("Camera direction must be finite and nonzero."));
+      return;
+    }
+    const auto direction = vm::vec3f{delta / length};
+    const auto finite = [](const auto& v) {
+      return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
+    };
+    if (!view || !finite(position) || !finite(direction))
+    {
+      m_status->setText(tr("A map viewport and finite camera coordinates are required."));
+      return;
+    }
+    view->moveCameraToPosition(position, false, vm::normalize(direction));
+    m_status->setText(tr("Editor view moved. No map changes were made."));
+  });
   m_add = button("nativeCameraAdd", tr("Add camera from displayed eye/look"));
   m_applyPose =
     button("nativeCameraApply", tr("Apply edited eye/look to selected camera"));

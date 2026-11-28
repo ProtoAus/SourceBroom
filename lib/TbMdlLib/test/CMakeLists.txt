@@ -5,6 +5,8 @@ if(TARGET libzstd_static)
 endif()
 
 target_sources(TbMdlLibTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropGroundMath.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropGroundGeometry.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NativeCameras.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_NativeCameras.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NativeCordons.cpp
@@ -16,6 +18,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BezierPatch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Brush.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushBuilder.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SurfRamp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushFace.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushNode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CommandProcessor.cpp
@@ -66,6 +69,9 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceCapabilities.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDependencyPack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEditorMetadata.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityDirection.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityCategory.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceMaterialCategory.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDisplacement.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadSourceModel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadMdxModel.cpp
@@ -95,6 +101,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapFormat.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapHeader.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapLoadContext.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ModelDefinition.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ModelUtils.cpp
@@ -132,10 +139,15 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfDocument.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfFile.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfScene.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfDisplacementOwnership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfScene_nativeVisgroups.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfVisgroupProfile.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfMap.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfCsg.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_VmfWorkflow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceContent.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadVtfTexture.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceAssetAudit.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_WadPropertyUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_WorldNode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_WorldReader.cpp

@@ -61,9 +61,17 @@ std::tuple<vm::vec<T, 3>, vm::vec<T, 3>, vm::vec<T, 3>> computeAxes(
 
 const mdl::HitType::Type RotateHandle::HandleHitType = mdl::HitType::freeType();
 
-RotateHandle::Handle::Handle(const vm::vec3d& position)
+RotateHandle::Handle::Handle(
+  const vm::vec3d& position, const unsigned& axes, const bool& centerVisible)
   : m_position{position}
+  , m_axes{axes}
+  , m_centerVisible{centerVisible}
 {
+}
+
+bool RotateHandle::Handle::axisVisible(const HitArea area) const
+{
+  return (m_axes & unsigned(area)) != 0;
 }
 
 RotateHandle::Handle::~Handle() = default;
@@ -86,6 +94,10 @@ double RotateHandle::Handle::minorRadius()
 mdl::Hit RotateHandle::Handle::pickCenterHandle(
   const vm::ray3d& pickRay, const gl::Camera& camera) const
 {
+  if (!m_centerVisible)
+  {
+    return mdl::Hit::NoHit;
+  }
   if (
     const auto distance = camera.pickPointHandle(
       pickRay, m_position, double(pref(Preferences::HandleRadius))))
@@ -99,6 +111,10 @@ mdl::Hit RotateHandle::Handle::pickCenterHandle(
 mdl::Hit RotateHandle::Handle::pickRotateHandle(
   const vm::ray3d& pickRay, const gl::Camera& camera, const HitArea area) const
 {
+  if (!axisVisible(area))
+  {
+    return mdl::Hit::NoHit;
+  }
   const auto transform = handleTransform(camera, area);
 
   if (const auto inverse = vm::invert(transform))
@@ -209,13 +225,20 @@ void RotateHandle::Handle2D::renderHandle(
     renderService.setShowOccludedObjects();
 
     renderService.setLineWidth(2.0f);
-    renderService.setForegroundColor(
-      pref(Preferences::axisColor(vm::find_abs_max_component(camera.direction()))));
-    renderService.renderCircle(
-      vm::vec3f{m_position}, vm::find_abs_max_component(camera.direction()), 64, radius);
-
-    renderService.setForegroundColor(pref(Preferences::HandleColor));
-    renderService.renderHandle(vm::vec3f{m_position});
+    const auto axis = vm::find_abs_max_component(camera.direction());
+    const auto area = axis == vm::axis::x   ? HitArea::XAxis
+                      : axis == vm::axis::y ? HitArea::YAxis
+                                            : HitArea::ZAxis;
+    if (axisVisible(area))
+    {
+      renderService.setForegroundColor(pref(Preferences::axisColor(axis)));
+      renderService.renderCircle(vm::vec3f{m_position}, axis, 64, radius);
+    }
+    if (m_centerVisible)
+    {
+      renderService.setForegroundColor(pref(Preferences::HandleColor));
+      renderService.renderHandle(vm::vec3f{m_position});
+    }
   }
 }
 
@@ -283,18 +306,29 @@ void RotateHandle::Handle3D::renderHandle(
       vm::bbox3f{radius}.translate(vm::vec3f{m_position}));
 
     renderService.setLineWidth(2.0f);
-    renderService.setForegroundColor(pref(Preferences::XAxisColor));
-    renderService.renderCircle(
-      vm::vec3f{m_position}, vm::axis::x, 64, radius, zAxis, yAxis);
-    renderService.setForegroundColor(pref(Preferences::YAxisColor));
-    renderService.renderCircle(
-      vm::vec3f{m_position}, vm::axis::y, 64, radius, xAxis, zAxis);
-    renderService.setForegroundColor(pref(Preferences::ZAxisColor));
-    renderService.renderCircle(
-      vm::vec3f{m_position}, vm::axis::z, 64, radius, xAxis, yAxis);
-
-    renderService.setForegroundColor(pref(Preferences::HandleColor));
-    renderService.renderHandle(vm::vec3f{m_position});
+    if (axisVisible(HitArea::XAxis))
+    {
+      renderService.setForegroundColor(pref(Preferences::XAxisColor));
+      renderService.renderCircle(
+        vm::vec3f{m_position}, vm::axis::x, 64, radius, zAxis, yAxis);
+    }
+    if (axisVisible(HitArea::YAxis))
+    {
+      renderService.setForegroundColor(pref(Preferences::YAxisColor));
+      renderService.renderCircle(
+        vm::vec3f{m_position}, vm::axis::y, 64, radius, xAxis, zAxis);
+    }
+    if (axisVisible(HitArea::ZAxis))
+    {
+      renderService.setForegroundColor(pref(Preferences::ZAxisColor));
+      renderService.renderCircle(
+        vm::vec3f{m_position}, vm::axis::z, 64, radius, xAxis, yAxis);
+    }
+    if (m_centerVisible)
+    {
+      renderService.setForegroundColor(pref(Preferences::HandleColor));
+      renderService.renderHandle(vm::vec3f{m_position});
+    }
   }
 }
 
@@ -368,8 +402,8 @@ mdl::Hit RotateHandle::Handle3D::pickRotateHandle(
 }
 
 RotateHandle::RotateHandle()
-  : m_handle2D{m_position}
-  , m_handle3D{m_position}
+  : m_handle2D{m_position, m_axes, m_centerVisible}
+  , m_handle3D{m_position, m_axes, m_centerVisible}
 {
 }
 
@@ -381,6 +415,17 @@ const vm::vec3d& RotateHandle::position() const
 void RotateHandle::setPosition(const vm::vec3d& position)
 {
   m_position = position;
+}
+
+void RotateHandle::setAxes(const bool x, const bool y, const bool z)
+{
+  m_axes = (x ? unsigned(HitArea::XAxis) : 0u) | (y ? unsigned(HitArea::YAxis) : 0u)
+           | (z ? unsigned(HitArea::ZAxis) : 0u);
+}
+
+void RotateHandle::setCenterHandleVisible(const bool visible)
+{
+  m_centerVisible = visible;
 }
 
 mdl::Hit RotateHandle::pick2D(const vm::ray3d& pickRay, const gl::Camera& camera) const

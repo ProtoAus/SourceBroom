@@ -21,11 +21,13 @@
 
 #include "base/Notifier.h"
 #include "base/NotifierConnection.h"
+#include "mdl/MapLoadContext.h"
 #include "mdl/PointTrace.h"
 
 #include "vm/bbox.h"
 #include "vm/polygon.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -87,11 +89,40 @@ struct PortalFile
   std::filesystem::path path;
 };
 
+// What a displacement paint stroke does. Shift at the start of a stroke swaps Raise
+// and Lower, removes blend instead of adding it, and makes Level use the height
+// where the stroke starts.
+enum class SourceDisplacementBrushMode
+{
+  Raise,
+  Lower,
+  Level,
+  Smooth,
+  Blend
+};
+
+// Painting is on whenever the selection is displacement faces; these are its settings.
+struct SourceDisplacementBrushSettings
+{
+  double radius = 64;
+  // Units per dab at the brush centre, for Raise, Lower and Level.
+  double amount = 4;
+  SourceDisplacementBrushMode mode = SourceDisplacementBrushMode::Raise;
+  // Blend added or removed per dab at the centre, 0-255.
+  double alphaAmount = 16;
+  // Fraction of the way to the neighbour average per dab, 0-1.
+  double smoothStrength = 0.25;
+  // Height above the base face that Level brings the surface to.
+  double level = 0;
+};
+
 class MapDocument
 {
 public:
   static const vm::bbox3d DefaultWorldBounds;
 
+  // Synchronous lifetime boundary, before replacing/destroying Map and its logger.
+  Notifier<> documentWillChangeMapNotifier;
   Notifier<> documentWasLoadedNotifier;
   Notifier<> documentWasSavedNotifier;
   Notifier<> documentDidChangeNotifier;
@@ -127,12 +158,18 @@ public:
   Notifier<> entityDefinitionsWillChangeNotifier;
   Notifier<> entityDefinitionsDidChangeNotifier;
 
+  Notifier<> gameFileSystemWillChangeNotifier;
+  Notifier<> gameFileSystemDidChangeNotifier;
   Notifier<> modsWillChangeNotifier;
   Notifier<> modsDidChangeNotifier;
 
   Notifier<mdl::VisualEffect> triggerVisualEffectNotifier;
 
   Notifier<> gridDidChangeNotifier;
+  // Viewport displacement brush settings changed (inspector or paint bar).
+  Notifier<> displacementBrushDidChangeNotifier;
+  Notifier<> lightmapBrushDidChangeNotifier;
+  Notifier<> entityDirectionPropertyDidChangeNotifier;
 
   Notifier<mdl::Command&> commandDoNotifier;
   Notifier<mdl::Command&> commandDoneNotifier;
@@ -156,6 +193,11 @@ private:
   std::unique_ptr<LoggingHub> m_loggingHub;
 
   std::unique_ptr<mdl::Map> m_map;
+  SourceDisplacementBrushSettings m_displacementBrush;
+  uint64_t m_mapGeneration = 0;
+  int m_lightmapScale = 16;
+  bool m_lightmapPainterActive = false;
+  std::string m_entityDirectionProperty;
   std::unique_ptr<mdl::Autosaver> m_autosaver;
 
   std::optional<PointFile> m_pointFile;
@@ -169,8 +211,10 @@ public:
   explicit MapDocument(
     kdl::task_manager& taskManager, gl::ResourceManager& resourceManager);
 
-  MapDocument(MapDocument&&) noexcept;
-  MapDocument& operator=(MapDocument&&) noexcept;
+  // Observers and joined borrowers refer to a stable document address. Factories
+  // move unique_ptr<MapDocument>, never a live document and its captured callbacks.
+  MapDocument(MapDocument&&) = delete;
+  MapDocument& operator=(MapDocument&&) = delete;
 
   static Result<std::unique_ptr<MapDocument>> createDocument(
     const mdl::EnvironmentConfig& environmentConfig,
@@ -188,7 +232,8 @@ public:
     std::filesystem::path path,
     kdl::task_manager& taskManager,
     gl::ResourceManager& resourceManager,
-    bool readOnlyVmfPreview = false);
+    bool readOnlyVmfPreview = false,
+    const mdl::MapLoadContext& loadContext = {});
 
   ~MapDocument();
 
@@ -204,7 +249,8 @@ public:
     mdl::MapFormat mapFormat,
     const vm::bbox3d& worldBounds,
     std::filesystem::path path,
-    bool readOnlyVmfPreview = false);
+    bool readOnlyVmfPreview = false,
+    const mdl::MapLoadContext& loadContext = {});
 
   Result<void> reload();
 
@@ -218,12 +264,35 @@ private:
 public: // accessors and such
   mdl::Map& map();
   const mdl::Map& map() const;
+  uint64_t mapGeneration() const;
+
+  // Transient per-document UI settings, never native edit/save authority.
+  int lightmapScale() const { return m_lightmapScale; }
+  bool lightmapPainterActive() const { return m_lightmapPainterActive; }
+  const std::string& entityDirectionProperty() const { return m_entityDirectionProperty; }
+  void setEntityDirectionProperty(std::string key);
+  void setLightmapScale(int scale);
+  void setLightmapPainterActive(bool active);
+  SourceDisplacementBrushSettings& displacementBrush();
+  const SourceDisplacementBrushSettings& displacementBrush() const;
 
   render::MapRenderer& mapRenderer();
   const render::MapRenderer& mapRenderer() const;
 
   Logger& logger();
   void setTargetLogger(Logger* parentLogger);
+  // An on-demand resource failed to load (gl::ProcessContext::onDemandErrorHandler).
+  // Catalogue images are loaded for a face that uses them or for a picker tile. The
+  // tile presents its own failure, so only what this map uses is logged.
+  void reportOnDemandResourceFailure(
+    const gl::ResourceId& resourceId, const std::string& error);
+
+  // Steam app IDs of the gameinfo.txt mounts the user switched off for a game, kept
+  // with its other preferences and applied whenever one of its maps is opened.
+  static std::vector<std::string> storedSourceDisabledMounts(
+    const mdl::GameInfo& gameInfo);
+  static void storeSourceDisabledMounts(
+    const mdl::GameInfo& gameInfo, const std::vector<std::string>& appIds);
 
 public: // point file management
   mdl::PointTrace* pointTrace();

@@ -68,7 +68,7 @@ GamesPreferencePane::GamesPreferencePane(
 
 void GamesPreferencePane::createGui()
 {
-  m_gameListBox = new GameListBox{m_appController};
+  m_gameListBox = new GameListBox{m_appController, nullptr, true};
   m_gameListBox->selectGame(0);
   m_gameListBox->setMinimumHeight(300);
 

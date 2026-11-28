@@ -161,9 +161,11 @@ private:
     }
     else
     {
+      // The preference is copied: the pending value is saved later, by which time a
+      // caller's preference object (one built for a per-game key, say) may be gone.
       m_pendingValues[preference.path] = PendingState{
         std::any{std::move(value)},
-        [&](const auto& anyValue) {
+        [this, preference](const auto& anyValue) {
           setValueInstantly(preference, std::any_cast<T>(anyValue));
         },
       };

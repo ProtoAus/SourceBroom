@@ -33,15 +33,19 @@ namespace tb::mdl
 {
 
 std::unique_ptr<AddRemoveNodesCommand> AddRemoveNodesCommand::add(
-  const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  const bool updateModificationCount)
 {
-  return std::make_unique<AddRemoveNodesCommand>(Action::Add, nodes);
+  return std::make_unique<AddRemoveNodesCommand>(
+    Action::Add, nodes, updateModificationCount);
 }
 
 std::unique_ptr<AddRemoveNodesCommand> AddRemoveNodesCommand::remove(
-  const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  const bool updateModificationCount)
 {
-  return std::make_unique<AddRemoveNodesCommand>(Action::Remove, nodes);
+  return std::make_unique<AddRemoveNodesCommand>(
+    Action::Remove, nodes, updateModificationCount);
 }
 
 AddRemoveNodesCommand::~AddRemoveNodesCommand()
@@ -52,8 +56,10 @@ AddRemoveNodesCommand::~AddRemoveNodesCommand()
 }
 
 AddRemoveNodesCommand::AddRemoveNodesCommand(
-  const Action action, const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
-  : UpdateLinkedGroupsCommandBase{makeName(action), true}
+  const Action action,
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  const bool updateModificationCount)
+  : UpdateLinkedGroupsCommandBase{makeName(action), updateModificationCount}
   , m_action{action}
 {
   switch (m_action)

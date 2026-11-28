@@ -54,6 +54,33 @@ TEST_CASE("MaterialManager")
   auto logger = NullLogger{};
   auto manager = MaterialManager{logger};
 
+  SECTION("catalogue revision changes for append clear and same-size replacement")
+  {
+    const auto initial = manager.catalogueRevision();
+    auto first = std::vector<MaterialCollection>{};
+    first.emplace_back(makeMaterials({"a"}));
+    manager.setMaterialCollections(std::move(first));
+    const auto appended = manager.catalogueRevision();
+    CHECK(appended > initial);
+    const auto* found = manager.material("a");
+    REQUIRE(found);
+    CHECK(manager.catalogueRevision() == appended);
+    manager.clear();
+    const auto cleared = manager.catalogueRevision();
+    CHECK(cleared > appended);
+    auto replacement = std::vector<MaterialCollection>{};
+    replacement.emplace_back(makeMaterials({"b"}));
+    manager.setMaterialCollections(std::move(replacement));
+    CHECK(manager.catalogueRevision() > cleared);
+    REQUIRE(manager.collections().size() == 1);
+    CHECK_FALSE(manager.material("a"));
+    REQUIRE(manager.material("b"));
+    const auto replaced = manager.catalogueRevision();
+    manager.setMaterialCollections({});
+    CHECK(manager.catalogueRevision() > replaced);
+    CHECK(manager.collections().size() == 1); // Existing append semantics retained.
+  }
+
   SECTION("a fresh manager is empty")
   {
     CHECK(manager.materials().empty());
@@ -150,6 +177,47 @@ TEST_CASE("MaterialManager")
       const auto found = manager.findMaterialsByTextureResourceId({otherResource->id()});
 
       CHECK(found.empty());
+    }
+
+    SECTION("follows each catalogue and never repeats a material")
+    {
+      auto collections = std::vector<MaterialCollection>{};
+      collections.emplace_back(makeMaterials({"a", "b"}));
+      manager.setMaterialCollections(std::move(collections));
+      const auto* materialA = manager.material("a");
+      REQUIRE(materialA != nullptr);
+      const auto oldId = materialA->textureResource().id();
+      CHECK(
+        manager.findMaterialsByTextureResourceId({oldId, oldId})
+        == std::vector<const Material*>{materialA});
+
+      manager.clear();
+      CHECK(manager.findMaterialsByTextureResourceId({oldId}).empty());
+
+      collections = std::vector<MaterialCollection>{};
+      collections.emplace_back(makeMaterials({"c"}));
+      manager.setMaterialCollections(std::move(collections));
+      const auto* materialC = manager.material("c");
+      REQUIRE(materialC != nullptr);
+      CHECK(manager.findMaterialsByTextureResourceId({oldId}).empty());
+      CHECK(
+        manager.findMaterialsByTextureResourceId({materialC->textureResource().id()})
+        == std::vector<const Material*>{materialC});
+    }
+
+    SECTION("only the material that answers to a repeated name is found")
+    {
+      // A later collection replaces an earlier material of the same name.
+      auto collections = std::vector<MaterialCollection>{};
+      collections.emplace_back("first", makeMaterials({"a"}));
+      collections.emplace_back("second", makeMaterials({"a"}));
+      const auto shadowedId = collections[0].materials()[0].textureResource().id();
+      const auto liveId = collections[1].materials()[0].textureResource().id();
+      manager.setMaterialCollections(std::move(collections));
+      CHECK(manager.findMaterialsByTextureResourceId({shadowedId}).empty());
+      CHECK(
+        manager.findMaterialsByTextureResourceId({liveId})
+        == std::vector<const Material*>{manager.material("a")});
     }
   }
 }

@@ -7,8 +7,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
-#include <iterator>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -21,6 +22,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -28,6 +30,35 @@ namespace tb::mdl
 {
 namespace
 {
+std::filesystem::path ioPath(std::filesystem::path path)
+{
+#ifdef _WIN32
+  path.make_preferred();
+  const auto& native = path.native();
+  if (native.size() < MAX_PATH || native.starts_with(L"\\\\?\\")
+      || native.starts_with(L"\\\\.\\"))
+  {
+    return path;
+  }
+  path = path.lexically_normal();
+  for (const auto& component : path)
+  {
+    const auto& name = component.native();
+    if (!name.empty() && (name.back() == L'.' || name.back() == L' '))
+    {
+      // Extended paths treat trailing dots/spaces literally. Do not silently
+      // change the meaning of a legacy Win32 alias while extending its length.
+      return path;
+    }
+  }
+  const auto& normalized = path.native();
+  return std::filesystem::path{normalized.starts_with(L"\\\\")
+    ? L"\\\\?\\UNC\\" + normalized.substr(2) : L"\\\\?\\" + normalized};
+#else
+  return path;
+#endif
+}
+
 std::filesystem::path uniqueSibling(const std::filesystem::path& path, const char* suffix)
 {
   static auto sequence = std::atomic<unsigned long long>{0};
@@ -53,32 +84,47 @@ struct PendingFile
     if (removeOnExit)
     {
       auto ec = std::error_code{};
-      std::filesystem::remove(path, ec);
+      std::filesystem::remove(ioPath(path), ec);
     }
   }
 };
 
 Result<std::string> readBytes(const std::filesystem::path& path)
 {
-  auto stream = std::ifstream{path, std::ios::binary};
+  auto stream = std::ifstream{ioPath(path), std::ios::binary | std::ios::ate};
   if (!stream)
   {
     return Error{"Could not read existing VMF; destination was not changed"};
   }
-  auto bytes =
-    std::string{std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
-  if (stream.bad())
+  const auto length = stream.tellg();
+  if (length < 0
+      || static_cast<std::uintmax_t>(length) > std::string{}.max_size()
+      || length > std::numeric_limits<std::streamsize>::max())
   {
+    return Error{"Could not determine existing VMF size; destination was not changed"};
+  }
+  // Save compares the full original twice. Bulk reads avoid per-byte stream-buffer
+  // iteration and repeated string growth on large maps, without weakening equality.
+  auto bytes = std::string(static_cast<size_t>(length), '\0');
+  stream.seekg(0);
+  stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  if (!stream || stream.peek() != std::char_traits<char>::eof() || stream.bad())
+  {
+    // Also refuse a file that shrank or grew while being read.
     return Error{"Failed reading existing VMF; destination was not changed"};
   }
   return bytes;
 }
 
-Result<void> writeTemporary(PendingFile& file, std::string_view bytes)
+Result<void> writeTemporary(
+  PendingFile& file,
+  std::string_view bytes,
+  [[maybe_unused]] const std::filesystem::perms permissions)
 {
 #ifdef _WIN32
+  const auto nativePath = ioPath(file.path);
   const auto handle = CreateFileW(
-    file.path.c_str(),
+    nativePath.c_str(),
     GENERIC_WRITE,
     0,
     nullptr,
@@ -87,7 +133,10 @@ Result<void> writeTemporary(PendingFile& file, std::string_view bytes)
     nullptr);
   if (handle == INVALID_HANDLE_VALUE)
   {
-    return Error{"Cannot exclusively create VMF temporary file"};
+    const auto code = GetLastError();
+    return Error{"Cannot exclusively create VMF temporary file (Windows error "
+      + std::to_string(code) + ", path length "
+      + std::to_string(file.path.native().size()) + ")"};
   }
   file.removeOnExit = true;
   auto success = true;
@@ -122,6 +171,15 @@ Result<void> writeTemporary(PendingFile& file, std::string_view bytes)
     }
     bytes.remove_prefix(static_cast<size_t>(written));
   }
+  if (permissions != std::filesystem::perms::unknown)
+  {
+    // Preserve ordinary destination access bits, not setuid/setgid/sticky bits.
+    // New maps remain private (0600); ACLs/ownership are not cloned here.
+    success = ::fchmod(
+                handle, static_cast<mode_t>(permissions & std::filesystem::perms::all))
+                == 0
+              && success;
+  }
   success = ::fsync(handle) == 0 && success;
   success = ::close(handle) == 0 && success;
 #endif
@@ -141,7 +199,7 @@ Result<VmfSaveResult> saveVmfFile(
     return Error{"VMF save requires an absolute path"};
   }
   auto ec = std::error_code{};
-  const auto status = std::filesystem::symlink_status(path, ec);
+  const auto status = std::filesystem::symlink_status(ioPath(path), ec);
   if (ec && ec != std::errc::no_such_file_or_directory)
   {
     return Error{"Cannot inspect VMF destination: " + ec.message()};
@@ -180,7 +238,8 @@ Result<VmfSaveResult> saveVmfFile(
   }
 
   auto temporary = PendingFile{uniqueSibling(path, ".tmp")};
-  auto write = writeTemporary(temporary, bytes);
+  auto write = writeTemporary(
+    temporary, bytes, exists ? status.permissions() : std::filesystem::perms::unknown);
   if (!write)
   {
     return std::get<Error>(write.error());
@@ -195,10 +254,13 @@ Result<VmfSaveResult> saveVmfFile(
   }
   const auto backup = exists ? std::optional{uniqueSibling(path, ".bak")} : std::nullopt;
 #ifdef _WIN32
+  const auto destination = ioPath(path);
+  const auto source = ioPath(temporary.path);
+  const auto recovery = backup ? ioPath(*backup) : std::filesystem::path{};
   const auto success =
     exists ? ReplaceFileW(
-               path.c_str(), temporary.path.c_str(), backup->c_str(), 0, nullptr, nullptr)
-           : MoveFileExW(temporary.path.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH);
+               destination.c_str(), source.c_str(), recovery.c_str(), 0, nullptr, nullptr)
+           : MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH);
   if (!success)
   {
     const auto code = GetLastError();

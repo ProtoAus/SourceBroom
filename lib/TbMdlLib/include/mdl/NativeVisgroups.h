@@ -217,6 +217,9 @@ private:
   };
   std::vector<NativeVisgroupMemberId> registerMembers(
     const std::vector<Registration>& registrations);
+  // Scene-only, synchronous borrowed authored state. No context/admission proof;
+  // never retain across a change or registration and never expose as a snapshot.
+  const std::vector<NativeVisgroupMember>& authoredMembers() const;
 
 public:
   static constexpr size_t MaxRecords = 4096;

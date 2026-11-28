@@ -37,6 +37,10 @@ namespace ui
 {
 class AppController;
 
+// Fit Source icons into the original CSS 32-logical-pixel slot, never upscale.
+// Momentum's 64px icon is halved; non-Source game icons are left alone.
+QPixmap gameListIcon(const QPixmap& image);
+
 struct GameDisplayInfo
 {
   std::string name;
@@ -44,6 +48,8 @@ struct GameDisplayInfo
   QString title;
   QString subtitle;
 };
+
+GameDisplayInfo gameListDisplayInfo(const mdl::GameInfo& gameInfo);
 
 class GameListBox : public ImageListBox
 {

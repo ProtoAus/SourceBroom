@@ -40,8 +40,12 @@
  input Toggle(void) : "Toggle the light"
 ]
 @PointClass base(Named) color(255 255 80) size(-8 -8 -8, 8 8 8) = light_environment : "Environment light" [
- _light(color255) : "Sun color and brightness" : "255 255 255 300"
- _ambient(color255) : "Ambient color and brightness" : "128 128 128 100"
+ angles(string) : "Sun direction (yaw)" : "0 45 0"
+ pitch(float) : "Sun pitch" : -45
+ _light(color255) : "Sun color and brightness" : "255 250 235 500"
+ _ambient(color255) : "Ambient color and brightness" : "180 200 255 200"
+ _lightHDR(color255) : "HDR sun (-1 inherits LDR)" : "-1 -1 -1 1"
+ _ambientHDR(color255) : "HDR ambient (-1 inherits LDR)" : "-1 -1 -1 1"
 ]
 @SolidClass = func_detail : "Detail brush" []
 @SolidClass base(Named, EnableDisable) = func_brush : "Brush entity" [

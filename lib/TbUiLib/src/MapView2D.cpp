@@ -58,6 +58,7 @@
 #include "ui/ScaleToolController.h"
 #include "ui/SelectionTool.h"
 #include "ui/ShearToolController.h"
+#include "ui/SurfRampTool.h"
 #include "ui/SweepToolController.h"
 #include "ui/VertexTool.h"
 #include "ui/VertexToolController.h"
@@ -127,6 +128,7 @@ void MapView2D::initializeCamera(const ViewPlane viewPlane)
 void MapView2D::initializeToolChain(MapViewToolBox& toolBox)
 {
   addToolController(std::make_unique<CameraTool2D>(*m_camera));
+  addToolController(createSurfRampToolController(toolBox.surfRampTool()));
   addToolController(
     std::make_unique<MoveObjectsToolController>(toolBox.moveObjectsTool()));
   addToolController(std::make_unique<RotateToolController2D>(toolBox.rotateTool()));

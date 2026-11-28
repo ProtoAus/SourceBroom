@@ -63,8 +63,9 @@ NativeCordonEditor::NativeCordonEditor(MapDocument& document, QWidget* parent)
 {
   auto* layout = new QVBoxLayout{this};
   auto* warning = new QLabel{tr(
-    "LIVE native cordons (including UNSAVED changes). These metadata bounds do not clip "
-    "this viewport or guarantee external compiler-region behavior.")};
+    "Optional compile-region boxes (cordons) saved in this map. These do not clip "
+    "the editor viewport; compiler support varies. Leave inactive to build the whole "
+    "map.")};
   warning->setWordWrap(true);
   layout->addWidget(warning);
   m_form = new QLabel{};

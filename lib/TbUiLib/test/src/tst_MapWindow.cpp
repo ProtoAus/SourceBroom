@@ -22,12 +22,15 @@
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
+#include <QEvent>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
+#include <QObject>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
@@ -40,6 +43,7 @@
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
+#include <QTreeWidget>
 
 #include "TestEnvironment.h"
 #include "base/Result.h"
@@ -83,18 +87,25 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/SourceEditorMetadata.h"
+#include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "render/BrushRendererArrays.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
+#include "ui/CollapsibleTitledPanel.h"
+#include "ui/CrashDialog.h"
+#include "ui/CrashReporter.h"
 #include "ui/FaceAttribsEditor.h"
+#include "ui/SourceDisplacementPaintBar.h"
+#include <QToolButton>
 #include "ui/GlQt.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 #include "ui/MapViewBase.h"
 #include "ui/MapViewToolBox.h"
 #include "ui/MapWindow.h"
+#include "ui/MapWindowManager.h"
 #include "ui/MaterialCollectionEditor.h"
 #include "ui/NativeCameraEditor.h"
 #include "ui/NativeVisgroupEditor.h"
@@ -104,14 +115,19 @@
 #include "ui/SourceToolsDialog.h"
 #include "ui/SwitchableMapViewContainer.h"
 #include "ui/TabBook.h"
+#include "ui/WidgetShowObserver.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 
 #include <catch2/catch_test_macros.hpp>
@@ -138,6 +154,68 @@ public:
   }
   ~NativeGroupSettingsScope() { QSettings::setDefaultFormat(m_previous); }
 };
+
+TEST_CASE("MapWindow native Save As appends VMF and recovers legacy build paths")
+{
+  struct WidgetDialogs
+  {
+    bool previous = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    WidgetDialogs() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true); }
+    ~WidgetDialogs()
+    {
+      QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous);
+    }
+  } widgetDialogs;
+  const auto build = GENERATE(false, true);
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto source = std::string{"world { id 1 classname worldspawn }\n"};
+  const auto original = env.dir() / (build ? "legacy" : "original.vmf");
+  {
+    auto stream = std::ofstream{original, std::ios::binary};
+    stream << source;
+    REQUIRE(stream);
+  }
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    original,
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  const auto target = env.dir() / "typed map";
+  auto seenSuffix = QString{};
+  auto accepted = false;
+  auto saveDialog = WidgetShowObserver<QFileDialog>{[&](QFileDialog& dialog) {
+    seenSuffix = dialog.defaultSuffix();
+    dialog.selectFile(pathAsQPath(target));
+    accepted = QMetaObject::invokeMethod(&dialog, "accept", Qt::DirectConnection);
+    QTimer::singleShot(1000, &dialog, &QDialog::reject);
+  }};
+  if (build)
+    window.showCompileDialog();
+  else
+    CHECK(window.saveDocumentAs());
+  QCoreApplication::processEvents();
+  REQUIRE(saveDialog.observed());
+  CHECK(accepted);
+  CHECK(seenSuffix == "vmf");
+  CHECK(
+    window.document().map().path() == std::filesystem::path{target.string() + ".vmf"});
+  CHECK(std::filesystem::is_regular_file(target.string() + ".vmf"));
+  CHECK_FALSE(std::filesystem::exists(target));
+  auto input = std::ifstream{original, std::ios::binary};
+  CHECK(std::string{std::istreambuf_iterator<char>{input}, {}} == source);
+  auto* dialog = window.findChild<SourceBuildDialog*>();
+  CHECK((dialog != nullptr) == build);
+  if (dialog)
+    dialog->close(); // Never start a compiler or mutate a real profile.
+}
 
 TEST_CASE("NativeCamera UI actual MapWindow live authoring and history")
 {
@@ -313,6 +391,83 @@ TEST_CASE("NativeCamera UI actual MapWindow live authoring and history")
     CHECK(map.modificationCount() == countBeforeCapture);
     CHECK(map.vmfScene()->serialize(map.worldNode()) == bytesBeforeCapture);
   }
+  for (const auto* name :
+       {"sourceMapCamerasSection",
+        "sourceMapCordonsSection",
+        "sourceMapVisgroupsSection"})
+  {
+    auto* section = window.findChild<CollapsibleTitledPanel*>(name);
+    REQUIRE(section);
+    CHECK_FALSE(section->expanded());
+  }
+  auto* go = panel->findChild<QPushButton*>("cameraGoToView");
+  REQUIRE(go);
+  eye->setText("16 32 64");
+  look->setText("80 32 64");
+  go->click();
+  CHECK(camera.position() == vm::vec3f{16, 32, 64});
+  CHECK(camera.direction() == vm::vec3f{1, 0, 0});
+  CHECK(map.modificationCount() == countBeforeCapture);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == bytesBeforeCapture);
+  look->setText("16 32 64");
+  go->click();
+  CHECK(camera.position() == vm::vec3f{16, 32, 64});
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == bytesBeforeCapture);
+}
+
+TEST_CASE("Local crash probe", "[.CrashReportProbe]")
+{
+  const auto directory = qEnvironmentVariable("SOURCEBROOM_OWNED_CRASH_PROBE");
+  if (directory.isEmpty())
+  {
+    SKIP("Only run as an owned subprocess with an explicit diagnostic directory");
+  }
+  const auto root = std::filesystem::path{directory.toStdString()};
+  REQUIRE(std::filesystem::is_directory(root));
+  auto settings = NativeGroupSettingsScope{root};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto source = root / "owned-probe.vmf";
+  REQUIRE_FALSE(std::filesystem::exists(source));
+  {
+    auto out = std::ofstream{source};
+    out << "world { id 1 classname worldspawn }\n";
+    REQUIRE(out);
+  }
+  REQUIRE(app.mapWindowManager()
+            .loadDocument(
+              mdl::QuakeGameInfo, mdl::MapFormat::SourceVMF, vm::bbox3d{8192}, source)
+            .is_success());
+  auto reporter = CrashReporter{app};
+  QTimer::singleShot(0, [] {
+    for (auto* widget : QApplication::topLevelWidgets())
+    {
+      if (auto* dialog = dynamic_cast<CrashDialog*>(widget))
+      {
+        dialog->reject();
+        return;
+      }
+    }
+  });
+  std::raise(SIGABRT); // Expected subprocess exit; never run in the full suite.
+  FAIL("Abort unexpectedly returned");
+}
+
+TEST_CASE("Crash dialog makes local diagnostics explicit", "[MappingUsability]")
+{
+  auto dialog = CrashDialog{"synthetic refusal", "owned/report.txt", {}, {}};
+  CHECK(dialog.windowTitle().contains("SourceBroom"));
+  const auto labels = dialog.findChildren<QLabel*>();
+  CHECK(std::ranges::any_of(labels, [](const auto* label) {
+    return label->text().contains("Nothing is uploaded automatically");
+  }));
+  const auto buttons = dialog.findChildren<QPushButton*>();
+  for (const auto& text : {"Copy report", "Open report folder", "Open bug report…"})
+  {
+    CHECK(std::ranges::any_of(buttons, [&](const auto* button) {
+      return button->text() == text;
+    }));
+  }
 }
 
 TEST_CASE("NativeCamera UI freezes field intent and rejects stale row releases")
@@ -477,6 +632,49 @@ TEST_CASE("NativeCamera UI readonly unsupported and nonnative modes deny authori
     REQUIRE(inspect);
     CHECK(inspect->isEnabled());
   }
+}
+
+TEST_CASE(
+  "Source compile dialog uses the document content directory", "[SourceBuildSetup]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto path = env.dir() / "compile-context.vmf";
+  const auto gamePath = env.dir() / "Other Steam library" / "CSS" / "cstrike";
+  std::filesystem::create_directories(gamePath);
+  const auto source = std::string{"world { id 1 classname worldspawn }\n"};
+  {
+    auto stream = std::ofstream{path, std::ios::binary};
+    stream << source;
+    REQUIRE(stream);
+  }
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    path,
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  auto document = std::move(loaded) | kdl::value();
+  document->map().setGamePath(gamePath);
+  auto window = MapWindow{app, std::move(document)};
+  window.showCompileDialog();
+  auto* dialog = window.findChild<SourceBuildDialog*>();
+  REQUIRE(dialog);
+  auto* game = dialog->findChild<QLineEdit*>("sourceBuildGameDirectory");
+  REQUIRE(game);
+  CHECK(game->text() == pathAsQPath(gamePath));
+  auto* build = dialog->findChild<SourceBuild*>();
+  REQUIRE(build);
+  CHECK_FALSE(build->running());
+  CHECK_FALSE(window.document().map().modified());
+  CHECK(
+    window.document().map().vmfScene()->serialize(window.document().map().worldNode())
+    == source);
 }
 
 TEST_CASE("Source tools direct saved action is safe for read-only and unsaved maps")
@@ -716,6 +914,101 @@ TEST_CASE("Source camera view actual MapWindow moves eye and heading without map
     == source);
 }
 
+TEST_CASE("MapWindow cannot close a document during a modal open", "[vmf][loading]")
+{
+  auto env = fs::TestEnvironment{};
+  env.createFile("old.vmf", "world { id 1 classname worldspawn }\n");
+  env.createFile("new.map", "{\n\"classname\" \"worldspawn\"\n}\n");
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto& game = mdl::QuakeGameInfo;
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    game,
+    mdl::MapFormat::SourceVMF,
+    MapDocument::DefaultWorldBounds,
+    env.dir() / "old.vmf",
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  window.setAttribute(Qt::WA_DeleteOnClose, false);
+  const auto* original = &window.document().map();
+  auto actor = QObject{};
+  auto ran = false;
+  auto opening = false;
+  auto accepted = true;
+  QTimer::singleShot(0, &actor, [&] {
+    ran = true;
+    opening = app.isOpeningDocument();
+    accepted = window.close();
+    if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+    {
+      dialog->reject();
+    }
+  });
+  CHECK_FALSE(app.openDocument(env.dir() / "new.map"));
+  CHECK(ran);
+  CHECK(opening);
+  CHECK_FALSE(accepted);
+  CHECK_FALSE(app.isOpeningDocument());
+  CHECK(&window.document().map() == original);
+  CHECK(window.close()); // Fresh close works after the cancelled open has unwound.
+}
+
+TEST_CASE(
+  "NativeVisgroup UI inspects members only once its panel is shown", "[vmf][visgroups]")
+{
+  // The panel starts collapsed. Opening the window must not pay for a full member
+  // inspection, which is a large part of window construction on big maps.
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  {
+    auto stream = std::ofstream{env.dir() / "deferred.vmf", std::ios::binary};
+    stream << "visgroups { visgroup { name Loaded visgroupid 7 color \"1 2 3\" } }\n"
+              "world { id 1 classname worldspawn }\n"
+              "entity { id 2 classname info_target editor { visgroupid 7 } }\n";
+    REQUIRE(stream);
+  }
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    env.dir() / "deferred.vmf",
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  auto* editor = window.findChild<NativeVisgroupEditor*>();
+  REQUIRE(editor);
+  auto* tree = editor->findChild<QTreeWidget*>("visgroupTree");
+  auto* create = editor->findChild<QPushButton*>("visgroupCreate");
+  auto* section = window.findChild<CollapsibleTitledPanel*>("sourceMapVisgroupsSection");
+  REQUIRE(tree);
+  REQUIRE(create);
+  REQUIRE(section);
+  CHECK(tree->topLevelItemCount() == 0);
+  CHECK_FALSE(create->isEnabled());
+
+  window.findChild<TabBook*>("Inspector_TabBook")->switchToPage(0);
+  window.setAttribute(Qt::WA_DontShowOnScreen);
+  window.show();
+  QApplication::processEvents();
+  REQUIRE_FALSE(section->expanded());
+  CHECK(tree->topLevelItemCount() == 0);
+  CHECK_FALSE(create->isEnabled());
+
+  section->setExpanded(true);
+  QApplication::processEvents();
+  REQUIRE(editor->isVisible());
+  REQUIRE(tree->topLevelItemCount() == 1);
+  CHECK(tree->topLevelItem(0)->text(0) == "Loaded");
+  CHECK(create->isEnabled());
+}
+
 TEST_CASE(
   "NativeVisgroup UI actual MapWindow live inspector and history", "[vmf][visgroups]")
 {
@@ -759,14 +1052,27 @@ TEST_CASE(
   CHECK(window.minimumSizeHint().width() <= 1000);
   auto* inspectorScroll = window.findChild<QScrollArea*>("mapInspectorScroll");
   REQUIRE(inspectorScroll);
+  // The optional panel now starts collapsed; exercise its real expanded layout.
+  auto* section = window.findChild<CollapsibleTitledPanel*>("sourceMapVisgroupsSection");
+  REQUIRE(section);
+  CHECK_FALSE(section->expanded());
+  section->setExpanded(true);
+  for (const auto* name : {"sourceMapCamerasSection", "sourceMapCordonsSection"})
+  {
+    auto* optional = window.findChild<CollapsibleTitledPanel*>(name);
+    REQUIRE(optional);
+    CHECK_FALSE(optional->expanded());
+    optional->expand();
+  }
   // Process the real window layout without putting a test window on the desktop.
   window.setAttribute(Qt::WA_DontShowOnScreen);
   window.show();
   QApplication::processEvents();
   CHECK(window.height() <= 700);
   CHECK(window.width() <= 1000);
+  REQUIRE(QTest::qWaitFor(
+    [&] { return inspectorScroll->verticalScrollBar()->maximum() > 0; }, 1000));
   inspectorScroll->ensureWidgetVisible(editor);
-  CHECK(inspectorScroll->verticalScrollBar()->maximum() > 0);
   auto* editorScroll = editor->findChild<QScrollArea*>();
   REQUIRE(editorScroll);
   editorScroll->ensureWidgetVisible(hide);
@@ -785,6 +1091,23 @@ TEST_CASE(
                       << inspectorScroll->viewport()->height() << " target "
                       << outside.x() << "," << outside.y() << "," << outside.width()
                       << "," << outside.height());
+  auto geometry = QString{};
+  for (auto* widget = static_cast<QWidget*>(hide); widget;
+       widget = widget->parentWidget())
+  {
+    geometry += QString{"%1 (%2) actual=%3x%4 min=%5x%6 hint=%7x%8 minHint=%9x%10\n"}
+                  .arg(widget->metaObject()->className())
+                  .arg(widget->objectName())
+                  .arg(widget->width())
+                  .arg(widget->height())
+                  .arg(widget->minimumWidth())
+                  .arg(widget->minimumHeight())
+                  .arg(widget->sizeHint().width())
+                  .arg(widget->sizeHint().height())
+                  .arg(widget->minimumSizeHint().width())
+                  .arg(widget->minimumSizeHint().height());
+  }
+  INFO(geometry.toStdString());
   CHECK(editorScroll->viewport()->rect().contains(inside.center()));
   CHECK(inspectorScroll->viewport()->rect().contains(outside.center()));
   CHECK(inside.top() >= 0);
@@ -809,8 +1132,11 @@ TEST_CASE(
   auto bytesOnDisk = std::ifstream{env.dir() / "inspector.vmf", std::ios::binary};
   CHECK(std::string{std::istreambuf_iterator<char>{bytesOnDisk}, {}} == source);
   map.undoCommand();
+  CHECK_FALSE(apply->isEnabled());
+  REQUIRE(QTest::qWaitFor([&] { return apply->isEnabled(); }, 1000));
   CHECK(field->text() == "Loaded");
   map.redoCommand();
+  REQUIRE(QTest::qWaitFor([&] { return apply->isEnabled(); }, 1000));
   CHECK(field->text() == "Unsaved inspector");
   auto* point = map.worldNode().defaultLayer()->children().front();
   REQUIRE(point->visible());
@@ -821,12 +1147,14 @@ TEST_CASE(
   map.undoCommand();
   CHECK(point->visible());
   CHECK(map.selection().nodes == std::vector<mdl::Node*>{point});
+  REQUIRE(QTest::qWaitFor([&] { return apply->isEnabled(); }, 1000));
   REQUIRE(map.saveAs(env.dir() / "saved.vmf").is_success());
   field->selectAll();
   QTest::keyClicks(field, "Continued inspector");
   apply->click();
   CHECK(mdl::nativeVisgroups(map).records[0].name == "Continued inspector");
   map.undoCommand();
+  REQUIRE(QTest::qWaitFor([&] { return apply->isEnabled(); }, 1000));
   CHECK(field->text() == "Unsaved inspector");
   REQUIRE(window.document()
             .load(
@@ -841,10 +1169,216 @@ TEST_CASE(
   CHECK_FALSE(hide->isEnabled());
 }
 
+TEST_CASE(
+  "Native CSG ordinary MapWindow actions act and respect preview and modal tools",
+  "[vmf][csg]")
+{
+  const auto preview = GENERATE(false, true);
+  const auto operation = GENERATE(
+    std::string{"Convex Merge"},
+    std::string{"Subtract"},
+    std::string{"Intersect"},
+    std::string{"Hollow"});
+  CAPTURE(preview, operation);
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto cube = [](const int x, const int id) {
+    const auto p = [x](const int dx, const int y, const int z) {
+      return "(" + std::to_string(x + dx) + " " + std::to_string(y) + " "
+             + std::to_string(z) + ")";
+    };
+    const auto planes = std::vector<std::string>{
+      p(0, 0, 0) + p(0, 64, 0) + p(0, 0, 64),
+      p(64, 0, 0) + p(64, 0, 64) + p(64, 64, 0),
+      p(0, 0, 0) + p(0, 0, 64) + p(64, 0, 0),
+      p(0, 64, 0) + p(64, 64, 0) + p(0, 64, 64),
+      p(0, 0, 0) + p(64, 0, 0) + p(0, 64, 0),
+      p(0, 0, 64) + p(0, 64, 64) + p(64, 0, 64)};
+    auto result = "solid { id " + std::to_string(id) + "\n";
+    for (size_t i = 0; i < planes.size(); ++i)
+    {
+      result += "side { id " + std::to_string(id + int(i) + 1) + " plane \"" + planes[i]
+        + "\" material synthetic/ui_csg uaxis \"[1 0 0 0] 0.25\" vaxis \"[0 -1 0 0] 0.25\" rotation 0 lightmapscale 16 smoothing_groups 0 }\n";
+    }
+    return result + "}\n";
+  };
+  const auto source =
+    "world { id 1 classname worldspawn\n" + cube(0, 10) + cube(32, 30) + "}\n";
+  const auto path = env.dir() / "csg.vmf";
+  {
+    auto stream = std::ofstream{path, std::ios::binary};
+    stream << source;
+    REQUIRE(stream);
+  }
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    path,
+    app.taskManager(),
+    app.glManager().resourceManager(),
+    preview);
+  REQUIRE(loaded.is_success());
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  auto& map = window.document().map();
+  const auto children = map.worldNode().defaultLayer()->children();
+  REQUIRE(children.size() == 2);
+  window.setGridSize(3);
+  mdl::selectNodes(
+    map,
+    operation == "Hollow" || operation == "Subtract"
+      ? std::vector<mdl::Node*>{children.front()}
+      : children);
+  const auto capable = [&] {
+    if (operation == "Convex Merge")
+    {
+      return window.canDoCsgConvexMerge();
+    }
+    if (operation == "Subtract")
+    {
+      return window.canDoCsgSubtract();
+    }
+    if (operation == "Intersect")
+    {
+      return window.canDoCsgIntersect();
+    }
+    return window.canDoCsgHollow();
+  };
+  auto* action = window.findAction("Menu/Edit/CSG/" + operation);
+  REQUIRE(action);
+  CHECK(capable() == !preview);
+  // QAction presentation is timer-deferred; one processEvents call need not
+  // dispatch the queued refresh. Wait for agreement, not a fixed sleep/focus fix.
+  REQUIRE(QTest::qWaitFor([&] { return action->isEnabled() == !preview; }, 1000));
+  const auto count = map.modificationCount();
+  window.toolBox().toggleVertexTool();
+  REQUIRE(window.toolBox().vertexToolActive());
+  CHECK_FALSE(capable());
+  REQUIRE(QTest::qWaitFor([&] { return !action->isEnabled(); }, 1000));
+  window.toolBox().deactivateAllTools();
+  CHECK(capable() == !preview);
+  REQUIRE(QTest::qWaitFor([&] { return action->isEnabled() == !preview; }, 1000));
+  action->trigger();
+  if (preview)
+  {
+    CHECK(map.modificationCount() == count);
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  }
+  else
+  {
+    CHECK(map.modificationCount() == count + 1);
+    const auto saved = map.vmfScene()->serialize(map.worldNode());
+    CHECK(saved != source);
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == saved);
+  }
+}
+
+TEST_CASE("Source interactive full MapWindow latency opt-in", "[.][source][performance]")
+{
+  const auto* input = std::getenv("SOURCEBROOM_INTERACTIVE_INPUT");
+  REQUIRE(input);
+  using Clock = std::chrono::steady_clock;
+  const auto elapsed = [](const auto start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+  };
+  const auto phase = [](const char* name, const double ms) {
+    std::cout << "SOURCE_INTERACTIVE " << name << " " << ms << " ms" << std::endl;
+  };
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  auto start = Clock::now();
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{mdl::VmfScene::PreviewWorldExtent},
+    std::filesystem::path{input},
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  phase("native_load_without_game_assets", elapsed(start));
+  start = Clock::now();
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  QApplication::processEvents();
+  phase("window_and_initial_events", elapsed(start));
+  auto& map = window.document().map();
+  map.setIsCommandCollationEnabled(false);
+  const auto original = map.vmfScene()->serialize(map.worldNode());
+  auto brushes = std::vector<mdl::BrushNode*>{};
+  const auto collect = [&](const auto& self, mdl::Node& node) -> void {
+    if (
+      auto* brush = dynamic_cast<mdl::BrushNode*>(&node);
+      brush && std::ranges::none_of(brush->brush().faces(), [](const auto& f) {
+        return bool(f.sourceDisplacement());
+      }))
+    {
+      brushes.push_back(brush);
+    }
+    for (auto* child : node.children())
+    {
+      self(self, *child);
+    }
+  };
+  collect(collect, map.worldNode());
+  REQUIRE(brushes.size() >= 8);
+  for (size_t i = 0; i < 8; ++i)
+  {
+    mdl::deselectAll(map);
+    start = Clock::now();
+    mdl::selectNodes(map, {brushes[i]});
+    QApplication::processEvents();
+    phase("selection_and_events", elapsed(start));
+    start = Clock::now();
+    REQUIRE(mdl::translateSelection(map, {1, 0, 0}));
+    phase("translate_with_synchronous_ui", elapsed(start));
+    start = Clock::now();
+    QApplication::processEvents();
+    phase("post_edit_events", elapsed(start));
+  }
+  mdl::deselectAll(map);
+  mdl::selectNodes(map, {brushes.front()});
+  map.startTransaction("Interactive drag benchmark", mdl::TransactionScope::LongRunning);
+  auto dragSucceeded = true;
+  for (size_t i = 0; i < 16; ++i)
+  {
+    start = Clock::now();
+    dragSucceeded = mdl::translateSelection(map, {1, 0, 0}) && dragSucceeded;
+    QApplication::processEvents();
+    phase("drag_step_and_events", elapsed(start));
+  }
+  if (!dragSucceeded)
+  {
+    map.cancelTransaction();
+    FAIL("A native drag step was refused");
+  }
+  start = Clock::now();
+  REQUIRE(map.commitTransaction());
+  QApplication::processEvents();
+  phase("drag_commit_and_events", elapsed(start));
+  for (size_t i = 0; i < 32 && map.undoCommandName(); ++i)
+  {
+    start = Clock::now();
+    map.undoCommand();
+    QApplication::processEvents();
+    phase("undo_and_events", elapsed(start));
+  }
+  CHECK(map.modificationCount() == 0);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+}
+
 TEST_CASE("NativeGroup native action flow and capability safety")
 {
   const auto preview = GENERATE(false, true);
   const auto unsupported = GENERATE(false, true);
+  CAPTURE(preview, unsupported);
   auto env = fs::TestEnvironment{};
   auto settings = NativeGroupSettingsScope{env.dir()};
   auto fixture = AppControllerFixture{};
@@ -886,10 +1420,21 @@ TEST_CASE("NativeGroup native action flow and capability safety")
     layer->children(), [outer](auto* node) { return node != outer; });
   mdl::selectNodes(map, {outer, point});
   CHECK(window.canGroupSelectedObjects() == (!preview && !unsupported));
-  QApplication::processEvents();
   auto* groupAction = window.findAction("Menu/Edit/Group");
   REQUIRE(groupAction);
-  CHECK(groupAction->isEnabled() == (!preview && !unsupported));
+  REQUIRE(QTest::qWaitFor(
+    [&] { return groupAction->isEnabled() == (!preview && !unsupported); }, 1000));
+  if (!preview && !unsupported)
+  {
+    // Exercise both deferred transitions without forcing a focus refresh or
+    // invoking MapWindow::updateActionState directly.
+    mdl::deselectAll(map);
+    CHECK_FALSE(window.canGroupSelectedObjects());
+    REQUIRE(QTest::qWaitFor([&] { return !groupAction->isEnabled(); }, 1000));
+    mdl::selectNodes(map, {outer, point});
+    REQUIRE(window.canGroupSelectedObjects());
+    REQUIRE(QTest::qWaitFor([&] { return groupAction->isEnabled(); }, 1000));
+  }
   CHECK(!groupAction->shortcut().isEmpty());
   auto modalObserved = false;
   auto watchdog = QTimer{};
@@ -940,22 +1485,18 @@ TEST_CASE("NativeGroup native action flow and capability safety")
       CHECK_FALSE(action->isEnabled());
     }
     auto mergeObserved = false;
-    QTimer::singleShot(0, [&]() {
-      auto* popup = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-      CHECK(popup);
-      if (popup)
+    auto mergeObserver = WidgetShowObserver<QMenu>{[&](QMenu& popup) {
+      CHECK(popup.isVisible());
+      for (auto* action : popup.actions())
       {
-        for (auto* action : popup->actions())
+        if (action->text().startsWith("Merge Groups"))
         {
-          if (action->text().startsWith("Merge Groups"))
-          {
-            mergeObserved = true;
-            CHECK_FALSE(action->isEnabled());
-          }
+          mergeObserved = true;
+          CHECK_FALSE(action->isEnabled());
         }
-        popup->close();
       }
-    });
+      popup.close();
+    }};
     window.currentMapViewBase()->showPopupMenuLater();
     CHECK(mergeObserved);
     mdl::openGroup(map, *created);
@@ -978,10 +1519,9 @@ TEST_CASE("NativeGroup native action flow and capability safety")
     mdl::closeGroup(map);
     mdl::selectNodes(map, {created});
     REQUIRE(window.canUngroupSelectedObjects());
-    QApplication::processEvents();
     auto* ungroupAction = window.findAction("Menu/Edit/Ungroup");
     REQUIRE(ungroupAction);
-    REQUIRE(ungroupAction->isEnabled());
+    REQUIRE(QTest::qWaitFor([&] { return ungroupAction->isEnabled(); }, 1000));
     ungroupAction->trigger();
     CHECK(map.selection().nodes == std::vector<mdl::Node*>{outer, point});
     CHECK(inner->parent() == outer);
@@ -1216,14 +1756,10 @@ TEST_CASE("MapWindow")
     // Inspect the actual raw context menus, not the main Action allowlist.
     auto creationMenus = 0;
     auto creationActions = 0;
-    QTimer::singleShot(0, [&]() {
-      auto* popup = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-      CHECK(popup != nullptr);
-      if (!popup)
-      {
-        return;
-      }
-      for (auto* action : popup->actions())
+    // Inspect only after Show, not an early timer that can strand QMenu::exec().
+    auto observer = WidgetShowObserver<QMenu>{[&](QMenu& popup) {
+      CHECK(popup.isVisible());
+      for (auto* action : popup.actions())
       {
         auto* menu = action->menu();
         if (
@@ -1247,8 +1783,8 @@ TEST_CASE("MapWindow")
           }
         }
       }
-      popup->close();
-    });
+      popup.close();
+    }};
     view->showPopupMenuLater();
     CHECK(creationMenus == 2);
     CHECK(creationActions == 2);
@@ -1307,10 +1843,7 @@ TEST_CASE("MapWindow")
   }
 }
 
-TEST_CASE(
-  "Source displacement inspector applies distance alpha and guards stale grid "
-  "coordinates",
-  "[source]")
+TEST_CASE("Source displacement inspector sews seams of moved displacements", "[source]")
 {
   auto env = fs::TestEnvironment{};
   auto settings = NativeGroupSettingsScope{env.dir()};
@@ -1408,7 +1941,7 @@ TEST_CASE(
     appController.glManager().resourceManager());
   REQUIRE(loaded.is_success());
   auto document = std::move(loaded) | kdl::value();
-  auto editor = FaceAttribsEditor{appController, *document};
+  auto editor = SourceDisplacementPaintBar{*document};
   auto& map = document->map();
   const auto nodes = map.worldNode().defaultLayer()->children();
   REQUIRE(nodes.size() == 4);
@@ -1428,241 +1961,12 @@ TEST_CASE(
   REQUIRE(largeFace);
   REQUIRE(smallFace);
   REQUIRE(sparseFace);
-  auto* row = editor.findChild<QSpinBox*>("sourceDisplacementRow");
-  auto* column = editor.findChild<QSpinBox*>("sourceDisplacementColumn");
-  auto* distance = editor.findChild<QDoubleSpinBox*>("sourceDisplacementDistance");
-  auto* apply = editor.findChild<QPushButton*>("sourceDisplacementApply");
-  REQUIRE(row);
-  REQUIRE(column);
-  REQUIRE(distance);
-  REQUIRE(apply);
-  mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*large, *largeFace}});
-  QApplication::processEvents();
-  REQUIRE(row->maximum() == 64);
-  row->setValue(64);
-  mdl::deselectAll(map);
-  mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*small, *smallFace}});
-  // No processEvents: the selection has changed but the queued refresh has not.
-  CHECK_NOTHROW(row->setValue(63));
-  CHECK(row->maximum() == 64);
-  QApplication::processEvents();
-  CHECK(row->maximum() == 4);
-  CHECK(row->value() == 4);
-  row->setValue(2);
-  column->setValue(2);
-  REQUIRE(distance->value() == 16);
-  REQUIRE(apply->isEnabled());
-  const auto count = map.modificationCount();
-  distance->setValue(24);
-  apply->click();
-  CHECK(map.modificationCount() == count + 1);
-  CHECK(small->brush().face(*smallFace).sourceDisplacement()->distance(2, 2) == 24);
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(distance->value() == 16);
-  CHECK(small->brush().face(*smallFace).sourceDisplacement()->distance(2, 2) == 16);
-  // The actual distance controls above act before the absent-alpha-controls RED.
-  auto* alpha = editor.findChild<QDoubleSpinBox*>("sourceDisplacementAlpha");
-  auto* applyAlpha = editor.findChild<QPushButton*>("sourceDisplacementAlphaApply");
-  REQUIRE(alpha);
-  REQUIRE(applyAlpha);
-  auto* initializeAlpha =
-    editor.findChild<QPushButton*>("sourceDisplacementAlphaInitialize");
-  REQUIRE(initializeAlpha);
-  CHECK(initializeAlpha->isHidden());
-  CHECK(alpha->value() == 128);
-  REQUIRE(applyAlpha->isEnabled());
-  const auto geometry = small->brush().face(*smallFace).sourceDisplacement()->positions();
-  const auto alphaCount = map.modificationCount();
-  alpha->setValue(17.5);
-  applyAlpha->click();
-  CHECK(map.modificationCount() == alphaCount + 1);
-  CHECK(small->brush().face(*smallFace).sourceDisplacement()->alpha(2, 2) == 17.5);
-  CHECK(small->brush().face(*smallFace).sourceDisplacement()->positions() == geometry);
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(alpha->value() == 128);
-  map.redoCommand();
-  QApplication::processEvents();
-  CHECK(alpha->value() == 17.5);
-  const auto repeatedCount = map.modificationCount();
-  applyAlpha->click();
-  CHECK(map.modificationCount() == repeatedCount);
-  mdl::deselectAll(map);
+  // Single vertices are no longer edited in the inspector; the model calls below set
+  // up the sparse mesh with an offset table, as Hammer writes it, for the seam test.
   mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*sparse, *sparseFace}});
-  QApplication::processEvents();
-  CHECK_FALSE(sparse->brush().face(*sparseFace).sourceDisplacement()->canEditAlphas());
-  CHECK_FALSE(alpha->isEnabled());
-  CHECK_FALSE(applyAlpha->isEnabled());
-  REQUIRE(distance->isEnabled());
-  REQUIRE(apply->isEnabled());
-  distance->setValue(24);
-  apply->click();
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->distance(2, 2) == 24);
-  // Existing scalar controls ACT before the structural initialization boundary.
-  REQUIRE_FALSE(initializeAlpha->isHidden());
-  REQUIRE(initializeAlpha->isEnabled());
-  const auto sparseGeometry =
-    sparse->brush().face(*sparseFace).sourceDisplacement()->positions();
-  const auto initializeCount = map.modificationCount();
-  initializeAlpha->click();
-  CHECK(map.modificationCount() == initializeCount + 1);
-  REQUIRE(sparse->brush().face(*sparseFace).sourceDisplacement()->canEditAlphas());
-  CHECK(initializeAlpha->isHidden());
-  REQUIRE(applyAlpha->isEnabled());
-  CHECK(alpha->value() == 0);
-  alpha->setValue(17.5);
-  applyAlpha->click();
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->alpha(2, 2) == 17.5);
-  CHECK(
-    sparse->brush().face(*sparseFace).sourceDisplacement()->positions()
-    == sparseGeometry);
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(alpha->value() == 0);
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->canEditAlphas());
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->canInitializeAlphas());
-  CHECK_FALSE(initializeAlpha->isHidden());
-  CHECK_FALSE(applyAlpha->isEnabled());
-  map.redoCommand();
-  map.redoCommand();
-  QApplication::processEvents();
-  CHECK(alpha->value() == 17.5);
-  mdl::deselectAll(map);
-  mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*partial, *partialFace}});
-  QApplication::processEvents();
-  CHECK(initializeAlpha->isHidden());
-  CHECK_FALSE(initializeAlpha->isEnabled());
-  CHECK_FALSE(alpha->isEnabled());
-  CHECK_FALSE(applyAlpha->isEnabled());
-  CHECK(distance->isEnabled());
-  const auto partialCount = map.modificationCount();
-  initializeAlpha->click();
-  CHECK(map.modificationCount() == partialCount);
-  // Actual legacy distance/alpha/history controls act before the missing offset UI.
-  auto* applyOffset = editor.findChild<QPushButton*>("sourceDisplacementOffsetApply");
-  auto* initializeOffset =
-    editor.findChild<QPushButton*>("sourceDisplacementOffsetInitialize");
-  const auto offset = std::array{
-    editor.findChild<QDoubleSpinBox*>("sourceDisplacementOffsetX"),
-    editor.findChild<QDoubleSpinBox*>("sourceDisplacementOffsetY"),
-    editor.findChild<QDoubleSpinBox*>("sourceDisplacementOffsetZ")};
-  REQUIRE(applyOffset);
-  REQUIRE(initializeOffset);
-  for (auto* box : offset)
-  {
-    REQUIRE(box);
-    CHECK_FALSE(box->isEnabled()); // Present partial rows are not silently filled.
-  }
-  CHECK_FALSE(applyOffset->isEnabled());
-  CHECK(initializeOffset->isHidden());
-  map.setIsCommandCollationEnabled(false);
-  mdl::deselectAll(map);
-  mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*small, *smallFace}});
-  QApplication::processEvents();
-  row->setValue(2);
-  column->setValue(2);
-  REQUIRE(applyOffset->isEnabled());
-  CHECK(initializeOffset->isHidden());
-  const auto beforeOffset = *small->brush().face(*smallFace).sourceDisplacement();
-  const auto offsetCount = map.modificationCount();
-  offset[0]->setValue(1.25);
-  offset[1]->setValue(-2.5);
-  offset[2]->setValue(3.75);
-  distance->setValue(999); // These unrelated drafts must not be applied.
-  alpha->setValue(7);
-  applyOffset->click();
-  CHECK(map.modificationCount() == offsetCount + 1);
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->offset(2, 2)
-    == vm::vec3d{1.25, -2.5, 3.75});
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->positions()[12]
-    == beforeOffset.positions()[12] + vm::vec3d{1.25, -2.5, 3.75});
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->distance(2, 2)
-    == beforeOffset.distance(2, 2));
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->alphas()
-    == beforeOffset.alphas());
-  applyOffset->click();
-  CHECK(map.modificationCount() == offsetCount + 1);
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(*small->brush().face(*smallFace).sourceDisplacement() == beforeOffset);
-  offset[0]->setValue(4);
-  offset[1]->setValue(5);
-  offset[2]->setValue(6);
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "pressed"));
-  offset[0]->setValue(100); // Freeze field intent, not only the target row.
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "clicked"));
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->offset(2, 2)
-    == vm::vec3d{4, 5, 6});
-  map.undoCommand();
-  QApplication::processEvents();
-  const auto staleCount = map.modificationCount();
-  offset[0]->setValue(1);
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "pressed"));
-  row->setValue(3);
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "clicked"));
-  CHECK(map.modificationCount() == staleCount);
-  CHECK(*small->brush().face(*smallFace).sourceDisplacement() == beforeOffset);
-  row->setValue(2);
-  offset[0]->setValue(1);
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "pressed"));
-  REQUIRE(mdl::setSourceDisplacementAlpha(map, 2, 2, 23.5));
-  const auto backendCount = map.modificationCount();
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "clicked"));
-  CHECK(map.modificationCount() == backendCount);
-  CHECK(
-    small->brush().face(*smallFace).sourceDisplacement()->offset(2, 2) == vm::vec3d{});
-  map.undoCommand();
-  QApplication::processEvents();
-  offset[0]->setValue(1);
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "pressed"));
-  mdl::deselectAll(map);
-  mdl::selectBrushFaces(map, {mdl::BrushFaceHandle{*sparse, *sparseFace}});
-  // Synchronous notification denies the old action before queued widget refresh.
-  CHECK_FALSE(applyOffset->isEnabled());
-  REQUIRE(QMetaObject::invokeMethod(applyOffset, "clicked"));
-  CHECK(map.modificationCount() == staleCount);
-  QApplication::processEvents();
-  REQUIRE_FALSE(initializeOffset->isHidden());
-  REQUIRE(initializeOffset->isEnabled());
-  CHECK_FALSE(applyOffset->isEnabled());
-  const auto sparseBeforeOffset = *sparse->brush().face(*sparseFace).sourceDisplacement();
-  REQUIRE(QMetaObject::invokeMethod(initializeOffset, "pressed"));
-  REQUIRE(
-    QMetaObject::invokeMethod(
-      applyOffset, "clicked")); // Wrong button consumes no operation.
-  REQUIRE(QMetaObject::invokeMethod(initializeOffset, "clicked"));
-  CHECK(map.modificationCount() == staleCount);
-  initializeOffset->click();
-  CHECK(map.modificationCount() == staleCount + 1);
-  REQUIRE(applyOffset->isEnabled());
-  CHECK(initializeOffset->isHidden());
-  CHECK(
-    sparse->brush().face(*sparseFace).sourceDisplacement()->positions()
-    == sparseBeforeOffset.positions());
-  offset[2]->setValue(2);
-  applyOffset->click();
-  CHECK(
-    sparse->brush().face(*sparseFace).sourceDisplacement()->positions()[12]
-    == sparseBeforeOffset.positions()[12] + vm::vec3d{0, 0, 2});
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->canEditOffsets());
-  CHECK(offset[2]->value() == 0);
-  map.undoCommand();
-  QApplication::processEvents();
-  CHECK(sparse->brush().face(*sparseFace).sourceDisplacement()->canInitializeOffsets());
-  CHECK_FALSE(applyOffset->isEnabled());
-  map.redoCommand();
-  map.redoCommand();
-  QApplication::processEvents();
+  REQUIRE(sparse->brush().face(*sparseFace).sourceDisplacement()->canInitializeOffsets());
+  REQUIRE(mdl::initializeSourceDisplacementOffsets(map));
+  REQUIRE(mdl::setSourceDisplacementOffset(map, 2, 2, vm::vec3d{0, 0, 2}));
   CHECK(
     sparse->brush().face(*sparseFace).sourceDisplacement()->offset(2, 2)
     == vm::vec3d{0, 0, 2});
@@ -1694,9 +1998,11 @@ TEST_CASE(
     {mdl::BrushFaceHandle{*small, *smallFace},
      mdl::BrushFaceHandle{*sparse, *sparseFace}});
   QApplication::processEvents();
-  auto* sew = editor.findChild<QPushButton*>("sourceDisplacementSew");
+  auto* sew = editor.findChild<QToolButton*>("sourceDisplacementSew");
   REQUIRE(sew); // Actual native base/height controls act before missing seam workflow.
-  REQUIRE(sew->isEnabled());
+  REQUIRE(mdl::canSewSourceDisplacements(map));
+  // The inspector refreshes on a zero timer; one processEvents() need not reach it.
+  REQUIRE(QTest::qWaitFor([&] { return sew->isEnabled(); }, 1000));
   const auto smallBeforeSew = *small->brush().face(*smallFace).sourceDisplacement();
   const auto sparseBeforeSew = *sparse->brush().face(*sparseFace).sourceDisplacement();
   const auto otherEdge = std::find(
@@ -1774,12 +2080,12 @@ TEST_CASE(
     CHECK(
       reopenedSparse->brush().face(*g).sourceDisplacement()->positions()[otherIndex].z()
       == 72);
-    auto reopenedEditor = FaceAttribsEditor{appController, *reopened};
+    auto reopenedEditor = SourceDisplacementPaintBar{*reopened};
     mdl::selectBrushFaces(
       reopenedMap,
       {mdl::BrushFaceHandle{*reopenedSmall, *f},
        mdl::BrushFaceHandle{*reopenedSparse, *g}});
-    auto* reopenedSew = reopenedEditor.findChild<QPushButton*>("sourceDisplacementSew");
+    auto* reopenedSew = reopenedEditor.findChild<QToolButton*>("sourceDisplacementSew");
     REQUIRE(reopenedSew);
     CHECK_FALSE(reopenedSew->isEnabled());
     QApplication::processEvents();
@@ -1810,7 +2116,7 @@ TEST_CASE(
   auto batchDocument = std::move(batchResult) | kdl::value();
   auto& batchMap = batchDocument->map();
   batchMap.setIsCommandCollationEnabled(false);
-  auto batchEditor = FaceAttribsEditor{appController, *batchDocument};
+  auto batchEditor = SourceDisplacementPaintBar{*batchDocument};
   const auto batchNodes = batchMap.worldNode().defaultLayer()->children();
   REQUIRE(batchNodes.size() == 4);
   const auto shifts =
@@ -1849,7 +2155,7 @@ TEST_CASE(
   const auto height = [&](const size_t i) {
     return batchFaces[i].face().sourceDisplacement()->positions()[cornerIndices[i]].z();
   };
-  auto* batchSew = batchEditor.findChild<QPushButton*>("sourceDisplacementSew");
+  auto* batchSew = batchEditor.findChild<QToolButton*>("sourceDisplacementSew");
   REQUIRE(batchSew);
   const auto beforeBatch = batchMap.vmfScene()->serialize(batchMap.worldNode());
   mdl::deselectAll(batchMap);
@@ -1975,7 +2281,7 @@ TEST_CASE(
   auto mixedDocument = std::move(mixedResult) | kdl::value();
   auto& mixedMap = mixedDocument->map();
   mixedMap.setIsCommandCollationEnabled(false);
-  auto mixedEditor = FaceAttribsEditor{appController, *mixedDocument};
+  auto mixedEditor = SourceDisplacementPaintBar{*mixedDocument};
   const auto mixedNodes = mixedMap.worldNode().defaultLayer()->children();
   REQUIRE(mixedNodes.size() == 4);
   const auto mixedPowers = std::array<size_t, 4>{2, 3, 4, 6};
@@ -2015,7 +2321,7 @@ TEST_CASE(
     return mesh.positions()[size_t(it - mesh.basePositions().begin())].z();
   };
   const auto mixedBefore = mixedMap.vmfScene()->serialize(mixedMap.worldNode());
-  auto* mixedSew = mixedEditor.findChild<QPushButton*>("sourceDisplacementSew");
+  auto* mixedSew = mixedEditor.findChild<QToolButton*>("sourceDisplacementSew");
   REQUIRE(mixedSew);
   mdl::deselectAll(mixedMap);
   mdl::selectBrushFaces(mixedMap, {mixedFaces[0], mixedFaces[1]});
@@ -2225,6 +2531,8 @@ varying vec4 faceColor;
 varying vec3 viewVector;
 varying vec4 worldCoordinates;
 varying float sourceBlendWeight;
+varying float sourceLightmapScale;
+varying vec2 sourceLightmapCoordinates;
 void main() {
   gl_Position = gl_Vertex;
   gl_TexCoord[0] = vec4(0.5, 0.5, 0.0, 1.0);
@@ -2232,6 +2540,8 @@ void main() {
   modelNormal = viewVector = vec3(0.0, 0.0, 1.0);
   faceColor = vec4(1.0);
   sourceBlendWeight = 0.0;
+  sourceLightmapScale = 16.0;
+  sourceLightmapCoordinates = vec2(0.0);
 }
 )");
   auto sourceRoot = std::filesystem::path{__FILE__};
@@ -2348,6 +2658,29 @@ void main() {
         material.deactivate(gl);
         resource->dropSync(gl);
       }
+    }
+    if (config.name == gl::Shaders::MaterialBrowserShader.name)
+    {
+      // Pending and failed tiles must remain visible even with no bound texture.
+      // This test vertex shader samples (0.5, 0.5): the dark checker cell is 0.16.
+      gl.bindTexture(GL_TEXTURE_2D, 0);
+      gl.disable(GL_BLEND);
+      for (const auto state : {1, 2})
+      {
+        CAPTURE(state);
+        shader.set("PreviewState", state);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(GL_COLOR_BUFFER_BIT);
+        gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        auto pixel = std::array<uint8_t, 4>{};
+        functions->glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        for (size_t channel = 0; channel < 3; ++channel)
+        {
+          CHECK(std::abs(int(pixel[channel]) - 41) <= 2);
+        }
+        CHECK(pixel[3] == 255);
+      }
+      shader.set("PreviewState", 0);
     }
     struct CullState
     {
@@ -2862,22 +3195,22 @@ void main() {
           vm::vec3f{-1, -1, 0},
           vm::vec3f{0, 0, 1},
           vm::vec2f{0.5f, 0.5f},
-          vm::vec<float, 1>{1}},
+          vm::vec4f{1, 16, 0, 0}},
         Vertex{
           vm::vec3f{1, -1, 0},
           vm::vec3f{0, 0, 1},
           vm::vec2f{0.5f, 0.5f},
-          vm::vec<float, 1>{1}},
+          vm::vec4f{1, 16, 0, 0}},
         Vertex{
           vm::vec3f{-1, 1, 0},
           vm::vec3f{0, 0, 1},
           vm::vec2f{0.5f, 0.5f},
-          vm::vec<float, 1>{1}},
+          vm::vec4f{1, 16, 0, 0}},
         Vertex{
           vm::vec3f{1, 1, 0},
           vm::vec3f{0, 0, 1},
           vm::vec2f{0.5f, 0.5f},
-          vm::vec<float, 1>{1}}};
+          vm::vec4f{1, 16, 0, 0}}};
       auto vboManager = gl::VboManager{};
       {
         auto vertices = render::BrushVertexArray{};
@@ -3015,22 +3348,22 @@ void main() {
               vm::vec3f{-1, -1, 0},
               vm::vec3f{0, 0, 1},
               vm::vec2f{0, 0},
-              vm::vec<float, 1>{weight}},
+              vm::vec4f{weight, 16, 0, 0}},
             Vertex{
               vm::vec3f{1, -1, 0},
               vm::vec3f{0, 0, 1},
               vm::vec2f{1, 0},
-              vm::vec<float, 1>{weight}},
+              vm::vec4f{weight, 16, 0, 0}},
             Vertex{
               vm::vec3f{-1, 1, 0},
               vm::vec3f{0, 0, 1},
               vm::vec2f{0, 1},
-              vm::vec<float, 1>{weight}},
+              vm::vec4f{weight, 16, 0, 0}},
             Vertex{
               vm::vec3f{1, 1, 0},
               vm::vec3f{0, 0, 1},
               vm::vec2f{1, 1},
-              vm::vec<float, 1>{weight}}};
+              vm::vec4f{weight, 16, 0, 0}}};
           auto uploaded = render::BrushVertexArray{};
           const auto [allocation, destination] =
             uploaded.getPointerToInsertVerticesAt(quad.size());

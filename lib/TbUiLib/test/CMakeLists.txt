@@ -1,5 +1,11 @@
 add_executable(TbUiLibTest)
 EMBED_UTF8_MANIFEST(TbUiLibTest)
+# Validate the actual shipped Source profiles, not a duplicated JSON test string.
+set_source_files_properties(
+  src/tst_SourceMaterialBrowser.cpp
+  src/tst_SourcePaintedEditing.cpp
+  PROPERTIES
+    COMPILE_DEFINITIONS "TB_SOURCE_PROFILE_DIR=\"${CMAKE_SOURCE_DIR}/app/TrenchBroom/resources/games\"")
 
 target_sources(TbUiLibTest
   PRIVATE
@@ -11,13 +17,21 @@ target_sources(TbUiLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CompilationProfileManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CompilationRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CompilationTaskListBox.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_InfoPanel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ViewEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityDefinitionFileChooser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityPropertyModel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityInspector.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_InputEvent.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_FileLogger.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ImageListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LaunchGameEngine.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LaunchGameEngineDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapWindow.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialBrowserListing.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialBrowserOrder.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialCollectionEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NativeCordonEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NativeVisgroupEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MultiCompletionLineEdit.cpp
@@ -30,10 +44,29 @@ target_sources(TbUiLibTest
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_KeyboardShortcutUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LayerListBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceBuild.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceBuildSetup.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceToolInstaller.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceLoadProgress.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePaintedEditing.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceToolsDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SliderField.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceAssetPicker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceMaterialBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDisplacementBrush.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceLightmapControls.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityDirectionControls.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SurfRampDialog.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropModelList.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropCatalogueTask.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceMaterialCatalogueTask.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceMaterialCatalogueBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropCatalogueBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourcePropFolderList.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SystemPaths.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_TextOutputAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UpdateVersion.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_WidgetShowObserver.cpp
 
   PUBLIC FILE_SET cmd_tool TYPE HEADERS
     BASE_DIRS ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>
@@ -46,6 +79,7 @@ target_link_libraries(TbUiLibTest PRIVATE
   PrecompileQtHeaders
   PrecompileStdHeaders
   Catch2::Catch2WithMain
+  miniz
   Qt6::Network
   Qt6::OpenGL
   Qt6::OpenGLWidgets
@@ -82,6 +116,10 @@ add_custom_command(TARGET TbUiLibTest POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${TB_RESOURCE_DIR}/games" "${TEST_FIXTURE_DEST_DIR}/games"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${TB_RESOURCE_DIR}/games-testing" "${TEST_FIXTURE_DEST_DIR}/games"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${TB_RESOURCE_DIR}/graphics/images" "$<TARGET_FILE_DIR:TbUiLibTest>/images"
+  # Hidden MapWindow layout tests can still initialize a real OpenGL context.
+  # Resolve its shaders/fonts locally, never from an owner's installed resources.
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${TB_RESOURCE_DIR}/shader" "$<TARGET_FILE_DIR:TbUiLibTest>/shader"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${TB_RESOURCE_DIR}/fonts" "$<TARGET_FILE_DIR:TbUiLibTest>/fonts"
 )
 
 include(Catch)

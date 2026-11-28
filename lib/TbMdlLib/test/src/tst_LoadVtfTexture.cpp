@@ -65,6 +65,110 @@ TEST_CASE("loadVtfTexture")
     CHECK(texture.buffersIfLoaded()[0].data()[0] == 99);
     CHECK(texture.buffersIfLoaded()[1].data()[0] == 42);
   }
+  SECTION("BC7 decodes to RGBA texels")
+  {
+    // Blocks and expected texels generated independently by Pillow's BC7 decoder:
+    // mode 1 (two subsets, shared p-bits) and mode 4 (rotation, separate alpha), then
+    // one random block for each of the other six modes.
+    put(16, 4, 2);
+    put(18, 4, 2);
+    put(52, 70);
+    put(56, 1, 1);
+    using Texel = std::array<int, 4>;
+    for (const auto& [hex, expected] :
+         std::vector<std::pair<std::string, std::array<Texel, 3>>>{
+           {"ce4053323d31d2f01d4a79f38eff9c3c",
+            {Texel{17, 183, 203, 255}, Texel{62, 199, 81, 255}, Texel{9, 215, 199, 255}}},
+           {"308ea1a98000d94707d5f57f2ccad030",
+            {Texel{24, 66, 82, 115}, Texel{8, 66, 82, 115}, Texel{16, 156, 0, 99}}},
+           {"719584624bb836b6236a1becf56c22dc", // mode 0
+            {Texel{182, 147, 94, 255},
+             Texel{185, 161, 70, 255},
+             Texel{50, 128, 48, 255}}},
+           {"244f37e5775eda542895a88c4c164c0d", // mode 2
+            {Texel{117, 169, 63, 255},
+             Texel{46, 123, 121, 255},
+             Texel{57, 231, 74, 255}}},
+           {"18b75893e8c8665e5060b05d5e03c68c", // mode 3
+            {Texel{90, 83, 59, 255}, Texel{38, 204, 96, 255}, Texel{89, 96, 78, 255}}},
+           {"a03d5a3a6e7e0dba6b5e0b9cde858650", // mode 5
+            {Texel{122, 166, 205, 211},
+             Texel{104, 166, 94, 227},
+             Texel{116, 166, 169, 216}}},
+           {"c07a757afc624567a35e00bc93baf975", // mode 6
+            {Texel{230, 165, 189, 77},
+             Texel{234, 166, 190, 68},
+             Texel{204, 155, 184, 133}}},
+           {"80844ea9f01b34942bc0d21027dec954", // mode 7
+            {Texel{166, 214, 135, 100},
+             Texel{73, 186, 146, 40},
+             Texel{77, 12, 93, 109}}}})
+    {
+      CAPTURE(hex);
+      data.resize(80);
+      for (size_t i = 0; i < hex.size(); i += 2)
+      {
+        data += static_cast<char>(std::stoul(hex.substr(i, 2), nullptr, 16));
+      }
+      const auto texture = load() | kdl::value();
+      CHECK(texture.format() == GL_RGBA);
+      const auto* pixels = texture.buffersIfLoaded()[0].data();
+      for (size_t i = 0; i < 3; ++i)
+      {
+        const auto texel = std::array<size_t, 3>{0, 5, 15}[i];
+        CAPTURE(texel);
+        CHECK(
+          Texel{pixels[4 * texel], pixels[4 * texel + 1], pixels[4 * texel + 2], pixels[4 * texel + 3]}
+          == expected[i]);
+      }
+    }
+    put(52, 71);
+    CHECK(load().is_error()); // BC6H remains unsupported
+  }
+  SECTION("RGBA16161616F HDR clamps linear radiance for display")
+  {
+    put(52, 24);
+    data.resize(80 + 8 + 32);
+    put(80, 0x3c00, 2); // 1x1 mip: R = 1.0
+    put(82, 0x0000, 2); // G = 0.0
+    put(84, 0x3800, 2); // B = 0.5 (linear)
+    put(86, 0x4400, 2); // A = 4.0 clamps to opaque
+    put(88, 0x7c00, 2); // 2x2 mip: +infinity clamps to white
+    const auto texture = load() | kdl::value();
+    CHECK(texture.format() == GL_RGBA);
+    const auto* pixel = texture.buffersIfLoaded()[1].data();
+    CHECK(pixel[0] == 255);
+    CHECK(pixel[1] == 0);
+    CHECK(pixel[2] == 186); // 0.5^(1/2.2)
+    CHECK(pixel[3] == 255);
+    CHECK(texture.buffersIfLoaded()[0].data()[0] == 255);
+  }
+  SECTION("editor preview selects frame face zero but validates all image ranges")
+  {
+    for (const auto spec : {std::pair{2u, 1u}, std::pair{1u, 6u}, std::pair{3u, 7u}})
+    {
+      const auto [frames, faces] = spec;
+      CAPTURE(frames, faces);
+      const auto images = frames * faces;
+      put(24, frames, 2);
+      put(20, faces == 1 ? 0 : 0x4000);
+      put(26, faces == 6 ? 0xffff : 0, 2);
+      data.resize(80 + 20 * images);
+      std::fill(data.begin() + 80, data.end(), char{33});
+      data[80] = 42;
+      data[80 + 4 * images] = 99;
+      CHECK(load().is_error());
+      auto reader = fs::Reader::from(data.data(), data.data() + data.size());
+      auto preview = loadVtfTexture(reader, 20, true);
+      REQUIRE(preview.is_success());
+      const auto texture = std::move(preview) | kdl::value();
+      CHECK(texture.buffersIfLoaded()[0].data()[0] == 99);
+      CHECK(texture.buffersIfLoaded()[1].data()[0] == 42);
+      data.pop_back();
+      auto truncated = fs::Reader::from(data.data(), data.data() + data.size());
+      CHECK(loadVtfTexture(truncated, 20, true).is_error());
+    }
+  }
   SECTION("remaining budget includes all retained mip buffers")
   {
     REQUIRE(load(20).is_success());
@@ -119,6 +223,7 @@ TEST_CASE("loadVtfTexture")
       PixelFixture{
         21, "0000ff7fffff434443c4", "00000000ffffff00ffffffff8c1018008c1018ff"},
       PixelFixture{19, "0000ffff3412cdab", "00000000ffffffff22334411bbccddaa"},
+      PixelFixture{22, "00807fff", "8000ffffff7fffff"},
     };
     for (const auto& fixture : fixtures)
     {
@@ -241,7 +346,7 @@ TEST_CASE("loadVtfTexture")
     CHECK(load().is_error());
     put(8, 2);
     for (const auto format :
-         {7u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 34u, 35u, 70u, 71u, 999u})
+         {7u, 23u, 24u, 25u, 26u, 27u, 28u, 29u, 34u, 35u, 70u, 71u, 999u})
     {
       CAPTURE(format);
       put(52, format);
@@ -361,6 +466,37 @@ TEST_CASE("loadVtfTexture")
       put(104, 12);
       put(16, 1, 2);
       CHECK(load().is_error());
+    }
+    SECTION("animated AXC previews frame zero from per-image entries")
+    {
+      // 2 mips x 2 frames, like Momentum's animated dev/water_normal: one compressed
+      // entry per image, smallest mip first, then frame.
+      put(24, 2, 2);
+      data.resize(96);
+      put(92, 120);
+      data.resize(120);
+      put(96, 4 + 4 * 4);
+      put(100, 6);
+      put(104, 12);
+      put(108, 12);
+      put(112, 11);
+      put(116, 11);
+      appendHex("789cd3626060000000ac002b"); // mip 1 frame 0: 42
+      appendHex("789c63676060000000200008"); // mip 1 frame 1: 7
+      appendHex("789c4b6640050006400064");   // mip 0 frame 0: 99
+      appendHex("789ce36040050000900009");   // mip 0 frame 1: 8
+      CHECK(load().is_error());
+      auto reader = fs::Reader::from(data.data(), data.data() + data.size());
+      auto preview = loadVtfTexture(reader, std::nullopt, true);
+      REQUIRE(preview.is_success());
+      const auto texture = std::move(preview) | kdl::value();
+      CHECK(texture.buffersIfLoaded()[0].data()[0] == 99);
+      CHECK(texture.buffersIfLoaded()[1].data()[0] == 42);
+
+      // A table with one entry per mip cannot describe every animated image.
+      put(96, 4 + 4 * 2);
+      auto perMip = fs::Reader::from(data.data(), data.data() + data.size());
+      CHECK(loadVtfTexture(perMip, std::nullopt, true).is_error());
     }
     SECTION("Zstd is supported only when the existing decoder target is available")
     {

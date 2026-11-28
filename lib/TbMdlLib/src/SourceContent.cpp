@@ -24,6 +24,7 @@
 #include "kd/string_format.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -51,6 +52,9 @@ class KeyValues
   size_t pos = 0;
   size_t count = 0;
   bool present = false;
+  bool editorPreview = false;
+  // Second attempt of a preview: a quoted token ends with its line.
+  bool quoteEndsWithLine = false;
   std::string token()
   {
     present = false;
@@ -67,6 +71,16 @@ class KeyValues
         {
           ++pos;
         }
+        continue;
+      }
+      if (text.substr(pos, 2) == "/*")
+      {
+        const auto end = text.find("*/", pos + 2);
+        if (end == std::string_view::npos)
+        {
+          throw std::runtime_error("Unterminated KeyValues comment");
+        }
+        pos = end + 2;
         continue;
       }
       break;
@@ -86,6 +100,10 @@ class KeyValues
       ++pos;
       while (pos < text.size() && text[pos] != '"')
       {
+        if (quoteEndsWithLine && (text[pos] == '\n' || text[pos] == '\r'))
+        {
+          return out; // The closing quote is missing; the next line starts anew.
+        }
         if (
           text[pos] == '\\' && pos + 1 < text.size()
           && (text[pos + 1] == '\\' || text[pos + 1] == '"'))
@@ -101,8 +119,10 @@ class KeyValues
       ++pos;
       return out;
     }
+    // Like the engine, a quote also ends an unquoted token: L4D ships
+    // `$detailblendfactor".7"` with no space between key and value.
     while (pos < text.size() && !std::isspace(static_cast<unsigned char>(text[pos]))
-           && text[pos] != '{' && text[pos] != '}')
+           && text[pos] != '{' && text[pos] != '}' && text[pos] != '"')
     {
       out += text[pos++];
     }
@@ -136,10 +156,32 @@ class KeyValues
       }
       const auto block = value == "{";
       auto children = block ? entries(depth + 1) : std::vector<Entry>{};
-      out.push_back(
-        {kdl::str_to_lower(key), std::move(value), std::move(children), block});
+      auto enabled = true;
+      if (editorPreview)
+      {
+        const auto saved = pos;
+        const auto condition = kdl::str_to_lower(token());
+        if (condition.starts_with('[') && condition.ends_with(']'))
+        {
+          // Resolve only simple desktop platform conditions, never expressions.
+          const auto platform = condition.substr(1, condition.size() - 2);
+          enabled = platform == "$win32" || platform == "!$x360" || platform == "!$osx"
+                    || platform == "!$linux";
+        }
+        else
+        {
+          pos = saved;
+        }
+      }
+      if (enabled)
+      {
+        out.push_back(
+          {kdl::str_to_lower(key), std::move(value), std::move(children), block});
+      }
     }
-    if (depth)
+    // Like the engine, a preview reads to the end of a file whose last braces are
+    // missing (e.g. HL2's models/props_lab/tank_glass001_dx60). Strict readers refuse.
+    if (depth && !editorPreview)
     {
       throw std::runtime_error("Unclosed KeyValues block");
     }
@@ -147,15 +189,38 @@ class KeyValues
   }
 
 public:
-  explicit KeyValues(std::string_view input)
+  explicit KeyValues(std::string_view input, const bool preview = false)
     : text{input}
+    , editorPreview{preview}
   {
     if (input.size() > 16 * 1024 * 1024 || input.find('\0') != std::string_view::npos)
     {
       throw std::runtime_error("Invalid or oversized KeyValues input");
     }
   }
-  std::vector<Entry> parse() { return entries(0); }
+  std::vector<Entry> parse()
+  {
+    try
+    {
+      return entries(0);
+    }
+    catch (const std::runtime_error&)
+    {
+      if (!editorPreview || quoteEndsWithLine)
+      {
+        throw;
+      }
+    }
+    // A value whose closing quote is missing swallows the lines after it and leaves
+    // the rest unreadable (CS:GO's de_vertigo ibeams_clean_color has `"$phongBoost"
+    // "6`). The engine stumbles on with what it read before; a preview that failed
+    // reads the file once more with every quoted token ending at its line.
+    pos = 0;
+    count = 0;
+    present = false;
+    quoteEndsWithLine = true;
+    return entries(0);
+  }
 };
 const Entry* child(const std::vector<Entry>& entries, const std::string& key)
 {
@@ -181,14 +246,15 @@ Entry resolveMaterial(
   const std::string_view text,
   const MaterialReader& read,
   size_t& remaining,
-  std::vector<std::filesystem::path>& active)
+  std::vector<std::filesystem::path>& active,
+  const bool editorPreview = false)
 {
   if (text.size() > MaxMaterialFileSize || text.size() > remaining)
   {
     throw std::runtime_error("Source material text budget exceeded");
   }
   remaining -= text.size();
-  auto entries = KeyValues{text}.parse();
+  auto entries = KeyValues{text, editorPreview}.parse();
   if (entries.size() != 1 || !entries.front().block)
   {
     throw std::runtime_error("Invalid VMT shader block");
@@ -225,6 +291,10 @@ Entry resolveMaterial(
       }
       for (const auto& parameter : command.children)
       {
+        if (editorPreview && parameter.block)
+        {
+          continue; // Proxies/effect blocks are not part of an editor image preview.
+        }
         if (parameter.block || parameter.value.empty())
         {
           throw std::runtime_error("Unsupported nested or empty Source Patch value");
@@ -276,7 +346,8 @@ Entry resolveMaterial(
       "Cannot read Source Patch include: " + path.generic_string());
   }
   active.push_back(path);
-  auto base = resolveMaterial(included | kdl::value(), read, remaining, active);
+  auto base =
+    resolveMaterial(included | kdl::value(), read, remaining, active, editorPreview);
   active.pop_back();
   struct Location
   {
@@ -302,6 +373,8 @@ Entry resolveMaterial(
     }
     for (const auto& parameter : command.children)
     {
+      if (editorPreview && parameter.block)
+        continue;
       const auto existing = inherited.find(parameter.key);
       if (existing != inherited.end())
       {
@@ -326,12 +399,31 @@ Entry resolveMaterial(
   return base;
 }
 
+// Lower-case extensions of the files a texture is authored from or compiled to.
+bool isAuthoredTextureExtension(const std::string_view extension)
+{
+  constexpr auto Extensions = std::array<std::string_view, 9>{
+    ".vtf", ".tga", ".psd", ".vmt", ".bmp", ".png", ".jpg", ".jpeg", ".hdr"};
+  return std::ranges::find(Extensions, extension) != Extensions.end();
+}
+
 Result<std::filesystem::path> sourceTexturePath(const std::string& value)
 {
-  auto path = std::filesystem::path{slashes(kdl::str_to_lower(value))};
-  if (path.is_absolute() || path.has_root_name())
+  auto name = slashes(kdl::str_to_lower(value));
+  // The engine resolves "/models/x" like "models/x" (common in TF2 cosmetics). Only one
+  // separator is dropped, so UNC-style "//server/share" names still refuse.
+  if (name.starts_with('/'))
   {
-    return Error{"Absolute Source texture path"};
+    name.erase(0, 1);
+  }
+  auto path = std::filesystem::path{name};
+  // Windows drive paths and alternate streams must also refuse on POSIX hosts. A
+  // remaining root directory ("//x" after the drop above) is not absolute on Windows.
+  if (
+    path.is_absolute() || path.has_root_name() || path.has_root_directory()
+    || value.find(':') != std::string::npos)
+  {
+    return Error{"Absolute or drive-qualified Source texture path"};
   }
   for (const auto& part : path)
   {
@@ -340,8 +432,56 @@ Result<std::filesystem::path> sourceTexturePath(const std::string& value)
       return Error{"Parent traversal in Source texture path"};
     }
   }
-  path.replace_extension(".vtf");
+  // Materials name textures with the extension of the file they were authored from
+  // ("...xmas.psd", "standby.vmt", "wall.tga"), and the engine loads the .vtf beside
+  // it. Any other dot is part of the name ("face_1.0_c") and keeps its tail.
+  const auto extension = path.extension().generic_string();
+  if (isAuthoredTextureExtension(extension))
+  {
+    path.replace_extension(".vtf");
+  }
+  else
+  {
+    path += ".vtf";
+  }
   return std::filesystem::path{"materials"} / path;
+}
+
+// Sprite anchor in texture coordinates, e.g. "[ 0.50 0.50 ]" or "[.5 1]".
+std::optional<std::array<float, 2>> parseSpriteOrigin(std::string_view value)
+{
+  const auto trim = [](std::string_view& text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+    {
+      text.remove_prefix(1);
+    }
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+    {
+      text.remove_suffix(1);
+    }
+  };
+  trim(value);
+  if (value.size() < 2 || value.front() != '[' || value.back() != ']')
+  {
+    return std::nullopt;
+  }
+  value = value.substr(1, value.size() - 2);
+  auto result = std::array<float, 2>{};
+  for (auto& component : result)
+  {
+    trim(value);
+    const auto parsed =
+      std::from_chars(value.data(), value.data() + value.size(), component);
+    if (
+      parsed.ec != std::errc{} || !std::isfinite(component) || component < 0.0f
+      || component > 1.0f)
+    {
+      return std::nullopt;
+    }
+    value.remove_prefix(static_cast<size_t>(parsed.ptr - value.data()));
+  }
+  trim(value);
+  return value.empty() ? std::optional{result} : std::nullopt;
 }
 
 std::optional<std::array<float, 3>> parseColorModulation(std::string_view value)
@@ -409,7 +549,105 @@ Result<SourceMaterialInfo> parseMaterial(
   {
     auto remaining = MaxMaterialTextSize;
     auto active = std::vector<std::filesystem::path>{};
-    const auto shader = resolveMaterial(vmt, read, remaining, active);
+    const auto shader = resolveMaterial(
+      vmt, read, remaining, active, mode == SourceMaterialMode::EditorPreview);
+    if (mode == SourceMaterialMode::EditorPreview)
+    {
+      // A real image is preferable to a black tile when this editor does not
+      // implement a shader effect. Keep strict/terrain readers unchanged.
+      // Render targets exist only while the engine runs. Names are case-insensitive
+      // ("_rt_Camera").
+      const auto renderTarget = [](const std::string& value) {
+        return kdl::str_to_lower(value.substr(0, 4)) == "_rt_";
+      };
+      const Entry* image = child(shader.children, "$basetexture");
+      if (!image || image->value.empty() || renderTarget(image->value))
+      {
+        image = child(shader.children, "%tooltexture");
+      }
+      if (!image || image->value.empty())
+        image = child(shader.children, "$tooltexture");
+      if (!image || image->value.empty())
+      {
+        // Common desktop fallback blocks provide an image for procedural shaders.
+        for (const auto& entry : shader.children)
+        {
+          if (entry.block && entry.key != "proxies")
+          {
+            if (const auto* candidate = child(entry.children, "$basetexture"))
+            {
+              image = candidate;
+              break;
+            }
+          }
+        }
+      }
+      // Without $basetexture the generic shaders draw white modulated by $color, as
+      // Hammer's helper models do (e.g. models/editor/axis_helper_white). Callers
+      // render an empty baseTexture as a solid colour.
+      const auto solidShader = shader.key == "vertexlitgeneric"
+                               || shader.key == "unlitgeneric"
+                               || shader.key == "lightmappedgeneric";
+      // Sky faces name only HDR images; glass and water show their normal or DuDv
+      // map, as Hammer does when no tool texture is given.
+      const auto usable = [&](const Entry* entry) {
+        return entry && !entry->value.empty() && !renderTarget(entry->value);
+      };
+      for (const auto* key :
+           {"$hdrcompressedtexture", "$hdrbasetexture", "$normalmap", "$bumpmap", "$dudvmap"})
+      {
+        if (usable(image) || (solidShader && std::string_view{key}.ends_with("map")))
+        {
+          break;
+        }
+        image = child(shader.children, key);
+      }
+      if (!usable(image))
+      {
+        image = nullptr;
+      }
+      auto path = Result<std::filesystem::path>{std::filesystem::path{}};
+      if (image && !image->value.empty())
+      {
+        path = sourceTexturePath(image->value);
+      }
+      else if (!solidShader)
+      {
+        return Error{"No static Source editor image (shader " + shader.key + ")"};
+      }
+      if (path.is_error())
+        return std::get<Error>(path.error());
+      const auto flag = [&](const char* name) {
+        const auto* value = child(shader.children, name);
+        return value
+               && (value->value == "1" || kdl::str_to_lower(value->value) == "true");
+      };
+      const auto cutout = flag("$alphatest");
+      auto result = SourceMaterialInfo{
+        path | kdl::value(),
+        cutout                 ? img::ImageAlphaDomain::Binary
+        : flag("$translucent") ? img::ImageAlphaDomain::Graduated
+                               : img::ImageAlphaDomain::Opaque};
+      result.noCull = flag("$nocull");
+      if (const auto* origin = child(shader.children, "$spriteorigin"))
+      {
+        result.spriteOrigin = parseSpriteOrigin(origin->value);
+      }
+      // Literal color is safe; dynamic proxies and coupled tint masks are omitted.
+      if (!child(shader.children, "$tintmasktexture") && !flag("$blendtintbybasealpha"))
+      {
+        for (const auto* key : {"$color", "$color2"})
+        {
+          if (const auto* entry = child(shader.children, key))
+          {
+            if (const auto color = parseColorModulation(entry->value))
+              for (size_t i = 0; i < 3; ++i)
+                result.colorModulation[i] *= (*color)[i];
+          }
+        }
+      }
+      return result;
+    }
     const auto terrainBlend = shader.key == "worldvertextransition"
                               && mode == SourceMaterialMode::TerrainBlendPreview;
     const auto preview = mode == SourceMaterialMode::BaseTexturePreview
@@ -696,6 +934,119 @@ Result<SourceMaterialInfo> parseMaterial(
 
 } // namespace
 
+std::span<const SourceGameProfile> sourceGameProfiles()
+{
+  static constexpr auto profiles = std::array{
+    SourceGameProfile{
+      "Source-Momentum", "Momentum Mod", "momentum", "momentum.fgd", "1802710"},
+    SourceGameProfile{
+      "Source-CSS", "Counter-Strike: Source", "cstrike", "cstrike.fgd", "240"},
+    SourceGameProfile{"Source-Generic", "Source 1 (Generic)", "hl2", "", "220"},
+    SourceGameProfile{"Source-HL2", "Half-Life 2", "hl2", "halflife2.fgd", "220"},
+    SourceGameProfile{"Source-TF2", "Team Fortress 2", "tf", "tf.fgd", "440"},
+    SourceGameProfile{"Source-BMS", "Black Mesa", "bms", "bms.fgd", "362890"},
+    SourceGameProfile{"Source-Portal", "Portal", "portal", "portal.fgd", "400"},
+    SourceGameProfile{"Source-Portal2", "Portal 2", "portal2", "portal2.fgd", "620"},
+    SourceGameProfile{"Source-L4D", "Left 4 Dead", "left4dead", "left4dead.fgd", "500"},
+    SourceGameProfile{
+      "Source-L4D2", "Left 4 Dead 2", "left4dead2", "left4dead2.fgd", "550"},
+  };
+  return profiles;
+}
+
+const SourceGameProfile* sourceGameProfile(const std::string_view name)
+{
+  for (const auto& profile : sourceGameProfiles())
+  {
+    if (profile.name == name)
+    {
+      return &profile;
+    }
+  }
+  return nullptr;
+}
+
+const SourceGameProfile* sourceGameProfileForDirectory(
+  const std::filesystem::path& directory)
+{
+  const auto name = kdl::str_to_lower(directory.filename().string());
+  for (const auto& profile : sourceGameProfiles())
+  {
+    if (profile.directory == name && !profile.fgd.empty())
+    {
+      return &profile;
+    }
+  }
+  return nullptr;
+}
+
+std::optional<std::filesystem::path> sourceGameDefinitionFile(
+  const std::string_view profileName,
+  const std::filesystem::path& gameDirectory,
+  const std::vector<std::filesystem::path>& steamRoots)
+{
+  const auto* profile = sourceGameProfile(profileName);
+  if (!profile || profile->fgd.empty() || gameDirectory.empty())
+  {
+    return std::nullopt;
+  }
+  const auto regular = [](const auto& path) {
+    auto error = std::error_code{};
+    return std::filesystem::is_regular_file(path, error);
+  };
+  for (const auto& folder :
+       {gameDirectory,
+        gameDirectory / "fgd",
+        gameDirectory / "bin",
+        gameDirectory.parent_path() / "bin"})
+  {
+    const auto candidate = folder / profile->fgd;
+    if (regular(candidate))
+    {
+      return candidate;
+    }
+  }
+  // Older CSS/HL2/TF2 releases keep their definitions in the separate Source SDK.
+  // Check only bounded known SDK layouts, never scan arbitrary game/user files.
+  if (
+    profile->directory == "cstrike" || profile->directory == "hl2"
+    || profile->directory == "tf")
+  {
+    auto commons = std::vector{gameDirectory.parent_path().parent_path()};
+    if (auto libraries = sourceSteamLibraries(steamRoots); libraries)
+    {
+      for (const auto& library : libraries.value())
+      {
+        commons.push_back(library / "steamapps/common");
+      }
+    }
+    for (const auto& common : commons)
+    {
+      for (const auto* sdk :
+           {"SourceSDK",
+            "sourcesdk",
+            "Source SDK Base 2013 Singleplayer",
+            "Source SDK Base 2013 Multiplayer"})
+      {
+        for (const auto* bin :
+             {"bin/source2009/bin",
+              "bin/source2007/bin",
+              "bin/orangebox/bin",
+              "bin/ep1/bin",
+              "bin"})
+        {
+          const auto candidate = common / sdk / bin / profile->fgd;
+          if (regular(candidate))
+          {
+            return candidate;
+          }
+        }
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 Result<SourceMaterialInfo> sourceMaterial(
   const std::string_view vmt, const SourceMaterialMode mode)
 {
@@ -737,10 +1088,119 @@ Result<std::filesystem::path> sourceBaseTexture(
   return sourceMaterial(vmt, mode)
          | kdl::transform([](auto info) { return std::move(info.baseTexture); });
 }
+namespace
+{
+struct SteamApp
+{
+  std::filesystem::path install; // Empty if no library has the app.
+  std::string name;
+};
+
+// Throws std::runtime_error for a manifest that cannot be trusted.
+SteamApp installedSteamApp(
+  const std::vector<std::filesystem::path>& libraries, const std::string& appId)
+{
+  for (const auto& library : libraries)
+  {
+    const auto manifest =
+      KeyValues{readText(library / "steamapps" / ("appmanifest_" + appId + ".acf"))}
+        .parse();
+    const auto* state = child(manifest, "appstate");
+    const auto* dir = state ? child(state->children, "installdir") : nullptr;
+    if (!dir)
+    {
+      continue;
+    }
+    const auto relative = std::filesystem::path{slashes(dir->value)};
+    if (relative.has_parent_path() || relative.has_root_path())
+    {
+      throw std::runtime_error{"Invalid Steam install directory"};
+    }
+    const auto* name = child(state->children, "name");
+    return {library / "steamapps/common" / relative, name ? name->value : std::string{}};
+  }
+  return {};
+}
+
+bool validMountAppId(const std::string& key)
+{
+  return !key.empty()
+         && std::ranges::all_of(key, [](unsigned char c) { return std::isdigit(c); });
+}
+} // namespace
+
+Result<std::vector<SourceMount>> sourceMounts(
+  const std::string_view gameInfo, const std::vector<std::filesystem::path>& steamRoots)
+{
+  try
+  {
+    const auto entries = KeyValues{gameInfo}.parse();
+    const auto* game = child(entries, "gameinfo");
+    const auto* mounts = game ? child(game->children, "mount") : nullptr;
+    auto result = std::vector<SourceMount>{};
+    if (!mounts)
+    {
+      return result;
+    }
+    // Without a Steam library every mount is simply not installed.
+    auto libraries = std::vector<std::filesystem::path>{};
+    sourceSteamLibraries(steamRoots)
+      | kdl::transform([&](auto found) { libraries = std::move(found); })
+      | kdl::transform_error([](const auto&) {});
+    for (const auto& app : mounts->children)
+    {
+      if (!app.block || !validMountAppId(app.key))
+      {
+        return Error{"Invalid Source mount app ID"};
+      }
+      if (std::ranges::any_of(result, [&](const auto& mount) {
+            return mount.appId == app.key;
+          }))
+      {
+        continue;
+      }
+      auto steamApp = installedSteamApp(libraries, app.key);
+      auto name = std::move(steamApp.name);
+      if (name.empty())
+      {
+        for (const auto& profile : sourceGameProfiles())
+        {
+          if (profile.steamAppId == app.key && !profile.fgd.empty())
+          {
+            name = profile.name;
+            break;
+          }
+        }
+      }
+      if (name.empty())
+      {
+        // The first content folder, such as "csgo", says more than a number.
+        for (const auto& folder : app.children)
+        {
+          if (folder.block)
+          {
+            name = folder.key;
+            break;
+          }
+        }
+        name =
+          name.empty() ? "Steam app " + app.key : name + " (Steam app " + app.key + ")";
+      }
+      result.push_back({app.key, std::move(name), !steamApp.install.empty()});
+    }
+    return result;
+  }
+  catch (const std::runtime_error& e)
+  {
+    return Error{e.what()};
+  }
+}
+
 Result<std::vector<std::filesystem::path>> sourceSearchPaths(
   std::string_view gameInfo,
   const std::filesystem::path& gameDirectory,
-  const std::vector<std::filesystem::path>& steamRoots)
+  const std::vector<std::filesystem::path>& steamRoots,
+  const std::vector<std::string>& disabledMounts)
 {
   // Joining an empty GameConfig search path adds a trailing separator. It must
   // not change the engine-relative base from the install root to the mod folder.
@@ -800,7 +1260,8 @@ Result<std::vector<std::filesystem::path>> sourceSearchPaths(
                                 && std::ranges::all_of(
                                   stem.substr(stem.size() - 3),
                                   [](unsigned char c) { return c >= '0' && c <= '9'; });
-          if (it->is_directory(ec) || (it->path().extension() == ".vpk" && !numbered))
+          if (it->is_directory(ec)
+              || (kdl::str_to_lower(it->path().extension().string()) == ".vpk" && !numbered))
           {
             matches.push_back(it->path());
           }
@@ -827,34 +1288,15 @@ Result<std::vector<std::filesystem::path>> sourceSearchPaths(
       const auto libraries = std::move(librariesResult) | kdl::value();
       for (const auto& app : mounts->children)
       {
-        if (
-          !app.block || app.key.empty()
-          || !std::ranges::all_of(
-            app.key, [](unsigned char c) { return std::isdigit(c); }))
+        if (!app.block || !validMountAppId(app.key))
         {
           return Error{"Invalid Source mount app ID"};
         }
-        std::filesystem::path install;
-        for (const auto& library : libraries)
+        if (std::ranges::find(disabledMounts, app.key) != disabledMounts.end())
         {
-          const auto manifest =
-            KeyValues{
-              readText(library / "steamapps" / ("appmanifest_" + app.key + ".acf"))}
-              .parse();
-          const auto* state = child(manifest, "appstate");
-          const auto* dir = state ? child(state->children, "installdir") : nullptr;
-          if (!dir)
-          {
-            continue;
-          }
-          const auto relative = std::filesystem::path{slashes(dir->value)};
-          if (relative.has_parent_path() || relative.has_root_path())
-          {
-            return Error{"Invalid Steam install directory"};
-          }
-          install = library / "steamapps/common" / relative;
-          break;
+          continue; // Switched off by the user: neither its content nor a placeholder.
         }
+        const auto install = installedSteamApp(libraries, app.key).install;
         std::vector<std::filesystem::path> mounted;
         bool head = false;
         for (const auto& folder : app.children)
@@ -993,22 +1435,35 @@ Result<std::vector<std::filesystem::path>> sourceSteamLibraries(
   }
 }
 Result<std::vector<std::filesystem::path>> sourceInstalledGames(
-  const std::vector<std::filesystem::path>& steamRoots)
+  const std::vector<std::filesystem::path>& steamRoots, const std::stop_token stopToken)
 {
+  if (stopToken.stop_requested())
+  {
+    return Error{"Game discovery cancelled"};
+  }
   return sourceSteamLibraries(steamRoots)
          | kdl::and_then(
-           [](const auto& libraries) -> Result<std::vector<std::filesystem::path>> {
+           [stopToken](
+             const auto& libraries) -> Result<std::vector<std::filesystem::path>> {
              try
              {
                std::vector<std::filesystem::path> games;
                for (const auto& library : libraries)
                {
+                 if (stopToken.stop_requested())
+                 {
+                   return Error{"Game discovery cancelled"};
+                 }
                  const auto apps = library / "steamapps";
                  std::error_code ec;
                  for (std::filesystem::directory_iterator it{apps, ec}, end;
                       !ec && it != end;
                       it.increment(ec))
                  {
+                   if (stopToken.stop_requested())
+                   {
+                     return Error{"Game discovery cancelled"};
+                   }
                    if (
                      it->path().extension() != ".acf"
                      || !it->path().filename().string().starts_with("appmanifest_"))
@@ -1033,6 +1488,10 @@ Result<std::vector<std::filesystem::path>> sourceInstalledGames(
                         !inner && game != last;
                         game.increment(inner))
                    {
+                     if (stopToken.stop_requested())
+                     {
+                       return Error{"Game discovery cancelled"};
+                     }
                      if (
                        game->is_directory(inner)
                        && std::filesystem::is_regular_file(
@@ -1042,6 +1501,10 @@ Result<std::vector<std::filesystem::path>> sourceInstalledGames(
                      }
                    }
                  }
+               }
+               if (stopToken.stop_requested())
+               {
+                 return Error{"Game discovery cancelled"};
                }
                std::ranges::sort(games);
                games.erase(std::unique(games.begin(), games.end()), games.end());

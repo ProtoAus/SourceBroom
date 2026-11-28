@@ -77,8 +77,8 @@ void ScaleToolPage::createGui()
   auto* text = new QLabel{tr("Scale objects")};
 
   m_book = new QStackedLayout{};
-  m_sizeTextBox = new QLineEdit{};
-  m_factorsTextBox = new QLineEdit{};
+  m_sizeTextBox = new QLineEdit{this};
+  m_factorsTextBox = new QLineEdit{this};
   m_book->addWidget(m_sizeTextBox);
   m_book->addWidget(m_factorsTextBox);
 

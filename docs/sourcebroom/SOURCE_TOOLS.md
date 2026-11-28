@@ -1,11 +1,118 @@
-# Native Source authoring tools — bounded alpha candidates
+# Native Source authoring tools — A5.59 bounded alpha candidate
+
+## Current named bodyparts and viewport alpha paint
+
+Source Prop Browser now offers named bodypart/choice controls alongside packed
+body, one choice list at a time. Every supported part is reachable without Cartesian
+combinations. It preserves other digits/residual values and rejects carry/alias/
+overflow; fixed parts remain fixed. Missing/invalid bounded display names fall back
+to ordinals. Same-path remount refresh updates names without moving the selected
+part. Browsing/staging is still nonmutating; explicit read/apply/place and model-
+matched native guards/history remain. Physics/class/shader compatibility is not
+inferred from labels or fallback preview geometry.
+
+Face inspector's opt-in3D brush now selects **Distance** or **Alpha**, with separate
+strength and shared world radius. Ctrl+Alt+left click/drag, Shift-at-start subtract,
+Escape cancels. Alpha clamps0..255 and changes only existing complete original
+native rows, not distances/normals/offsets/base/power/topology/neighbors. Missing,
+partial or session-initialized alpha rows refuse; explicit numeric initialization
+remains separate. One rebuild per changed dab; settings captured per stroke. Rapid
+strokes undo separately under production collation while same-stroke dabs coalesce;
+native one-shot keyboard and legacy history remain unchanged.
+
+Loaded material folders prepare in128-operation GUI turns with visible status,
+Cancel/Refresh, private staging and complete publication. Pending/cancelled state
+freezes actions; revision/map generation and remount/filter/reload/hide/destruction
+checks reject stale indices/intents. This does NOT make filesystem discovery,
+cleanup/final publication or all thumbnail/filter work nonblocking.
+
+Seven suites611/440556,18 inspector CTest cases and selected native executions
+10/2625 pass. Eight normal distance/alpha-painted SDK room pipelines pass powers2/4
+(CSS20/Momentum25); four power6 controls refuse without a child. Synthetic frames/
+compiler rooms are not operator/real blend shader/Hammer/engine parity. Further
+terrain creation/power/general deformation, vector paint, placement alignment,
+huge scans and latency remain in PLAN_STATUS.md.
+
+## Retained A5.58 bounded alpha candidate
+
+## Current additions and limits
+
+**Props:** the Source Prop Browser now stages skin family and packed body,
+explicitly reads a selected prop, applies appearance to the same selected model,
+and includes appearance in atomic placement. Model replacement is still model-
+only. Ready supported classic model data supplies family/body counts; invalid
+ranges, missing/failed dependencies, stale intent and native protection refuse.
+Default/noncanonical no-ops retain native tokens/history. A failed second setter
+cancels the first. Metadata display is capped at16 parts, not model semantics.
+Actual named-part UX, custom-asset/class/physics and engine acceptance remain open.
+
+**3D distance brush:** select one native displacement face, enable it in the Face
+inspector, set world radius/stored distance per dab, then Ctrl+Alt+left click/drag.
+Shift at stroke start lowers; Escape cancels; one undo restores the whole stroke.
+Only existing bound distance samples change along native normals (an unset `0 0 0`
+normal at distance 0 takes the face normal when first moved). One staged
+spherical linear-falloff rebuild per dab; same-pixel repicks do not add paint,
+spacing is radius/8 and fast pointer events can leave gaps. No alpha/offset/base/
+power/topology/neighbor mutation or invented rows. Generation/outer-scope/member/
+side checks prevent stale or borrowed-scope actions, including empty cancellation.
+The normal material-copy gesture remains when this opt-in is disabled.
+
+**Compiler policy:** editor powers2..6 are not SDK feature certification. Normal
+SourceBuild now requires quoted scalars and a unique power2..4, independent of
+Generic/BSP version/custom tool selection. Installed CSS/Momentum power6 controls
+crash VBSP; the guarded path refuses before any child without repair. Four normal
+pipelines pass painted power2/4 sealed controls(BSP20/25), not whole-map/Hammer/
+engine parity. Powers5/6 preservation/editing remain experimental.
+
+Seven full suites604/434903; selected native cases6/812;18 parallel inspector CTest
+cases. Tiny live distance strokes powers2/4/6 and staged skin1/body1 previews have
+real frame swaps/non-background pixels and exact native undo/cancel. Scripted
+controller updates are not actual OS mouse/operator acceptance. Whole-plan status,
+remaining create/power/general deformation, paint/prop workflow and performance
+are explicit in PLAN_STATUS.md. Failed controls and SDK attempts remain recorded.
+
+## Retained prior native tool records
 
 SourceBroom edits native Source 1 VMF, not a converted Quake MAP. CSS and
 Momentum/Strata are the first tested profiles; generic Source paths and external
 tools remain configurable. This is an experimental editor candidate, not full
 Source branch, Hammer++, shader or performance compatibility.
 
-## Imprecise caches and entity hidden solids — A5.39
+## Everyday cached brushes and native groups — A5.43
+
+Complete uniform known editor caches may contain extra collinear/T-junction rows.
+For intentional geometry changes the editor can regenerate those derived fields
+from the validated target brush, without guessing vertex associations or
+repairing compiler planes. Exact translations still carry raw stored shape.
+Unknown fields, malformed tuples/counts/indices, partial/mixed layouts, references
+and invalid geometry remain protected. Admitted cached brushes now support
+native grouping, group/member ownership, save/reopen and subsequent edits.
+
+Both supplied forms pass all2,434 ordinary brushes through vertex/edge/face/clip
+checks, not a sample; the five displacement brushes keep explicit unsupported
+operation guards. Retained multi-command history and a normal-button real
+Momentum compile/load/platform-collision spot-check also pass. This is not
+arbitrary CSG, terrain authoring or complete visual/Hammer acceptance. See
+[validation](VALIDATION.md) for exact bounds and failed attempts.
+
+## Retained ordinary vertex/edge/face handle editing — A5.41
+
+The normal tools now support admitted native brush topology edits, including
+split/add/remove facets. They allocate stable native side IDs, inherit lighting
+attributes and regenerate known caches when shape/incidence changes. Save,
+reopen, collated undo/redo and subsequent edits are tested. Generic/forged side
+identities, unknown owner data, references and displaced-brush topology remain
+guarded. Cache topology matches are bounded by a unique quarter vertex gap;
+the previous one-unit limit and face-adding refusal below are historical.
+
+Both forms of the operator's actual map pass25 sampled vertex edits with
+save/reopen/undo/redo; Strata clips25/25 including the previous refusal. An edited
+copy compiles through installed Momentum's three tools to BSP25. Repeated native
+extension warnings are summarized with counts rather than blocking large maps
+at the preflight diagnostic budget. No special map launcher or conversion is
+needed. This does not complete arbitrary CSG or terrain creation/sculpting.
+
+## Historical imprecise caches and entity hidden solids — A5.39
 
 A5.39 makes brushes with imprecise Strata/Hammer++ caches editable. About 17%
 of the owner's brushes (6,993 of 41,245) store cached vertices 0.0001 to over

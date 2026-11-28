@@ -88,6 +88,20 @@ void EntityDefinitionCheckBoxList::refresh()
 {
   size_t defIndex = 0;
   const auto& groups = m_entityDefinitionManager.groups();
+  // The boxes belong to the definitions this list was built for. If those were
+  // replaced and the rebuild has not happened yet (any preference change gets here),
+  // indexing by the new groups would run past the boxes.
+  auto definitionCount = size_t{0};
+  for (const auto& group : groups)
+  {
+    definitionCount += group.definitions.size();
+  }
+  if (
+    groups.size() != m_groupCheckBoxes.size()
+    || definitionCount != m_defCheckBoxes.size())
+  {
+    return;
+  }
   for (size_t i = 0; i < groups.size(); ++i)
   {
     const auto& group = groups[i];
@@ -415,6 +429,23 @@ QWidget* ViewEditor::createBrushesPanel(QWidget* parent)
 
   innerLayout->insertWidget(0, m_showBrushesCheckBox);
 
+  m_showDisplacementBrushSidesCheckBox = nullptr;
+  if (m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    m_showDisplacementBrushSidesCheckBox =
+      new QCheckBox{tr("Show displacement brush sides")};
+    m_showDisplacementBrushSidesCheckBox->setObjectName(
+      "showDisplacementBrushSidesCheckBox");
+    m_showDisplacementBrushSidesCheckBox->setToolTip(
+      tr("The game draws only the displacement faces of a displacement brush."));
+    connect(
+      m_showDisplacementBrushSidesCheckBox,
+      &QAbstractButton::clicked,
+      this,
+      &ViewEditor::showDisplacementBrushSidesChanged);
+    innerLayout->insertWidget(1, m_showDisplacementBrushSidesCheckBox);
+  }
+
   return panel;
 }
 
@@ -524,6 +555,13 @@ QWidget* ViewEditor::createRendererPanel(QWidget* parent)
   }
 
   m_shadeFacesCheckBox = new QCheckBox{tr("Shade faces")};
+  m_lightmapScaleCheckBox = new QCheckBox{tr("Show lightmap scale")};
+  m_lightmapScaleCheckBox->setObjectName("showSourceLightmapScale");
+  m_lightmapScaleCheckBox->setToolTip(tr(
+    "Show each face's world-units-per-luxel grid. Smaller scales mean denser lighting."));
+  connect(m_lightmapScaleCheckBox, &QAbstractButton::clicked, this, [](const bool show) {
+    setPref(Preferences::ShowSourceLightmapScale, show);
+  });
   m_showFogCheckBox = new QCheckBox{tr("Use fog")};
   m_showEdgesCheckBox = new QCheckBox{tr("Show edges")};
 
@@ -594,6 +632,7 @@ QWidget* ViewEditor::createRendererPanel(QWidget* parent)
   }
 
   layout->addWidget(m_shadeFacesCheckBox);
+  layout->addWidget(m_lightmapScaleCheckBox);
   layout->addWidget(m_showFogCheckBox);
   layout->addWidget(m_showEdgesCheckBox);
 
@@ -637,6 +676,11 @@ void ViewEditor::refreshEntitiesPanel()
 void ViewEditor::refreshBrushesPanel()
 {
   m_showBrushesCheckBox->setChecked(pref(Preferences::ShowBrushes));
+  if (m_showDisplacementBrushSidesCheckBox)
+  {
+    m_showDisplacementBrushSidesCheckBox->setChecked(
+      pref(Preferences::ShowDisplacementBrushSides));
+  }
 
   const auto& map = m_document.map();
   const auto& editorContext = map.editorContext();
@@ -664,6 +708,8 @@ void ViewEditor::refreshRendererPanel()
     QString::fromStdString(pref(Preferences::FaceRenderMode)),
     true);
   m_shadeFacesCheckBox->setChecked(pref(Preferences::ShadeFaces));
+  m_lightmapScaleCheckBox->setChecked(pref(Preferences::ShowSourceLightmapScale));
+  m_lightmapScaleCheckBox->setVisible(bool(m_document.map().vmfScene()));
   m_showFogCheckBox->setChecked(pref(Preferences::ShowFog));
   m_showEdgesCheckBox->setChecked(pref(Preferences::ShowEdges));
   checkButtonInGroup(
@@ -726,6 +772,11 @@ void ViewEditor::showTagChanged(const bool checked, const mdl::TagType::Type tag
   }
 
   editorContext.setHiddenTags(hiddenTags);
+}
+
+void ViewEditor::showDisplacementBrushSidesChanged(const bool checked)
+{
+  setPref(Preferences::ShowDisplacementBrushSides, checked);
 }
 
 void ViewEditor::showPatchesChanged(const bool checked)
@@ -798,6 +849,7 @@ void ViewEditor::restoreDefaultsClicked()
   prefs.resetToDefault(Preferences::ShowPointEntityModels);
   prefs.resetToDefault(Preferences::FaceRenderMode);
   prefs.resetToDefault(Preferences::ShadeFaces);
+  prefs.resetToDefault(Preferences::ShowSourceLightmapScale);
   prefs.resetToDefault(Preferences::ShowFog);
   prefs.resetToDefault(Preferences::ShowEdges);
   prefs.resetToDefault(Preferences::ShowSoftMapBounds);

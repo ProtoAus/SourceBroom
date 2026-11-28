@@ -1,5 +1,40 @@
 add_library(TbMdlLib STATIC)
 
+# Private arithmetic/geometry FP boundary. Do not inherit CompilerConfig/PCH or
+# put these sources in TbMdlLib's ordinary source list (including under unity/LTO).
+add_library(TbSourcePropGroundMath OBJECT
+  src/SourcePropGroundMath.cpp
+  src/SourcePropGroundGeometry.cpp
+)
+target_compile_features(TbSourcePropGroundMath PRIVATE cxx_std_20)
+set_target_properties(TbSourcePropGroundMath PROPERTIES
+  INTERPROCEDURAL_OPTIMIZATION FALSE
+  UNITY_BUILD FALSE
+  DISABLE_PRECOMPILE_HEADERS TRUE
+)
+foreach(config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+  set_property(TARGET TbSourcePropGroundMath PROPERTY
+    INTERPROCEDURAL_OPTIMIZATION_${config} FALSE)
+endforeach()
+set_source_files_properties(
+  src/SourcePropGroundMath.cpp src/SourcePropGroundGeometry.cpp PROPERTIES
+  SKIP_UNITY_BUILD_INCLUSION TRUE
+  SKIP_PRECOMPILE_HEADERS TRUE
+)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  # Final source-local options fence global/toolchain options for this TU only.
+  set_property(SOURCE src/SourcePropGroundMath.cpp src/SourcePropGroundGeometry.cpp
+    APPEND PROPERTY
+    COMPILE_OPTIONS /fp:strict /GL-)
+  if(CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "19.50.35725.0"
+      AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"
+      AND WIN32)
+    target_compile_definitions(TbSourcePropGroundMath PRIVATE
+      TB_SOURCE_GROUND_AUDITED_MSVC=1)
+  endif()
+endif()
+target_sources(TbMdlLib PRIVATE $<TARGET_OBJECTS:TbSourcePropGroundMath>)
+
 target_sources(TbMdlLib
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AddRemoveNodesCommand.cpp
@@ -9,6 +44,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BezierPatch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Brush.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushBuilder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SurfRamp.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceHandle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceReader.cpp
@@ -20,6 +56,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCameras.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCameraCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCordons.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeCsg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeVisgroups.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NativeVisgroupCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_NativeVisgroups.cpp
@@ -44,6 +81,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityColorPropertyValue.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityDefinition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityDefinitionClassInfo.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityHelper.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityDefinitionFileSpec.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityDefinitionGroup.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityDefinitionManager.cpp
@@ -106,6 +144,9 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceCapabilities.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDependencyPack.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEditorMetadata.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityDirection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityCategory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceMaterialCategory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDisplacement.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadMdxModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadMipTexture.cpp
@@ -123,6 +164,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Brushes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_CopyPaste.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Entities.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_SourceProps.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Geometry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Groups.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_NativeCameras.cpp

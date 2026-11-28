@@ -27,19 +27,34 @@
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
+#include "mdl/EntityNodeBase.h"
+#include "mdl/PropertyDefinition.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
 #include "render/RenderService.h"
 #include "render/TextAnchor.h"
 
 #include "kd/flat_set.h"
+#include "kd/overload.h"
+#include "kd/string_compare.h"
+#include "kd/string_format.h"
 #include "kd/ranges/to.h"
 
 #include "vm/mat.h"
 #include "vm/mat_ext.h"
+#include "vm/scalar.h"
 #include "vm/vec.h"
 
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <optional>
 #include <ranges>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace tb::render
@@ -67,6 +82,255 @@ private:
   }
 
   TextAlignment::Type alignment() const override { return TextAlignment::Bottom; }
+};
+
+// Helper values come from the entity's keys (case-insensitively, as in Source), then
+// the definition's default.
+std::optional<std::string> helperValue(const mdl::Entity& entity, const std::string& key)
+{
+  if (const auto* value = entity.property(key))
+  {
+    return *value;
+  }
+  for (const auto& property : entity.properties())
+  {
+    if (kdl::ci::str_is_equal(property.key(), key))
+    {
+      return property.value();
+    }
+  }
+  if (const auto* definition = entity.definition())
+  {
+    for (const auto& propertyDefinition : definition->propertyDefinitions)
+    {
+      if (kdl::ci::str_is_equal(propertyDefinition.key, key))
+      {
+        return mdl::PropertyDefinition::defaultValue(propertyDefinition);
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// Leading numbers of a value such as "255 200 128 400" or "-90 0 0".
+std::vector<float> helperNumbers(const mdl::Entity& entity, const std::string& key)
+{
+  auto result = std::vector<float>{};
+  if (const auto value = helperValue(entity, key))
+  {
+    const auto* begin = value->data();
+    const auto* end = begin + value->size();
+    while (begin != end)
+    {
+      while (begin != end && std::isspace(static_cast<unsigned char>(*begin)))
+      {
+        ++begin;
+      }
+      auto number = 0.0f;
+      const auto parsed = std::from_chars(begin, end, number);
+      if (parsed.ec != std::errc{} || !std::isfinite(number))
+      {
+        break;
+      }
+      result.push_back(number);
+      begin = parsed.ptr;
+    }
+  }
+  return result;
+}
+
+std::optional<float> helperNumber(const mdl::Entity& entity, const std::string& key)
+{
+  const auto numbers = helperNumbers(entity, key);
+  return numbers.empty() ? std::nullopt : std::optional{numbers.front()};
+}
+
+// Source light colour "r g b [brightness]", used only for its hue.
+Color helperColor(const mdl::Entity& entity, const std::string& key, const Color& fallback)
+{
+  const auto numbers = helperNumbers(entity, key);
+  if (numbers.size() < 3)
+  {
+    return fallback;
+  }
+  const auto clamp = [](const float v) { return std::clamp(v / 255.0f, 0.0f, 1.0f); };
+  return RgbaF{clamp(numbers[0]), clamp(numbers[1]), clamp(numbers[2]), 1.0f};
+}
+
+// Source AngleVectors: positive pitch looks down.
+struct Basis
+{
+  vm::vec3f forward;
+  vm::vec3f right;
+  vm::vec3f up;
+};
+
+Basis sourceBasis(const float pitch, const float yaw, const float roll)
+{
+  const auto p = vm::to_radians(pitch), y = vm::to_radians(yaw), r = vm::to_radians(roll);
+  const auto sp = std::sin(p), cp = std::cos(p), sy = std::sin(y), cy = std::cos(y),
+             sr = std::sin(r), cr = std::cos(r);
+  return {
+    vm::vec3f{cp * cy, cp * sy, -sp},
+    vm::vec3f{-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp},
+    vm::vec3f{cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp}};
+}
+
+// Hammer's pitchScale convention: the helper looks along pitch * -pitchScale, using
+// the entity's "pitch" key when present (lights) and its angles otherwise.
+Basis helperBasis(const mdl::Entity& entity, const float pitchScale)
+{
+  const auto angles = helperNumbers(entity, "angles");
+  const auto pitchKey = helperNumber(entity, "pitch");
+  const auto pitch = pitchKey ? *pitchKey : angles.size() > 0 ? angles[0] : 0.0f;
+  return sourceBasis(
+    -pitch * pitchScale, angles.size() > 1 ? angles[1] : 0.0f, angles.size() > 2 ? angles[2] : 0.0f);
+}
+
+std::vector<vm::vec3f> helperCircle(
+  const vm::vec3f& center, const Basis& basis, const float radius, const size_t segments)
+{
+  auto points = std::vector<vm::vec3f>{};
+  points.reserve(segments);
+  for (size_t i = 0; i < segments; ++i)
+  {
+    const auto t = vm::Cf::two_pi() * float(i) / float(segments);
+    points.push_back(center + radius * (std::cos(t) * basis.right + std::sin(t) * basis.up));
+  }
+  return points;
+}
+
+void renderLightCone(
+  RenderService& renderService,
+  const mdl::Entity& entity,
+  const mdl::LightConeHelper& helper,
+  const Color& fallbackColor)
+{
+  const auto basis = helperBasis(entity, helper.pitchScale);
+  const auto apex = vm::vec3f{entity.origin()};
+  auto length = 128.0f;
+  for (const auto* key : {"_distance", "_fifty_percent_distance"})
+  {
+    if (const auto value = helperNumber(entity, key); value && *value > 0.0f)
+    {
+      length = std::min(*value, 4096.0f);
+      break;
+    }
+  }
+  const auto color = helperColor(entity, helper.colorKey, fallbackColor).to<RgbaF>().toVec();
+  for (const auto& [key, alpha] :
+       {std::pair{helper.innerKey, 1.0f}, std::pair{helper.outerKey, 0.5f}})
+  {
+    const auto value = helperNumber(entity, key);
+    const auto angle = value ? *value * helper.angleScale : 0.0f; // Half angle.
+    if (angle <= 0.0f || angle >= 89.0f)
+    {
+      continue;
+    }
+    renderService.setForegroundColor(RgbaF{color[0], color[1], color[2], alpha});
+    const auto circle = helperCircle(
+      apex + length * basis.forward, basis, length * std::tan(vm::to_radians(angle)), 32);
+    renderService.renderPolygonOutline(circle);
+    auto spokes = std::vector<vm::vec3f>{};
+    for (size_t i = 0; i < circle.size(); i += circle.size() / 4)
+    {
+      spokes.push_back(apex);
+      spokes.push_back(circle[i]);
+    }
+    renderService.renderLines(spokes);
+  }
+}
+
+void renderFrustum(
+  RenderService& renderService,
+  const mdl::Entity& entity,
+  const mdl::FrustumHelper& helper,
+  const Color& fallbackColor)
+{
+  const auto fov = helperNumber(entity, helper.fovKey).value_or(90.0f);
+  const auto nearDistance = std::max(helperNumber(entity, helper.nearKey).value_or(4.0f), 0.0f);
+  const auto farDistance =
+    std::min(helperNumber(entity, helper.farKey).value_or(750.0f), 16384.0f);
+  if (fov <= 0.0f || fov >= 179.0f || farDistance <= nearDistance)
+  {
+    return;
+  }
+  const auto basis = helperBasis(entity, helper.pitchScale);
+  const auto origin = vm::vec3f{entity.origin()};
+  const auto halfWidth = std::tan(vm::to_radians(fov / 2.0f));
+  const auto rectangle = [&](const float distance) {
+    const auto center = origin + distance * basis.forward;
+    const auto extent = distance * halfWidth;
+    return std::vector<vm::vec3f>{
+      center + extent * (basis.right + basis.up),
+      center + extent * (basis.right - basis.up),
+      center + extent * (-basis.right - basis.up),
+      center + extent * (-basis.right + basis.up)};
+  };
+  const auto nearRectangle = rectangle(nearDistance);
+  const auto farRectangle = rectangle(farDistance);
+  renderService.setForegroundColor(helperColor(entity, helper.colorKey, fallbackColor));
+  renderService.renderPolygonOutline(nearRectangle);
+  renderService.renderPolygonOutline(farRectangle);
+  auto edges = std::vector<vm::vec3f>{};
+  for (size_t i = 0; i < 4; ++i)
+  {
+    edges.push_back(nearRectangle[i]);
+    edges.push_back(farRectangle[i]);
+  }
+  renderService.renderLines(edges);
+}
+
+// Link anchors of every entity in the map whose key has one of the wanted values,
+// which compare case-insensitively. Wanted values are grouped by key and hashed, so
+// the map traversal costs one lookup per entity and key however many entities are
+// selected; a query per selected entity made Select All quadratic.
+class HelperTargets
+{
+  std::map<std::string, std::unordered_map<std::string, std::vector<vm::vec3f>>> m_byKey;
+
+public:
+  bool empty() const { return m_byKey.empty(); }
+
+  void want(const std::string& key, const std::string& value)
+  {
+    m_byKey[key].try_emplace(kdl::str_to_lower(value));
+  }
+
+  const std::vector<vm::vec3f>* anchors(
+    const std::string& key, const std::string& value) const
+  {
+    const auto values = m_byKey.find(key);
+    if (values == m_byKey.end())
+    {
+      return nullptr;
+    }
+    const auto found = values->second.find(kdl::str_to_lower(value));
+    return found != values->second.end() ? &found->second : nullptr;
+  }
+
+  void collect(const mdl::Node& node)
+  {
+    if (const auto* entityNode = dynamic_cast<const mdl::EntityNodeBase*>(&node))
+    {
+      for (auto& [key, values] : m_byKey)
+      {
+        if (const auto* value = entityNode->entity().property(key))
+        {
+          if (
+            const auto found = values.find(kdl::str_to_lower(*value));
+            found != values.end())
+          {
+            found->second.push_back(vm::vec3f{entityNode->linkTargetAnchor()});
+          }
+        }
+      }
+    }
+    for (const auto* child : node.children())
+    {
+      collect(*child);
+    }
+  }
 };
 
 } // namespace
@@ -206,6 +470,11 @@ bool EntityRenderer::visible(const mdl::EntityNode& entity) const
          && (m_showHiddenEntities || m_editorContext.visible(entity));
 }
 
+void EntityRenderer::setShowHelpers(const bool showHelpers)
+{
+  m_showHelpers = showHelpers;
+}
+
 void EntityRenderer::setShowHiddenEntities(const bool showHiddenEntities)
 {
   m_showHiddenEntities = showHiddenEntities;
@@ -219,6 +488,7 @@ void EntityRenderer::renderOpaque(RenderContext& renderContext, RenderBatch& ren
     renderModels(renderContext, renderBatch);
     renderClassnames(renderContext, renderBatch);
     renderAngles(renderContext, renderBatch);
+    renderHelpers(renderContext, renderBatch);
   }
 }
 
@@ -398,6 +668,126 @@ void EntityRenderer::renderAngles(RenderContext& renderContext, RenderBatch& ren
         arrow | std::views::transform([&](const auto& x) { return matrix * x; })
         | kdl::ranges::to<std::vector>();
       renderService.renderPolygonOutline(vertices);
+    }
+  }
+}
+
+void EntityRenderer::renderHelpers(RenderContext& renderContext, RenderBatch& renderBatch)
+{
+  if (!m_showHelpers)
+  {
+    return;
+  }
+
+  const auto helpersOf = [](const mdl::EntityNode& entityNode) {
+    const auto* definition = entityNode.entity().definition();
+    return definition && definition->pointEntityDefinition
+             ? &definition->pointEntityDefinition->helpers
+             : nullptr;
+  };
+
+  // Resolve every line() endpoint with one traversal of the map.
+  auto targets = HelperTargets{};
+  const mdl::Node* root = nullptr;
+  for (const auto* entityNode : m_entities)
+  {
+    const auto* helpers = visible(*entityNode) ? helpersOf(*entityNode) : nullptr;
+    if (!helpers)
+    {
+      continue;
+    }
+    for (const auto& helper : *helpers)
+    {
+      if (const auto* line = std::get_if<mdl::LineHelper>(&helper))
+      {
+        const auto& entity = entityNode->entity();
+        for (const auto& [otherKey, thisKey] :
+             {std::pair{std::optional{line->otherKey}, std::optional{line->thisKey}},
+              std::pair{line->endOtherKey, line->endThisKey}})
+        {
+          if (otherKey && thisKey)
+          {
+            if (const auto value = helperValue(entity, *thisKey); value && !value->empty())
+            {
+              targets.want(*otherKey, *value);
+            }
+          }
+        }
+        root = entityNode;
+        while (root->parent())
+        {
+          root = root->parent();
+        }
+      }
+    }
+  }
+  if (root && !targets.empty())
+  {
+    targets.collect(*root);
+  }
+
+  auto renderService = RenderService{renderContext, renderBatch};
+  renderService.setShowOccludedObjectsTransparent();
+  for (const auto* entityNode : m_entities)
+  {
+    const auto* helpers = visible(*entityNode) ? helpersOf(*entityNode) : nullptr;
+    if (!helpers)
+    {
+      continue;
+    }
+    const auto& entity = entityNode->entity();
+    const auto& color = boundsColor(*entityNode);
+    const auto origin = vm::vec3f{entity.origin()};
+    const auto anchorsFor = [&](const std::string& otherKey, const std::string& thisKey) {
+      const auto value = helperValue(entity, thisKey);
+      const auto* anchors = value ? targets.anchors(otherKey, *value) : nullptr;
+      return anchors ? *anchors : std::vector<vm::vec3f>{};
+    };
+    for (const auto& helper : *helpers)
+    {
+      std::visit(
+        kdl::overload(
+          [&](const mdl::SphereHelper& sphere) {
+            const auto radius = helperNumber(entity, sphere.radiusKey);
+            if (radius && *radius > 0.0f && *radius < 65536.0f)
+            {
+              renderService.setForegroundColor(color);
+              for (const auto axis : {vm::axis::x, vm::axis::y, vm::axis::z})
+              {
+                renderService.renderCircle(origin, axis, 48, *radius);
+              }
+            }
+          },
+          [&](const mdl::LineHelper& line) {
+            const auto starts = line.endOtherKey && line.endThisKey
+                                  ? anchorsFor(line.otherKey, line.thisKey)
+                                  : std::vector<vm::vec3f>{vm::vec3f{
+                                      entityNode->linkSourceAnchor()}};
+            const auto ends = line.endOtherKey && line.endThisKey
+                                ? anchorsFor(*line.endOtherKey, *line.endThisKey)
+                                : anchorsFor(line.otherKey, line.thisKey);
+            auto segments = std::vector<vm::vec3f>{};
+            for (const auto& start : starts)
+            {
+              for (const auto& end : ends)
+              {
+                segments.push_back(start);
+                segments.push_back(end);
+              }
+            }
+            if (!segments.empty())
+            {
+              renderService.setForegroundColor(line.color);
+              renderService.renderLines(segments);
+            }
+          },
+          [&](const mdl::LightConeHelper& cone) {
+            renderLightCone(renderService, entity, cone, color);
+          },
+          [&](const mdl::FrustumHelper& frustum) {
+            renderFrustum(renderService, entity, frustum, color);
+          }),
+        helper);
     }
   }
 }

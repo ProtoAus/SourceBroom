@@ -2,31 +2,43 @@
  Copyright (C) 2026 SourceBroom contributors
  SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <QAbstractItemModelTester>
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPersistentModelIndex>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
+#include <QTreeView>
 #include <QTreeWidget>
 
 #include "fs/TestEnvironment.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Geometry.h"
 #include "mdl/Map_NativeVisgroups.h"
 #include "mdl/Map_NodeVisibility.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 #include "ui/NativeVisgroupEditor.h"
+#include "ui/NativeVisgroupMemberModel.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <fstream>
+#include <iostream>
+#include <memory>
 #include <set>
 
 #include <catch2/catch_test_macros.hpp>
@@ -83,6 +95,130 @@ const auto minimal = std::string{
   "world { id 1 classname worldspawn }\n"
   "entity { id 0002 classname info_target origin \"0 0 0\" editor { visgroupid 7 } }\n"};
 } // namespace
+TEST_CASE("NativeVisgroup refresh profiling opt-in", "[.][profiling][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  auto source = std::string{
+    "visgroups { visgroup { name Large visgroupid 7 } }\n"
+    "world { id 1 classname worldspawn }\n"};
+  constexpr auto count = 8192;
+  for (auto i = 0; i < count; ++i)
+  {
+    source += "entity { id " + std::to_string(i + 2)
+              + " classname info_target origin \"0 0 0\" editor { visgroupid 7 } }\n";
+  }
+  write(env.dir() / "large.vmf", source);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "large.vmf", config);
+  REQUIRE(serialize(document.map()) == source);
+  auto elapsed = QElapsedTimer{};
+  elapsed.start();
+  auto editor = NativeVisgroupEditor{document};
+  const auto constructionMs = elapsed.elapsed();
+  auto* members = child<QAbstractItemView>(editor, "visgroupMembers");
+  REQUIRE(members->model()->rowCount() == count);
+  auto resets = QSignalSpy{members->model(), &QAbstractItemModel::modelReset};
+  elapsed.restart();
+  for (auto i = 0; i < 12; ++i)
+  {
+    document.documentDidChangeNotifier();
+    QApplication::processEvents();
+    REQUIRE(members->model()->rowCount() == count);
+  }
+  const auto refreshMs = elapsed.elapsed();
+  REQUIRE(resets.count() == 12);
+  elapsed.restart();
+  for (auto i = 0; i < 12; ++i)
+  {
+    document.documentDidChangeNotifier();
+  }
+  REQUIRE(resets.count() == 12);
+  QApplication::processEvents();
+  REQUIRE(resets.count() == 13);
+  const auto burstMs = elapsed.elapsed();
+  elapsed.restart();
+  for (auto i = 0; i < 12; ++i)
+  {
+    const auto view = mdl::nativeVisgroupView(document.map());
+    REQUIRE(view.metadata.members.size() == count);
+  }
+  const auto snapshotMs = elapsed.elapsed();
+  elapsed.restart();
+  for (auto i = 0; i < 12; ++i)
+  {
+    const auto metadata = mdl::nativeVisgroups(document.map());
+    REQUIRE(metadata.members.size() == count);
+  }
+  const auto admissionMs = elapsed.elapsed();
+  auto* filter = child<QLineEdit>(editor, "visgroupMemberFilter");
+  elapsed.restart();
+  for (auto i = 0; i < 8; ++i)
+  {
+    filter->setText("8193");
+    REQUIRE(members->model()->rowCount() == 1);
+    filter->setText("missing");
+    REQUIRE(members->model()->rowCount() == 0);
+    filter->clear();
+    REQUIRE(members->model()->rowCount() == count);
+  }
+  const auto filterMs = elapsed.elapsed();
+  CHECK(serialize(document.map()) == source);
+  std::cout << "Native member refresh: " << count << " members, construction "
+            << constructionMs << "ms, 12 full refreshes " << refreshMs
+            << "ms, 12-notification burst / 1 refresh " << burstMs
+            << "ms, 12 observed snapshots " << snapshotMs << "ms, 12 admission snapshots "
+            << admissionMs << "ms, 24 list-only filters " << filterMs << "ms\n";
+}
+
+TEST_CASE("NativeVisgroup inspection waits for drag commit or cancel", "[vmf][visgroups]")
+{
+  auto cancel = false;
+  SECTION("commit refreshes on the next idle turn") {}
+  SECTION("cancel of empty outer transaction refreshes on timer")
+  {
+    cancel = true;
+  }
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "loaded.vmf", minimal);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "loaded.vmf", config);
+  auto& map = document.map();
+  auto editor = NativeVisgroupEditor{document};
+  auto* tree = child<QTreeWidget>(editor, "visgroupTree");
+  auto* create = child<QPushButton>(editor, "visgroupCreate");
+  REQUIRE(create->isEnabled());
+  mdl::selectNodes(map, {map.worldNode().defaultLayer()->children().front()});
+  auto resets = QSignalSpy{tree->model(), &QAbstractItemModel::modelReset};
+  REQUIRE(resets.isValid());
+  map.startTransaction("Drag", mdl::TransactionScope::LongRunning);
+  for (size_t i = 0; i < 3; ++i)
+  {
+    REQUIRE(mdl::translateSelection(map, {1, 0, 0}));
+    QTest::qWait(30);
+    CHECK_FALSE(create->isEnabled());
+    CHECK(resets.count() == 0);
+  }
+  if (cancel)
+  {
+    map.cancelTransaction();
+    QTest::qWait(75);
+  }
+  else
+  {
+    REQUIRE(map.commitTransaction());
+    REQUIRE(QTest::qWaitFor([&] { return create->isEnabled(); }, 1000));
+  }
+  CHECK(create->isEnabled());
+  CHECK(resets.count() > 0);
+  if (!cancel)
+  {
+    map.undoCommand();
+  }
+  CHECK(serialize(map) == minimal);
+}
+
 TEST_CASE("NativeVisgroup UI acted live dispatch", "[vmf][visgroups]")
 {
   auto env = fs::TestEnvironment{};
@@ -165,19 +301,25 @@ void choose(QWidget& editor, const std::string& name)
 void chooseMember(QWidget& editor, const mdl::Map& map, const std::string& id)
 {
   const auto metadata = mdl::nativeVisgroups(map);
-  auto* tree = child<QTreeWidget>(editor, "visgroupMembers");
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
   tree->clearSelection();
-  for (int i = 0; i < tree->topLevelItemCount(); ++i)
+  for (int i = 0; i < tree->model()->rowCount(); ++i)
   {
-    auto* item = tree->topLevelItem(i);
-    if (metadata.members[size_t(item->data(0, Qt::UserRole).toInt())].nativeId == id)
+    const auto index = tree->model()->index(i, 0);
+    if (metadata.members[size_t(index.data(Qt::UserRole).toInt())].nativeId == id)
     {
-      tree->setCurrentItem(item);
-      item->setSelected(true);
+      tree->setCurrentIndex(index);
+      tree->selectionModel()->select(
+        index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
       return;
     }
   }
   FAIL("Missing native member row " << id);
+}
+QString memberText(QWidget& editor, const int column)
+{
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  return tree->currentIndex().siblingAtColumn(column).data().toString();
 }
 mdl::NativeVisgroupMember member(const mdl::Map& map, const std::string& id)
 {
@@ -218,7 +360,260 @@ void parentChoice(QWidget& editor, const std::string& nativeId)
   }
   FAIL("Missing visgroup parent " << nativeId);
 }
+void waitForInspection(QWidget& editor)
+{
+  auto* create = child<QPushButton>(editor, "visgroupCreate");
+  REQUIRE(QTest::qWaitFor([&] { return create->isEnabled(); }, 1000));
+}
 } // namespace
+
+TEST_CASE(
+  "NativeVisgroup visible notifications coalesce and immediately freeze stale intent",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  const auto original = familySource();
+  write(env.dir() / "idle.vmf", original);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "idle.vmf", config);
+  auto editor = NativeVisgroupEditor{document};
+  editor.show();
+  QApplication::processEvents();
+  chooseMember(editor, document.map(), "2");
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  auto* apply = child<QPushButton>(editor, "visgroupApply");
+  auto resets = QSignalSpy{tree->model(), &QAbstractItemModel::modelReset};
+  REQUIRE(resets.isValid());
+  const auto old = QPersistentModelIndex{tree->currentIndex()};
+  const auto count = document.map().modificationCount();
+  edit(editor, "Old pressed name");
+  apply->pressed();
+  for (auto i = 0; i < 12; ++i)
+  {
+    document.documentDidChangeNotifier();
+    CHECK_FALSE(apply->isEnabled());
+    CHECK(resets.count() == 0);
+  }
+  CHECK(old.isValid()); // Only display storage is retained, never live authority.
+  // Row switches, highlights and list-only filtering must not thaw stale bindings.
+  choose(editor, "Overlap");
+  child<QLineEdit>(editor, "visgroupMemberFilter")->setText("2");
+  chooseMember(editor, document.map(), "2");
+  for (const auto* name :
+       {"visgroupCreate",
+        "visgroupApply",
+        "visgroupSetColor",
+        "visgroupDelete",
+        "visgroupShow",
+        "visgroupHide",
+        "visgroupAssignSelection",
+        "visgroupUnassignSelection",
+        "visgroupAssignMembers",
+        "visgroupUnassignMembers"})
+  {
+    auto* button = child<QPushButton>(editor, name);
+    CHECK_FALSE(button->isEnabled());
+    // Even directly emitted signals cannot dispatch a stale snapshot.
+    button->pressed();
+    button->clicked();
+  }
+  CHECK(serialize(document.map()) == original);
+  CHECK(document.map().modificationCount() == count);
+  resets.clear();
+  waitForInspection(editor);
+  CHECK(resets.count() == 1);
+  CHECK_FALSE(old.isValid());
+  CHECK(memberText(editor, 0).contains("2"));
+  CHECK(child<QLineEdit>(editor, "visgroupMemberFilter")->text() == "2");
+  // An old release cannot turn into a fresh press after the queued refresh.
+  apply->clicked();
+  CHECK(serialize(document.map()) == original);
+  edit(editor, "Deliberate fresh name");
+  apply->click();
+  CHECK(mdl::nativeVisgroups(document.map()).records[1].name == "Deliberate fresh name");
+  document.map().undoCommand();
+  waitForInspection(editor);
+  CHECK(serialize(document.map()) == original);
+}
+
+TEST_CASE(
+  "NativeVisgroup idle inspection observes latest history and session visibility",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "idle.vmf", minimal);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "idle.vmf", config);
+  auto& map = document.map();
+  auto editor = NativeVisgroupEditor{document};
+  editor.show();
+  QApplication::processEvents();
+  chooseMember(editor, map, "2");
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  auto resets = QSignalSpy{tree->model(), &QAbstractItemModel::modelReset};
+  const auto count = map.modificationCount();
+  SECTION("authored membership and undo redo are fresh after the idle turn")
+  {
+    auto request = mdl::NativeVisgroupRequest{mdl::nativeVisgroups(map)};
+    request.memberships.push_back({{member(map, "2").id}, request.records[0].key, false});
+    REQUIRE(
+      mdl::applyNativeVisgroups(map, request).status
+      == mdl::NativeVisgroupApplyStatus::Changed);
+    map.undoCommand();
+    map.redoCommand();
+    CHECK(resets.count() == 0);
+    CHECK(memberText(editor, 1) == "7");
+    waitForInspection(editor);
+    CHECK(resets.count() == 1);
+    CHECK(memberText(editor, 1).isEmpty());
+    map.undoCommand();
+    CHECK_FALSE(child<QPushButton>(editor, "visgroupCreate")->isEnabled());
+    waitForInspection(editor);
+    CHECK(memberText(editor, 1) == "7");
+  }
+  SECTION("nonmodifying session visibility refreshes after commit and undo")
+  {
+    mdl::hideNodes(map, {node(map, "2")});
+    CHECK_FALSE(child<QPushButton>(editor, "visgroupCreate")->isEnabled());
+    CHECK(resets.count() == 0);
+    waitForInspection(editor);
+    CHECK(resets.count() == 1);
+    CHECK(memberText(editor, 2).contains("Session hidden"));
+    CHECK(map.modificationCount() == count);
+    map.undoCommand();
+    waitForInspection(editor);
+    CHECK(memberText(editor, 2).contains("Session shown"));
+  }
+  SECTION("nested drag commit or cancellation never publishes intermediate rows")
+  {
+    auto cancel = false;
+    SECTION("commit") {}
+    SECTION("cancel")
+    {
+      cancel = true;
+    }
+    mdl::selectNodes(map, {node(map, "2")});
+    map.startTransaction("Outer drag", mdl::TransactionScope::LongRunning);
+    for (auto i = 0; i < 3; ++i)
+    {
+      map.startTransaction("Inner drag", mdl::TransactionScope::Oneshot);
+      REQUIRE(mdl::translateSelection(map, {1, 0, 0}));
+      REQUIRE(map.commitTransaction());
+      QTest::qWait(30);
+      CHECK(resets.count() == 0);
+      CHECK_FALSE(child<QPushButton>(editor, "visgroupCreate")->isEnabled());
+      choose(editor, "Loaded");
+      CHECK_FALSE(child<QPushButton>(editor, "visgroupApply")->isEnabled());
+    }
+    if (cancel)
+    {
+      map.cancelTransaction();
+    }
+    else
+    {
+      REQUIRE(map.commitTransaction());
+    }
+    waitForInspection(editor);
+    CHECK(resets.count() == 1);
+    if (!cancel)
+    {
+      map.undoCommand();
+      waitForInspection(editor);
+    }
+  }
+  CHECK(serialize(map) == minimal);
+}
+
+TEST_CASE(
+  "NativeVisgroup queued inspection cannot outlive reload hiding or destruction",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "old.vmf", minimal);
+  auto replacement = minimal;
+  replacement.replace(replacement.find("Loaded"), 6, "Fresh");
+  write(env.dir() / "new.vmf", replacement);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "old.vmf", config);
+  auto top = QWidget{};
+  auto pane = QWidget{&top};
+  auto editor = std::make_unique<NativeVisgroupEditor>(document, &pane);
+  top.show();
+  QApplication::processEvents();
+  chooseMember(*editor, document.map(), "2");
+  auto* tree = child<QTreeView>(*editor, "visgroupMembers");
+  auto resets = QSignalSpy{tree->model(), &QAbstractItemModel::modelReset};
+  auto* create = child<QPushButton>(*editor, "visgroupCreate");
+  create->pressed();
+  document.documentDidChangeNotifier();
+  REQUIRE_FALSE(create->isEnabled());
+  SECTION("hidden ancestor waits until show and reload drops old numeric identities")
+  {
+    pane.hide();
+    REQUIRE(document
+              .load(
+                config.environmentConfig,
+                config.gameInfo,
+                *config.mapFormat,
+                vm::bbox3d{8192},
+                env.dir() / "new.vmf")
+              .is_success());
+    QTest::qWait(50);
+    CHECK(resets.count() == 0);
+    CHECK(row(*editor, "Loaded"));
+    CHECK_FALSE(create->isEnabled());
+    pane.show();
+    waitForInspection(*editor);
+    CHECK(resets.count() == 1);
+    CHECK(row(*editor, "Fresh"));
+    CHECK_FALSE(tree->currentIndex().isValid());
+    CHECK(tree->selectionModel()->selectedRows().empty());
+    create->clicked();
+    CHECK(serialize(document.map()) == replacement);
+  }
+  SECTION("queued work cannot thaw a reloaded read-only document")
+  {
+    REQUIRE(document
+              .load(
+                config.environmentConfig,
+                config.gameInfo,
+                *config.mapFormat,
+                vm::bbox3d{8192},
+                env.dir() / "new.vmf",
+                true)
+              .is_success());
+    QTest::qWait(50);
+    CHECK(resets.count() == 1);
+    CHECK(row(*editor, "Fresh"));
+    CHECK_FALSE(tree->currentIndex().isValid());
+    CHECK_FALSE(create->isEnabled());
+    create->pressed();
+    create->clicked();
+    CHECK(serialize(document.map()) == replacement);
+  }
+  SECTION("empty outer cancellation is eventually observed without a final edit")
+  {
+    document.map().startTransaction("Empty drag", mdl::TransactionScope::LongRunning);
+    QTest::qWait(50);
+    CHECK(resets.count() == 0);
+    CHECK_FALSE(create->isEnabled());
+    document.map().cancelTransaction();
+    waitForInspection(*editor);
+    CHECK(resets.count() == 1);
+    CHECK(serialize(document.map()) == minimal);
+  }
+  SECTION("destruction cancels the owned timer and all notifier connections")
+  {
+    editor.reset();
+    document.documentDidChangeNotifier();
+    QTest::qWait(50);
+    CHECK(serialize(document.map()) == minimal);
+  }
+}
+
 TEST_CASE("NativeVisgroup UI explicit RGB dispatch and exact history", "[vmf][visgroups]")
 {
   auto env = fs::TestEnvironment{};
@@ -235,6 +630,7 @@ TEST_CASE("NativeVisgroup UI explicit RGB dispatch and exact history", "[vmf][vi
   CHECK(mdl::nativeVisgroups(map).records[0].name == "RGB control acted");
   CHECK(serialize(map).find("color \"1 2 3\"") != std::string::npos);
   map.undoCommand();
+  waitForInspection(editor);
   CHECK(serialize(map) == original);
   auto* red = child<QSpinBox>(editor, "visgroupRed");
   auto* green = child<QSpinBox>(editor, "visgroupGreen");
@@ -256,6 +652,7 @@ TEST_CASE("NativeVisgroup UI explicit RGB dispatch and exact history", "[vmf][vi
       mdl::nativeVisgroups(map).records[0].color == mdl::NativeVisgroupColor{1, 2, 3});
     CHECK(serialize(map).find("color \"1 2 3\"") != std::string::npos);
     map.undoCommand();
+    waitForInspection(editor);
     CHECK(serialize(map) == original);
     red->setValue(17);
     green->setValue(0);
@@ -277,6 +674,7 @@ TEST_CASE("NativeVisgroup UI explicit RGB dispatch and exact history", "[vmf][vi
     map.undoCommand();
     CHECK(serialize(map) == original);
     map.redoCommand();
+    waitForInspection(editor);
     CHECK(serialize(map) == saved);
     CHECK(red->value() == 17);
   }
@@ -393,11 +791,7 @@ TEST_CASE(
   CHECK(member(map, "60").memberships == std::vector<std::string>{"8"});
   CHECK(member(map, "50").memberships.empty());
   CHECK(member(map, "70").memberships.empty());
-  CHECK(
-    child<QTreeWidget>(editor, "visgroupMembers")
-      ->currentItem()
-      ->text(0)
-      .contains("owner 50"));
+  CHECK(memberText(editor, 0).contains("owner 50"));
   choose(editor, "Renamed root");
   chooseMember(editor, map, "50");
   click(editor, "visgroupAssignMembers");
@@ -434,6 +828,7 @@ TEST_CASE(
   map.undoCommand();
   CHECK(member(map, "2").memberships.size() == 2);
   map.redoCommand();
+  waitForInspection(editor);
   choose(editor, "Isolated");
   const auto protectedBefore = serialize(map);
   const auto protectedCount = map.modificationCount();
@@ -469,6 +864,7 @@ TEST_CASE(
     map.undoCommand();
   }
   CHECK(serialize(map) == original);
+  waitForInspection(editor);
   CHECK(child<QLineEdit>(editor, "visgroupName")->text() == "Root");
   while (map.redoCommandName())
   {
@@ -497,6 +893,7 @@ TEST_CASE(
     mdl::nativeVisgroups(document.map()).records[0].name
     == std::string{"bad"} + std::bit_cast<char>(uint8_t{255}));
   document.map().undoCommand();
+  waitForInspection(editor);
   CHECK(serialize(document.map()) == original);
   click(editor, "visgroupCreate");
   auto* apply = child<QPushButton>(editor, "visgroupApply");
@@ -540,7 +937,8 @@ TEST_CASE(
   QTest::mouseRelease(apply, Qt::LeftButton);
   CHECK(serialize(document.map()) == before);
   CHECK(document.map().modificationCount() == count);
-  CHECK(child<QLabel>(editor, "visgroupStatus")->text().contains("Stale"));
+  CHECK_FALSE(apply->isDown()); // Invalidation cancels an actual Qt mouse press.
+  waitForInspection(editor);
   edit(editor, "Explicit replacement");
   click(editor, "visgroupApply");
   CHECK(child<QLineEdit>(editor, "visgroupName")->text() == "Explicit replacement");
@@ -556,6 +954,421 @@ TEST_CASE(
   CHECK(serialize(document.map()) == crossBefore);
   remove->click();
   CHECK(serialize(document.map()) != crossBefore);
+}
+
+TEST_CASE("NativeVisgroup member model is read-only observation", "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  const auto original = familySource();
+  write(env.dir() / "members.vmf", original);
+  write(env.dir() / "replacement.vmf", minimal);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "members.vmf", config);
+  const auto count = document.map().modificationCount();
+  auto view =
+    std::make_shared<mdl::NativeVisgroupView>(mdl::nativeVisgroupView(document.map()));
+  auto model = NativeVisgroupMemberModel{};
+  auto tester = QAbstractItemModelTester{
+    &model, QAbstractItemModelTester::FailureReportingMode::Fatal};
+  CHECK(model.rowCount() == 0);
+  CHECK(model.columnCount() == 3);
+  CHECK_FALSE(model.memberId({}));
+  CHECK_FALSE(model.data({}).isValid());
+  model.setView(view);
+  const auto modelIndex = [&](const std::string& id) {
+    const auto index = model.indexForMember(member(document.map(), id).id);
+    REQUIRE(index.isValid());
+    return index;
+  };
+
+  SECTION(
+    "flat rows retain full owner, native and session visibility and accessible text")
+  {
+    CHECK(model.columnCount(model.index(0, 0)) == 0);
+    CHECK(model.rowCount(model.index(0, 0)) == 0);
+    CHECK_FALSE(model.index(0, 0).parent().isValid());
+    CHECK_FALSE(model.index(0, 3).isValid());
+    CHECK(model.headerData(0, Qt::Horizontal).toString() == "Member / owner");
+    CHECK(model.headerData(1, Qt::Horizontal).toString() == "Direct references");
+    CHECK(model.headerData(2, Qt::Horizontal).toString() == "Visibility / protection");
+    CHECK_FALSE(model.headerData(3, Qt::Horizontal).isValid());
+    CHECK_FALSE(model.headerData(0, Qt::Vertical).isValid());
+    auto other = NativeVisgroupMemberModel{};
+    other.setView(view);
+    CHECK_FALSE(model.data(other.index(0, 0)).isValid());
+    CHECK_FALSE(model.memberId(other.index(0, 0)));
+    for (auto row = 0; row < model.rowCount(); ++row)
+    {
+      const auto index = model.index(row, 0);
+      const auto metadataRow = std::size_t(index.data(Qt::UserRole).toInt());
+      CHECK(model.memberId(index) == view->metadata.members[metadataRow].id);
+      CHECK(model.indexForMember(view->metadata.members[metadataRow].id) == index);
+      for (auto column = 0; column < model.columnCount(); ++column)
+      {
+        const auto cell = index.siblingAtColumn(column);
+        CHECK_FALSE(model.flags(cell).testFlag(Qt::ItemIsEditable));
+        CHECK_FALSE(model.setData(cell, "accidental edit"));
+        CHECK(cell.data(Qt::AccessibleTextRole) == cell.data());
+        CHECK(cell.data(Qt::AccessibleDescriptionRole) == cell.data());
+        CHECK(cell.data(Qt::ToolTipRole) == cell.data());
+      }
+    }
+    CHECK(modelIndex("60").data().toString().contains("owner 50"));
+    CHECK(modelIndex("2").siblingAtColumn(1).data().toString() == "7, 8");
+    const auto hidden = modelIndex("41").siblingAtColumn(2).data().toString();
+    CHECK(hidden.contains("wrapper hidden"));
+    CHECK(hidden.contains("including inherited): wrapper"));
+    CHECK(modelIndex("40").siblingAtColumn(2).data().toString().contains("automatic"));
+    const auto group = modelIndex("30");
+    const auto& observation =
+      view->members[std::size_t(group.data(Qt::UserRole).toInt())];
+    CHECK(group.siblingAtColumn(2).data().toString().contains(
+      observation.sessionVisible
+        ? (*observation.sessionVisible ? "Session shown" : "Session hidden")
+        : "Session unknown"));
+  }
+  SECTION(
+    "all-term filters use native IDs, owners and direct references without retargeting")
+  {
+    const auto active = model.activeMemberCount();
+    REQUIRE(active == model.rowCount());
+    auto resets = QSignalSpy{&model, &QAbstractItemModel::modelReset};
+    const auto old = QPersistentModelIndex{model.index(0, 0)};
+    model.setFilter("50");
+    REQUIRE(model.rowCount() == 3); // Owner and its two internal solids.
+    CHECK_FALSE(old.isValid());
+    CHECK(model.activeMemberCount() == active);
+    model.setFilter("50\t60");
+    REQUIRE(model.rowCount() == 1);
+    CHECK(model.memberId(model.index(0, 0)) == member(document.map(), "60").id);
+    CHECK(model.index(0, 0).data().toString().contains("owner 50"));
+    CHECK_FALSE(model.indexForMember(member(document.map(), "50").id).isValid());
+    model.setFilter("50\t60");
+    CHECK(resets.size() == 2);
+    model.setFilter("7 2");
+    REQUIRE(model.rowCount() == 1);
+    CHECK(model.memberId(model.index(0, 0)) == member(document.map(), "2").id);
+    model.setFilter("no such ID");
+    CHECK(model.rowCount() == 0);
+    CHECK(model.activeMemberCount() == active);
+    model.setView(view);
+    CHECK(model.rowCount() == 0);
+    model.setFilter(" \t\r\n");
+    CHECK(model.rowCount() == active);
+  }
+  SECTION("missing or mismatched observations stay unknown, not another member's state")
+  {
+    const auto index = modelIndex("40");
+    const auto row = std::size_t(index.data(Qt::UserRole).toInt());
+    auto missing = std::make_shared<mdl::NativeVisgroupView>(*view);
+    missing->members.clear();
+    model.setView(missing);
+    CHECK(model.data(modelIndex("40").siblingAtColumn(2))
+            .toString()
+            .contains("Effective native: unknown"));
+    CHECK(model.data(modelIndex("40").siblingAtColumn(2))
+            .toString()
+            .contains("Session unknown"));
+    auto mismatched = std::make_shared<mdl::NativeVisgroupView>(*view);
+    mismatched->members[row].id = member(document.map(), "41").id;
+    model.setView(mismatched);
+    CHECK(model.data(modelIndex("40").siblingAtColumn(2))
+            .toString()
+            .contains("Session unknown"));
+  }
+  SECTION("inactive and removed members cannot retain indexes or retarget numeric IDs")
+  {
+    const auto id = member(document.map(), "2").id;
+    const auto index = model.indexForMember(id);
+    const auto old = QPersistentModelIndex{index};
+    auto inactive = std::make_shared<mdl::NativeVisgroupView>(*view);
+    inactive->metadata.members[std::size_t(index.data(Qt::UserRole).toInt())].active =
+      false;
+    const auto before = model.rowCount();
+    model.setView(inactive);
+    CHECK_FALSE(old.isValid());
+    CHECK(model.rowCount() == before - 1);
+    CHECK_FALSE(model.indexForMember(id).isValid());
+    REQUIRE(document
+              .load(
+                config.environmentConfig,
+                config.gameInfo,
+                *config.mapFormat,
+                vm::bbox3d{8192},
+                env.dir() / "replacement.vmf")
+              .is_success());
+    model.setView(
+      std::make_shared<const mdl::NativeVisgroupView>(
+        mdl::nativeVisgroupView(document.map())));
+    REQUIRE(model.rowCount() == 1);
+    CHECK_FALSE(model.indexForMember(id).isValid());
+    CHECK(model.indexForMember(member(document.map(), "2").id).isValid());
+    CHECK(serialize(document.map()) == minimal);
+    return;
+  }
+  SECTION("model retains immutable storage independently of caller lifetime")
+  {
+    const auto identity = modelIndex("60").data();
+    const auto id = member(document.map(), "60").id;
+    view.reset();
+    CHECK(model.indexForMember(id).data() == identity);
+    const auto index = QPersistentModelIndex{model.indexForMember(id)};
+    model.setView({});
+    CHECK_FALSE(index.isValid());
+    CHECK(model.rowCount() == 0);
+    CHECK_FALSE(model.indexForMember(id).isValid());
+  }
+  CHECK(serialize(document.map()) == original);
+  CHECK(document.map().modificationCount() == count);
+}
+
+TEST_CASE(
+  "NativeVisgroup member filtering is nonmutating and cancels hidden intent",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  const auto original =
+    minimal
+    + "entity { id 3 classname info_target origin \"32 0 0\" editor { visgroupid 7 } }\n";
+  write(env.dir() / "filter.vmf", original);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "filter.vmf", config);
+  auto& map = document.map();
+  auto editor = NativeVisgroupEditor{document};
+  auto* filter = child<QLineEdit>(editor, "visgroupMemberFilter");
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  auto* button = child<QPushButton>(editor, "visgroupUnassignMembers");
+  CHECK_FALSE(button->isEnabled());
+  chooseMember(editor, map, "2");
+  REQUIRE(button->isEnabled());
+  button->pressed();
+  filter->setText("7 2");
+  REQUIRE(tree->model()->rowCount() == 1);
+  CHECK(memberText(editor, 0).contains("2"));
+  button->clicked();
+  CHECK(serialize(map) == original);
+  CHECK(child<QLabel>(editor, "visgroupStatus")->text().contains("Stale"));
+  QTest::keyClick(filter, Qt::Key_Return);
+  CHECK(serialize(map) == original);
+  button->click();
+  CHECK(member(map, "2").memberships.empty());
+  CHECK(tree->model()->rowCount() == 0);
+  CHECK_FALSE(button->isEnabled());
+  map.undoCommand();
+  waitForInspection(editor);
+  CHECK(tree->model()->rowCount() == 1);
+  CHECK_FALSE(tree->currentIndex().isValid());
+  CHECK_FALSE(button->isEnabled());
+  CHECK(serialize(map) == original);
+  chooseMember(editor, map, "2");
+  button->pressed();
+  filter->setText("absent");
+  CHECK(tree->selectionModel()->selectedRows().isEmpty());
+  button->clicked();
+  CHECK(serialize(map) == original);
+  CHECK_FALSE(button->isEnabled());
+  CHECK(child<QLabel>(editor, "visgroupMemberCount")->text().contains("0 of 2"));
+  filter->clear();
+  CHECK_FALSE(tree->currentIndex().isValid());
+  CHECK_FALSE(button->isEnabled());
+  filter->setText("2");
+  click(editor, "visgroupHide");
+  CHECK(member(map, "2").manualShown == false);
+  CHECK(member(map, "3").manualShown == false);
+  map.undoCommand();
+  CHECK(serialize(map) == original);
+  CHECK(filter->text() == "2");
+  REQUIRE(document
+            .load(
+              config.environmentConfig,
+              config.gameInfo,
+              *config.mapFormat,
+              vm::bbox3d{8192},
+              env.dir() / "filter.vmf")
+            .is_success());
+  CHECK(filter->text() == "2");
+  CHECK(tree->model()->rowCount() == 1);
+  CHECK_FALSE(tree->currentIndex().isValid());
+  CHECK_FALSE(button->isEnabled());
+}
+
+TEST_CASE(
+  "NativeVisgroup highlighted member changes invalidate pressed actions",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  const auto original = familySource();
+  write(env.dir() / "members.vmf", original);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "members.vmf", config);
+  auto editor = NativeVisgroupEditor{document};
+  chooseMember(editor, document.map(), "2");
+  auto* button = child<QPushButton>(editor, "visgroupUnassignMembers");
+  button->pressed();
+  chooseMember(editor, document.map(), "40");
+  button->clicked();
+  CHECK(serialize(document.map()) == original);
+  CHECK(child<QLabel>(editor, "visgroupStatus")->text().contains("Stale"));
+  chooseMember(editor, document.map(), "2");
+  button->click();
+  CHECK(member(document.map(), "2").memberships == std::vector<std::string>{"8"});
+  document.map().undoCommand();
+  CHECK(serialize(document.map()) == original);
+}
+
+TEST_CASE(
+  "NativeVisgroup member rows rebind fresh snapshots and preserve identities",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "rows.vmf", minimal);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "rows.vmf", config);
+  auto editor = NativeVisgroupEditor{document};
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  chooseMember(editor, document.map(), "2");
+  const auto old = QPersistentModelIndex{tree->currentIndex()};
+  const auto identity = memberText(editor, 0);
+  REQUIRE(old.isValid());
+  REQUIRE(memberText(editor, 1) == "7");
+  click(editor, "visgroupUnassignMembers");
+  CHECK_FALSE(old.isValid());
+  CHECK(memberText(editor, 0) == identity);
+  CHECK(tree->selectionModel()->selectedRows().size() == 1);
+  CHECK(memberText(editor, 1).isEmpty());
+  CHECK(member(document.map(), "2").memberships.empty());
+  document.map().undoCommand();
+  waitForInspection(editor);
+  CHECK(memberText(editor, 0) == identity);
+  CHECK(memberText(editor, 1) == "7");
+  CHECK(member(document.map(), "2").memberships == std::vector<std::string>{"7"});
+}
+
+TEST_CASE(
+  "NativeVisgroup scrolled members retain viewport and selection after edits",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  auto source = minimal;
+  for (auto i = 3; i < 103; ++i)
+  {
+    source += "entity { id " + std::to_string(i)
+              + " classname info_target origin \"0 0 0\" editor { visgroupid 7 } }\n";
+  }
+  write(env.dir() / "scroll.vmf", source);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "scroll.vmf", config);
+  auto editor = NativeVisgroupEditor{document};
+  editor.resize(700, 650);
+  editor.show();
+  QApplication::processEvents();
+  auto* tree = child<QTreeView>(editor, "visgroupMembers");
+  chooseMember(editor, document.map(), "70");
+  auto* model = dynamic_cast<NativeVisgroupMemberModel*>(tree->model());
+  REQUIRE(model);
+  const auto second = model->indexForMember(member(document.map(), "71").id);
+  REQUIRE(second.isValid());
+  tree->selectionModel()->select(
+    second, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+  tree->setColumnWidth(2, 1200);
+  tree->doItemsLayout();
+  tree->verticalScrollBar()->setValue(40);
+  tree->horizontalScrollBar()->setValue(25);
+  const auto vertical = tree->verticalScrollBar()->value();
+  const auto horizontal = tree->horizontalScrollBar()->value();
+  REQUIRE(vertical > 0);
+  REQUIRE(horizontal > 0);
+  const auto top = tree->model()->index(vertical, 0).data();
+  const auto current = memberText(editor, 0);
+  click(editor, "visgroupUnassignMembers");
+  CHECK(tree->model()->index(tree->verticalScrollBar()->value(), 0).data() == top);
+  CHECK(tree->horizontalScrollBar()->value() == horizontal);
+  CHECK(memberText(editor, 0) == current);
+  CHECK(tree->selectionModel()->selectedRows().size() == 2);
+  CHECK(member(document.map(), "70").memberships.empty());
+  CHECK(member(document.map(), "71").memberships.empty());
+  document.map().undoCommand();
+  waitForInspection(editor);
+  CHECK(tree->model()->index(tree->verticalScrollBar()->value(), 0).data() == top);
+  CHECK(tree->horizontalScrollBar()->value() == horizontal);
+  CHECK(memberText(editor, 0) == current);
+  CHECK(tree->selectionModel()->selectedRows().size() == 2);
+  CHECK(serialize(document.map()) == source);
+}
+
+TEST_CASE(
+  "NativeVisgroup hidden ancestor defers rows but never grants stale actions",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "old.vmf", minimal);
+  auto replacement = minimal;
+  replacement.replace(replacement.find("Loaded"), 6, "Fresh");
+  write(env.dir() / "new.vmf", replacement);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "old.vmf", config);
+  auto top = QWidget{};
+  auto pane = QWidget{&top};
+  auto editor = NativeVisgroupEditor{document, &pane};
+  top.resize(700, 800);
+  pane.resize(650, 750);
+  top.show();
+  QApplication::processEvents();
+  REQUIRE(editor.isVisible());
+  auto* create = child<QPushButton>(editor, "visgroupCreate");
+  create->pressed();
+  pane.hide();
+  REQUIRE(document
+            .load(
+              config.environmentConfig,
+              config.gameInfo,
+              *config.mapFormat,
+              vm::bbox3d{8192},
+              env.dir() / "new.vmf")
+            .is_success());
+  const auto before = serialize(document.map());
+  CHECK_FALSE(create->isEnabled());
+  CHECK(child<QTreeWidget>(editor, "visgroupTree")->topLevelItem(0)->text(0) == "Loaded");
+  create->clicked();
+  CHECK(serialize(document.map()) == before);
+  pane.show();
+  QApplication::processEvents();
+  CHECK(editor.isVisible());
+  CHECK(create->isEnabled());
+  CHECK(child<QTreeWidget>(editor, "visgroupTree")->topLevelItem(0)->text(0) == "Fresh");
+  child<QLineEdit>(editor, "visgroupName")->setText("Current creation");
+  create->click();
+  CHECK(serialize(document.map()) != before);
+}
+
+TEST_CASE(
+  "NativeVisgroup UI cross-button press cancels even without first click",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  write(env.dir() / "map.vmf", minimal);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "map.vmf", config);
+  auto editor = NativeVisgroupEditor{document};
+  auto* create = child<QPushButton>(editor, "visgroupCreate");
+  auto* remove = child<QPushButton>(editor, "visgroupDelete");
+  const auto before = serialize(document.map());
+  // Some styles/focus transitions suppress the first clicked signal entirely.
+  create->pressed();
+  remove->pressed();
+  remove->clicked();
+  create->clicked();
+  CHECK(serialize(document.map()) == before);
+  CHECK(child<QLabel>(editor, "visgroupStatus")->text().contains("Stale"));
+  remove->click();
+  CHECK(serialize(document.map()) != before);
 }
 
 TEST_CASE(
@@ -592,11 +1405,11 @@ TEST_CASE(
   CHECK_FALSE(display("41").effectiveNativeVisibility->hidden());
   auto editor = NativeVisgroupEditor{document};
   chooseMember(editor, map, "40");
-  auto* selected = child<QTreeWidget>(editor, "visgroupMembers")->currentItem();
-  CHECK(selected->text(2).contains("Own manual shown"));
-  CHECK(selected->text(2).contains("including inherited): manual"));
-  CHECK(selected->text(2).contains("Session shown"));
-  CHECK(selected->text(2).contains("Protected"));
+  const auto selected = memberText(editor, 2);
+  CHECK(selected.contains("Own manual shown"));
+  CHECK(selected.contains("including inherited): manual"));
+  CHECK(selected.contains("Session shown"));
+  CHECK(selected.contains("Protected"));
   CHECK(mdl::nativeVisgroups(map).revision == baseline.revision);
   CHECK(map.modificationCount() == count);
   // The actual mixed-scene transaction previously refused session visibility.
@@ -605,11 +1418,8 @@ TEST_CASE(
   mdl::hideNodes(map, {node(map, "41")});
   REQUIRE(map.undoCommandName());
   CHECK_FALSE(node(map, "41")->sessionVisible());
-  CHECK(
-    child<QTreeWidget>(editor, "visgroupMembers")
-      ->currentItem()
-      ->text(2)
-      .contains("Session hidden"));
+  waitForInspection(editor);
+  CHECK(memberText(editor, 2).contains("Session hidden"));
   CHECK(serialize(map) == original);
   CHECK(mdl::nativeVisgroups(map).revision == baseline.revision);
   CHECK(map.modificationCount() == count);
@@ -618,11 +1428,8 @@ TEST_CASE(
   CHECK(serialize(map) == original);
   map.undoCommand();
   CHECK(node(map, "41")->sessionVisible());
-  CHECK(
-    child<QTreeWidget>(editor, "visgroupMembers")
-      ->currentItem()
-      ->text(2)
-      .contains("Session shown"));
+  waitForInspection(editor);
+  CHECK(memberText(editor, 2).contains("Session shown"));
   CHECK(serialize(map) == original);
   // Isolate genuine ordinary session command+undo on a supported loaded scene.
   write(env.dir() / "session.vmf", minimal);
@@ -636,20 +1443,14 @@ TEST_CASE(
   mdl::hideNodes(sessionMap, {node(sessionMap, "2")});
   REQUIRE(sessionMap.undoCommandName());
   CHECK_FALSE(node(sessionMap, "2")->sessionVisible());
-  CHECK(
-    child<QTreeWidget>(sessionEditor, "visgroupMembers")
-      ->currentItem()
-      ->text(2)
-      .contains("Session hidden"));
+  waitForInspection(sessionEditor);
+  CHECK(memberText(sessionEditor, 2).contains("Session hidden"));
   CHECK(mdl::nativeVisgroups(sessionMap).revision == sessionBaseline.revision);
   CHECK(sessionMap.modificationCount() == sessionCount);
   CHECK(serialize(sessionMap) == minimal);
   sessionMap.undoCommand();
-  CHECK(
-    child<QTreeWidget>(sessionEditor, "visgroupMembers")
-      ->currentItem()
-      ->text(2)
-      .contains("Session shown"));
+  waitForInspection(sessionEditor);
+  CHECK(memberText(sessionEditor, 2).contains("Session shown"));
   CHECK(mdl::nativeVisgroups(sessionMap).revision == sessionBaseline.revision);
   CHECK(sessionMap.modificationCount() == sessionCount);
   CHECK_FALSE(node(sessionMap, "2")->effectiveNativeVisibility().hidden());
