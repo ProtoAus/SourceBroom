@@ -10,7 +10,6 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QTemporaryFile>
 
 #include "ui/QPathUtils.h"
@@ -19,6 +18,7 @@
 #include <filesystem>
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
+#include <unistd.h>
 #elif defined(Q_OS_WIN)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -29,6 +29,22 @@
 
 namespace tb::ui
 {
+namespace
+{
+// Like QSaveFile::commit, make the copied BSP durable before it gets its final name.
+bool syncToDisk(QFile& file)
+{
+#ifdef Q_OS_UNIX
+  return ::fsync(file.handle()) == 0;
+#elif defined(Q_OS_WIN)
+  const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
+  return handle != INVALID_HANDLE_VALUE && FlushFileBuffers(handle);
+#else
+  return true;
+#endif
+}
+} // namespace
+
 QString sourceBuildResolvedOutput(const QString& path)
 {
   auto ec = std::error_code{};
@@ -143,33 +159,28 @@ bool publishSourceBuildBsp(
   {
     return reject("Cannot read staged BSP");
   }
+  // Write into our own exclusive sibling, never a user leaf; the link or rename below is
+  // the only step that touches the destination name. (Saving over the sibling with
+  // QSaveFile could not commit on Windows.)
   auto sibling = QTemporaryFile{parent + "/.sourcebroom-bsp-XXXXXX"};
   if (!sibling.open())
   {
     return reject("Cannot create private output sibling");
   }
-  const auto temporary = sibling.fileName();
-  sibling.close();
-  // Target only our exclusive sibling, never a user leaf (QSaveFile can resolve
-  // symlinks). No direct-write fallback or binary version-backup clutter.
-  auto output = QSaveFile{temporary};
-  output.setDirectWriteFallback(false);
-  if (!output.open(QIODevice::WriteOnly))
-  {
-    return reject("Cannot stage compiled output");
-  }
   while (!input.atEnd())
   {
     const auto bytes = input.read(1024 * 1024);
-    if (bytes.isEmpty() || output.write(bytes) != bytes.size())
+    if (bytes.isEmpty() || sibling.write(bytes) != bytes.size())
     {
       return reject("Cannot copy complete BSP; old output kept");
     }
   }
-  if (input.error() != QFile::NoError || !output.commit())
+  if (input.error() != QFile::NoError || !sibling.flush() || !syncToDisk(sibling))
   {
     return reject("Cannot flush compiled BSP; old output kept");
   }
+  const auto temporary = sibling.fileName();
+  sibling.close();
   if (!unchanged())
   {
     return reject("Compiled destination changed during copy; refusing replacement");
