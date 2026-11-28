@@ -2,24 +2,80 @@ name: CI
 on:
   push:
     tags:
-      - '**'
+      - 'v*'
     branches:
-      - master
+      - main
+    # Tag pushes always build; paths filters only apply to branch pushes.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: write
   actions: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   linux:
     uses: ./.github/workflows/ci-linux.yml
     secrets: inherit
 
-  macos:
-    uses: ./.github/workflows/ci-macos.yml
-    secrets: inherit
-
   windows:
     uses: ./.github/workflows/ci-windows.yml
     secrets: inherit
+
+  # SourceBroom release tags are semantic ("v0.1.0", "v0.2.0-RC1"); see
+  # docs/sourcebroom/RELEASING.md. One job collects both platforms so a draft release
+  # only appears once every download built and passed its tests.
+  release:
+    name: Draft release
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: '{ubuntu-24.04,windows-2022}'
+          merge-multiple: true
+
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(release-assets/*.zip release-assets/*.md5)
+          ls -l "${assets[@]}"
+
+          # The in-app updater needs exactly one archive per platform.
+          for platform in Win64-AMD64 Linux-x86_64; do
+            matches=(release-assets/SourceBroom-"$platform"-"$TAG"*.zip)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "Expected one $platform archive for $TAG, found ${#matches[@]}" >&2
+              exit 1
+            fi
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${assets[@]}"
+          else
+            prerelease=()
+            if [[ "$TAG" == *-RC* ]]; then
+              prerelease=(--prerelease)
+            fi
+            gh release create "$TAG" --draft --verify-tag "${prerelease[@]}" \
+              --title "SourceBroom ${TAG#v} (alpha)" \
+              --notes-file docs/sourcebroom/RELEASE_NOTES.md \
+              "${assets[@]}"
+          fi

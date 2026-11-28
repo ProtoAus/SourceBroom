@@ -39,11 +39,12 @@ chmod u+x ./linuxdeploy-plugin-qt-x86_64.AppImage
 ./linuxdeploy-x86_64.AppImage --version
 ./linuxdeploy-plugin-qt-x86_64.AppImage --plugin-version
 
+# SourceBroom's release builds do not treat compiler/linker warnings as errors: the
+# fork's code is developed with newer compilers than this pinned GCC 13 baseline, and a
+# new warning there must not block a release. Tests below still gate every build.
 cmake .. \
   -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_FLAGS="-Werror" \
-  -DCMAKE_EXE_LINKER_FLAGS="-Wl,--fatal-warnings" \
   -DTB_ENABLE_CCACHE=1 \
   -DTB_ENABLE_PCH=0 \
   -DTB_ENABLE_LTO="${TB_ENABLE_LTO:-0}" \

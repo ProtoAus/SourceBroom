@@ -353,6 +353,18 @@ if(WIN32)
     endif()
 
     install(TARGETS TrenchBroom RUNTIME DESTINATION . COMPONENT TrenchBroom)
+
+    # Ship the MSVC C++ runtime next to SourceBroom.exe so the extracted release starts on
+    # PCs without the Visual C++ Redistributable. windeployqt runs with
+    # --no-compiler-runtime and GET_RUNTIME_DEPENDENCIES below skips System32, so nothing
+    # else bundles it. The UCRT is part of every supported Windows version.
+    if(COMPILER_IS_MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT TrenchBroom)
+        set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
+        include(InstallRequiredSystemLibraries)
+    endif()
+
     install(CODE [[
         # The regexes are a workaround for https://gitlab.kitware.com/cmake/cmake/-/issues/22431
         file(GET_RUNTIME_DEPENDENCIES
