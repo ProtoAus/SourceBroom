@@ -10,12 +10,15 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryFile>
 
 #include "ui/QPathUtils.h"
 #include "ui/SourceBuild.h"
 
+#include <chrono>
 #include <filesystem>
+#include <thread>
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #include <unistd.h>
@@ -41,6 +44,29 @@ bool syncToDisk(QFile& file)
   return handle != INVALID_HANDLE_VALUE && FlushFileBuffers(handle);
 #else
   return true;
+#endif
+}
+
+// Antivirus scanners and indexers briefly open newly written files without delete
+// sharing, and Windows then refuses to replace them. Retry for about a second.
+void replaceFile(
+  const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& ec)
+{
+#ifdef Q_OS_WIN
+  for (auto attempt = 0; attempt < 10; ++attempt)
+  {
+    ec.clear();
+    std::filesystem::rename(from, to, ec);
+    if (
+      !ec
+      || (ec.value() != ERROR_SHARING_VIOLATION && ec.value() != ERROR_ACCESS_DENIED))
+    {
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+  }
+#else
+  std::filesystem::rename(from, to, ec);
 #endif
 }
 } // namespace
@@ -162,25 +188,31 @@ bool publishSourceBuildBsp(
   // Write into our own exclusive sibling, never a user leaf; the link or rename below is
   // the only step that touches the destination name. (Saving over the sibling with
   // QSaveFile could not commit on Windows.)
-  auto sibling = QTemporaryFile{parent + "/.sourcebroom-bsp-XXXXXX"};
-  if (!sibling.open())
+  auto temporary = QString{};
   {
-    return reject("Cannot create private output sibling");
-  }
-  while (!input.atEnd())
-  {
-    const auto bytes = input.read(1024 * 1024);
-    if (bytes.isEmpty() || sibling.write(bytes) != bytes.size())
+    auto sibling = QTemporaryFile{parent + "/.sourcebroom-bsp-XXXXXX"};
+    if (!sibling.open())
     {
-      return reject("Cannot copy complete BSP; old output kept");
+      return reject("Cannot create private output sibling");
     }
+    while (!input.atEnd())
+    {
+      const auto bytes = input.read(1024 * 1024);
+      if (bytes.isEmpty() || sibling.write(bytes) != bytes.size())
+      {
+        return reject("Cannot copy complete BSP; old output kept");
+      }
+    }
+    if (input.error() != QFile::NoError || !sibling.flush() || !syncToDisk(sibling))
+    {
+      return reject("Cannot flush compiled BSP; old output kept");
+    }
+    // Windows cannot rename a file that is still open, so the QTemporaryFile is closed
+    // and destroyed here; the guard below removes the sibling name instead.
+    temporary = sibling.fileName();
+    sibling.setAutoRemove(false);
   }
-  if (input.error() != QFile::NoError || !sibling.flush() || !syncToDisk(sibling))
-  {
-    return reject("Cannot flush compiled BSP; old output kept");
-  }
-  const auto temporary = sibling.fileName();
-  sibling.close();
+  const auto removeSibling = qScopeGuard([&] { QFile::remove(temporary); });
   if (!unchanged())
   {
     return reject("Compiled destination changed during copy; refusing replacement");
@@ -188,7 +220,7 @@ bool publishSourceBuildBsp(
   auto ec = std::error_code{};
   if (existed)
   {
-    std::filesystem::rename(pathFromQString(temporary), pathFromQString(destination), ec);
+    replaceFile(pathFromQString(temporary), pathFromQString(destination), ec);
   }
   else
   {
@@ -202,7 +234,7 @@ bool publishSourceBuildBsp(
       "Could not publish BSP (" + QString::fromLocal8Bit(ec.message())
       + "); validated staging was retained");
   }
-  return true; // Only the private sibling name is removed; final link stays.
+  return true; // Only the private sibling name is removed; the final name stays.
 }
 
 QString sourceBuildMapName(const QString& savedVmf)

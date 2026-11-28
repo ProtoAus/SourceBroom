@@ -329,7 +329,9 @@ TEST_CASE("Source build BSP publication streams binary data and guards existing 
   auto identity = QByteArray{};
   REQUIRE(sourceBuildOutputSnapshot(target, digest, identity));
   writeFile(source, "new compiled bytes");
-  REQUIRE(publishSourceBuildBsp(source, target, digest, identity, true, error));
+  const auto replaced = publishSourceBuildBsp(source, target, digest, identity, true, error);
+  CAPTURE(error);
+  REQUIRE(replaced);
   CHECK(readFile(target) == "new compiled bytes");
   REQUIRE(sourceBuildOutputSnapshot(target, digest, identity));
   writeFile(target, "external replacement");
@@ -627,6 +629,7 @@ TEST_CASE("SourceBuild")
       settings.approvedOutputs = {approval};
       REQUIRE(build.start(original, settings, false));
       REQUIRE(finished.wait(10000));
+      CAPTURE(output.right(600));
       CHECK(finished[2][0].toBool());
       CHECK(finished[2][1].toString() == bsp);
       CHECK(build.retainedBuildDirectory() != stage);
