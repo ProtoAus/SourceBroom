@@ -30,6 +30,14 @@ no SourceBroom tag reports `0.0.0`. Only versioned packaged builds offer updates
    git push origin v0.2.0
    ```
 
+   If no **CI** run appears for a push or tag (GitHub keeps Actions on a fork in a
+   "disabled for forks" state until the owner enables them on the repository's
+   Actions tab), start it by hand for that ref:
+
+   ```sh
+   gh workflow run ci.yml -R ProtoAus/SourceBroom --ref v0.2.0
+   ```
+
 4. CI builds both platforms again from the tag. When both pass, the **Draft release**
    job creates a draft GitHub release titled "SourceBroom 0.2.0 (alpha)" with:
    - `SourceBroom-Win64-AMD64-v0.2.0-alpha.zip`: the Windows folder (SourceBroom.exe,

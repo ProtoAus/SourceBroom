@@ -15,7 +15,16 @@ fixed a stale `convertToString` expectation), version derivation in a scratch
 repository, and the Linux replace-and-restart script with `unzip`, `bsdtar` and
 `python3` extraction. **Not yet verified:** a clean Windows PC start, and a real
 self-update, which first becomes possible with the release after the first published
-one. The first CI run on the fork is the first Windows build since 17 Nov.
+one.
+
+The first CI runs on the fork (the first Windows build since 17 Nov, and the first
+GCC 13/Qt 6.10 and stdlib-hardened builds of the Linux-era work) found and fixed:
+selecting a face whose stored texture axes project inside the face plane made the UV
+view dereference a failed matrix inversion (undefined behaviour; now projects along
+the normal); BSP publication could not commit on Windows, so Build never delivered
+the map there; and Linux-written tests assumed text-mode files, an 8.3-free TEMP,
+libstdc++ number parsing and null-pointer formatting. The AppImage no longer carries
+a duplicate ~60 MB staging copy.
 
 ## Make Structural, Snap Vertices and surf-ramp seams — 2026-11-25
 
