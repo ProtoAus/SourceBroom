@@ -45,7 +45,9 @@
 #include "vm/vec.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -632,6 +634,38 @@ TEST_CASE("BrushFace")
     CHECK(face.projectedArea(vm::axis::x) == vm::approx{expectedSize});
     CHECK(face.projectedArea(vm::axis::y) == vm::approx{expectedSize});
     CHECK(face.projectedArea(vm::axis::z) == vm::approx{0.0});
+  }
+
+  SECTION("projectToBoundaryMatrix")
+  {
+    // Source maps may store texture axes whose projection direction (u x v) lies inside
+    // the face plane, which Hammer accepts; the second pair projects along Z onto an
+    // X-facing face. The UV view projects every selected face this way.
+    const auto axisPairs = std::vector<std::pair<vm::vec3d, vm::vec3d>>{
+      {vm::vec3d{0, 1, 0}, vm::vec3d{0, 0, -1}},
+      {vm::vec3d{1, 0, 0}, vm::vec3d{0, -1, 0}},
+    };
+
+    for (const auto& [uAxis, vAxis] : axisPairs)
+    {
+      CAPTURE(uAxis, vAxis);
+
+      const auto face = BrushFace::createFromValve(
+                          vm::vec3d{64, 0, 0},
+                          vm::vec3d{64, 0, 64},
+                          vm::vec3d{64, 64, 0},
+                          "material",
+                          UvAttributes{},
+                          SurfaceAttributes{},
+                          uAxis,
+                          vAxis,
+                          MapFormat::Valve)
+                        | kdl::value();
+      REQUIRE(std::abs(face.boundary().normal.x()) == vm::approx{1.0});
+
+      const auto projected = face.projectToBoundaryMatrix() * vm::vec3d{100, 20, 30};
+      CHECK(face.boundary().point_distance(projected) == vm::approx{0.0});
+    }
   }
 
   SECTION("bounds")

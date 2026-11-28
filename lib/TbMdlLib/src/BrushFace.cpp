@@ -868,8 +868,17 @@ Result<void> BrushFace::updatePointsFromVertices()
 
 vm::mat4x4d BrushFace::projectToBoundaryMatrix() const
 {
-  const auto texZAxis =
+  auto texZAxis =
     m_uvCoordSystem.fromMatrix(vm::vec2f{0, 0}, vm::vec2f{1, 1}) * vm::vec3d{0, 0, 1};
+  // Source faces may store texture axes whose projection direction lies inside the face
+  // plane (Hammer accepts them). Nothing can be projected along such a direction, and
+  // plane_projection_matrix would dereference a failed inversion, so project along the
+  // face normal instead.
+  if (vm::is_zero(
+        vm::dot(texZAxis, m_boundary.normal), vm::constants<double>::almost_zero()))
+  {
+    texZAxis = m_boundary.normal;
+  }
   const auto worldToPlaneMatrix =
     vm::plane_projection_matrix(m_boundary.distance, m_boundary.normal, texZAxis);
   const auto planeToWorldMatrix = vm::invert(worldToPlaneMatrix);
