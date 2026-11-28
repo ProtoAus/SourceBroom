@@ -14,34 +14,41 @@ macro(ADD_TARGET_PROPERTY TARGET PROPERTY VALUE)
     endif()
 endmacro(ADD_TARGET_PROPERTY)
 
-macro(GET_APP_VERSION_STR VERSION_YEAR VERSION_NUMBER VERSION_RC VERSION_STR)
+# SourceBroom releases use semantic version tags ("v0.1.0", "v0.2.0-RC1"), separate from
+# upstream TrenchBroom's "v2026.1"-style tags that are also present in this repository.
+macro(GET_APP_VERSION_STR VERSION_MAJOR VERSION_MINOR VERSION_PATCH VERSION_RC VERSION_STR)
   if(NOT "${${VERSION_RC}}" STREQUAL "")
-    set(${VERSION_STR} "${${VERSION_YEAR}}.${${VERSION_NUMBER}}-RC${${VERSION_RC}}")
+    set(${VERSION_STR} "${${VERSION_MAJOR}}.${${VERSION_MINOR}}.${${VERSION_PATCH}}-RC${${VERSION_RC}}")
   else()
-  set(${VERSION_STR} "${${VERSION_YEAR}}.${${VERSION_NUMBER}}")
+    set(${VERSION_STR} "${${VERSION_MAJOR}}.${${VERSION_MINOR}}.${${VERSION_PATCH}}")
   endif()
 endmacro(GET_APP_VERSION_STR)
 
-macro(GET_APP_VERSION GIT_DESCRIBE VERSION_YEAR VERSION_NUMBER VERSION_RC)
-    STRING(REGEX MATCH "v([0-9][0-9][0-9][0-9])[.]([0-9]+)(-RC([0-9]+))?" GIT_DESCRIBE_MATCH "${${GIT_DESCRIBE}}")
+macro(GET_APP_VERSION GIT_DESCRIBE VERSION_MAJOR VERSION_MINOR VERSION_PATCH VERSION_RC)
+    STRING(REGEX MATCH "^v([0-9]+)[.]([0-9]+)[.]([0-9]+)(-RC([0-9]+))?" GIT_DESCRIBE_MATCH "${${GIT_DESCRIBE}}")
 
     if(GIT_DESCRIBE_MATCH)
-        set(${VERSION_YEAR} ${CMAKE_MATCH_1})
-        set(${VERSION_NUMBER} ${CMAKE_MATCH_2})
-        if(CMAKE_MATCH_COUNT GREATER 2)
-          set(${VERSION_RC} ${CMAKE_MATCH_4})
-        endif()
+        set(${VERSION_MAJOR} ${CMAKE_MATCH_1})
+        set(${VERSION_MINOR} ${CMAKE_MATCH_2})
+        set(${VERSION_PATCH} ${CMAKE_MATCH_3})
+        set(${VERSION_RC} "${CMAKE_MATCH_5}")
     else()
-        # GIT_DESCRIBE is not a release tag following the "v0000.0" format.
-        set(${VERSION_YEAR} "0")
-        set(${VERSION_NUMBER} "0")
+        # GIT_DESCRIBE is not a SourceBroom release tag following the "v0.0.0" format.
+        set(${VERSION_MAJOR} "0")
+        set(${VERSION_MINOR} "0")
+        set(${VERSION_PATCH} "0")
+        set(${VERSION_RC} "")
     endif()
 endmacro(GET_APP_VERSION)
 
 macro(GET_GIT_DESCRIBE GIT SOURCE_DIR GIT_DESCRIBE)
     # When building tags, GitHub Actions checks them out as lightweight tags even if the original tag was annotated.
     # Pass --tags to enable git describe to match non-annotated tags.
-    execute_process(COMMAND ${GIT} describe --dirty --tags WORKING_DIRECTORY ${SOURCE_DIR} OUTPUT_VARIABLE ${GIT_DESCRIBE} OUTPUT_STRIP_TRAILING_WHITESPACE)
+    # Only SourceBroom's semantic release tags count; upstream TrenchBroom's "v2026.1" tags
+    # must never become a SourceBroom version, even after merging upstream history.
+    # Upstream's pre-2019 "v0.0.0-test", "v2.0.x" and "v2.1.x" tags also look semantic;
+    # SourceBroom cannot reuse those tag names, so they are excluded too.
+    execute_process(COMMAND ${GIT} describe --dirty --tags --match "v[0-9]*.[0-9]*.[0-9]*" --exclude "v0.0.0-*" --exclude "v2.0.*" --exclude "v2.1.*" WORKING_DIRECTORY ${SOURCE_DIR} OUTPUT_VARIABLE ${GIT_DESCRIBE} OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(${GIT_DESCRIBE})
         message(STATUS "Using version description \"${${GIT_DESCRIBE}}\" from git describe")
     endif()
