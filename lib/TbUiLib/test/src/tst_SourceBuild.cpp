@@ -319,7 +319,9 @@ TEST_CASE("Source build BSP publication streams binary data and guards existing 
   const auto bytes = QByteArray("VBSP\0new-data", 13) + QByteArray(2 * 1024 * 1024, 'x');
   writeFile(source, bytes);
   auto error = QString{};
-  REQUIRE(publishSourceBuildBsp(source, target, {}, {}, false, error));
+  const auto published = publishSourceBuildBsp(source, target, {}, {}, false, error);
+  CAPTURE(error);
+  REQUIRE(published);
   CHECK(readFile(target) == bytes);
   CHECK(readFile(source) == bytes);
   CHECK_FALSE(publishSourceBuildBsp(source, target, {}, {}, false, error));
@@ -718,6 +720,13 @@ TEST_CASE("SourceBuild")
     auto build = SourceBuild{};
     auto finished = QSignalSpy{&build, &SourceBuild::finished};
     auto conflicted = false;
+    auto errors = QString{};
+    QObject::connect(&build, &SourceBuild::output, [&](const QString& text) {
+      if (text.startsWith("ERROR: "))
+      {
+        errors += text;
+      }
+    });
     QObject::connect(&build, &SourceBuild::output, [&](const QString& text) {
       if (conflict && !conflicted && text.startsWith("Running: "))
       {
@@ -727,6 +736,7 @@ TEST_CASE("SourceBuild")
     });
     REQUIRE(build.start(vmf, settings, false));
     REQUIRE(finished.wait(10000));
+    CAPTURE(errors);
     CHECK(finished[0][0].toBool() == !conflict);
     const auto staged = build.retainedBuildDirectory() + "/testmap.bsp";
     CHECK(SourceBuild::isSourceBsp(staged));

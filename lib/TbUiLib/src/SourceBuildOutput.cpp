@@ -102,11 +102,13 @@ bool publishSourceBuildBsp(
     return false;
   };
   const auto parent = QFileInfo{destination}.absolutePath();
-  if (
-    !QDir::isAbsolutePath(destination) || !QDir{}.mkpath(parent)
-    || sourceBuildResolvedOutput(destination) != destination)
+  if (!QDir::isAbsolutePath(destination) || !QDir{}.mkpath(parent))
   {
     return reject("Cannot prepare compiled output directory");
+  }
+  if (const auto resolved = sourceBuildResolvedOutput(destination); resolved != destination)
+  {
+    return reject("Compiled output path resolves elsewhere (" + resolved + ")");
   }
   auto lock = QLockFile{destination + ".sourcebroom-publish.lock"};
   if (!lock.tryLock(0))
@@ -185,7 +187,9 @@ bool publishSourceBuildBsp(
   }
   if (ec)
   {
-    return reject("Could not publish BSP; validated staging was retained");
+    return reject(
+      "Could not publish BSP (" + QString::fromLocal8Bit(ec.message())
+      + "); validated staging was retained");
   }
   return true; // Only the private sibling name is removed; final link stays.
 }
