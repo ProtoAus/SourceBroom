@@ -44,7 +44,8 @@ struct PackFixture
         / ("sourcebroom-pack-" + std::to_string(stamp) + "-" + std::to_string(i));
       if (disk::create_directory(candidate))
       {
-        base = std::move(candidate);
+        // The planner refuses aliased roots; TEMP may be an 8.3 short path on Windows.
+        base = disk::canonical(candidate);
         break;
       }
     }

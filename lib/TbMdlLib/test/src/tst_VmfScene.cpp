@@ -5130,8 +5130,7 @@ TEST_CASE("VmfScene numeric fields keep classic stream parsing", "[vmf][SourcePl
       std::string{" (0 0 0)\t(0 64 0) (0 0 640E-1) "},
       std::string{"(0 0 0) (0 64 0) (0 0 64.000000000000000000000001)"},
       std::string{"(+0 0 0) (0 +64 0) (0 0 64)"},
-      std::string{"(0 0 0) (0 64 0) (0 0 6400e-2)"},
-      std::string{"(0 0 1e-400) (0 64 0) (0 0 64)"});
+      std::string{"(0 0 0) (0 64 0) (0 0 6400e-2)"});
     CAPTURE(plane);
     CHECK(brush(VmfScene::read(withPlane(plane), bounds).world()).brush() == expected);
 
@@ -5148,13 +5147,32 @@ TEST_CASE("VmfScene numeric fields keep classic stream parsing", "[vmf][SourcePl
       std::pair{std::string{"(0 0 0) (0 64 0) (0 0 1e400)"}, "invalid finite number"},
       std::pair{std::string{"(0 0 0) (0 64 0) (0 0 inf)"}, "invalid finite number"},
       std::pair{std::string{"(0 0 0) (0 64 0) (0 0 -)"}, "invalid finite number"},
-      std::pair{std::string{"(0 0 0) (0 64 0) (0 0 0x40)"}, "invalid numeric tuple"},
       std::pair{std::string{"(0 0 0) (0 64 0) (0 0 64.0.0)"}, "invalid numeric tuple"},
       std::pair{std::string{"(0 0 0) (0 64 0) (0 0 64) x"}, "trailing numeric data"});
     CAPTURE(plane);
     CHECK_THROWS_WITH(
       VmfScene::read(withPlane(plane), bounds),
       Catch::Matchers::ContainsSubstring(reason));
+  }
+
+  SECTION("underflow and hexadecimal spellings follow the platform's classic stream")
+  {
+    // The fast parser leaves these to the C++ library's stream parser, whose handling is
+    // library-defined: libstdc++ reads an underflowing literal as zero and stops before
+    // "x", while MSVC's library refuses the underflow and reads a hexadecimal float.
+    const auto underflow = withPlane("(0 0 1e-400) (0 64 0) (0 0 64)");
+    const auto hexadecimal = withPlane("(0 0 0) (0 64 0) (0 0 0x40)");
+#if defined(_MSC_VER)
+    CHECK_THROWS_WITH(
+      VmfScene::read(underflow, bounds),
+      Catch::Matchers::ContainsSubstring("invalid finite number"));
+    CHECK_NOTHROW(VmfScene::read(hexadecimal, bounds));
+#else
+    CHECK(brush(VmfScene::read(underflow, bounds).world()).brush() == expected);
+    CHECK_THROWS_WITH(
+      VmfScene::read(hexadecimal, bounds),
+      Catch::Matchers::ContainsSubstring("invalid numeric tuple"));
+#endif
   }
 }
 } // namespace tb::mdl
