@@ -32,6 +32,10 @@
 #include "mdl/TestUtils.h"
 #include "mdl/WorldNode.h"
 
+#include <sstream>
+#include <string>
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::mdl
@@ -79,7 +83,12 @@ TEST_CASE("convertToString")
   groupNode->addChildren({entityNode, brushNode, patchNode});
   worldNode.defaultLayer()->addChild(groupNode);
 
-  CHECK(convertToString(worldNode) == R"(WorldNode{
+  // BrushFace prints its displacement shared_ptr as an address, and how a null address
+  // prints is up to the standard library ("0" with libstdc++, zero-padded with MSVC).
+  auto nullAddress = std::ostringstream{};
+  nullAddress << static_cast<const void*>(nullptr);
+
+  auto expected = std::string{R"(WorldNode{
   m_entityPropertyConfig: EntityPropertyConfig{defaultModelScaleExpression: nullopt, setDefaultProperties: 0, updateAnglePropertyAfterTransform: 1},
   m_mapFormat: Quake3,
   m_entity: Entity{m_properties: [EntityProperty{m_key: classname, m_value: worldspawn}], m_protectedProperties: [], m_sourceConnections: []},
@@ -97,7 +106,7 @@ TEST_CASE("convertToString")
               m_children: [],
             },
             BrushNode{
-              m_brush: Brush{m_faces: [BrushFace{m_points: [-32 -32 -32, -32 -31 -32, -32 -32 -31], m_boundary: { normal: (-1 0 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 3, m_uAxis: 0 1 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [-32 -32 -32, -32 -32 -31, -31 -32 -32], m_boundary: { normal: (0 -1 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 5, m_uAxis: 1 0 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [-32 -32 -32, -31 -32 -32, -32 -31 -32], m_boundary: { normal: (0 0 -1), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 1, m_uAxis: 1 0 0, m_vAxis: 0 -1 0, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 32 33 32, 33 32 32], m_boundary: { normal: (0 0 1), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 0, m_uAxis: 1 0 0, m_vAxis: 0 -1 0, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 33 32 32, 32 32 33], m_boundary: { normal: (0 1 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 4, m_uAxis: 1 0 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 32 32 33, 32 33 32], m_boundary: { normal: (1 0 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 2, m_uAxis: 0 1 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: 0, m_sourceLightmapScale: nullopt}]},
+              m_brush: Brush{m_faces: [BrushFace{m_points: [-32 -32 -32, -32 -31 -32, -32 -32 -31], m_boundary: { normal: (-1 0 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 3, m_uAxis: 0 1 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [-32 -32 -32, -32 -32 -31, -31 -32 -32], m_boundary: { normal: (0 -1 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 5, m_uAxis: 1 0 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [-32 -32 -32, -31 -32 -32, -32 -31 -32], m_boundary: { normal: (0 0 -1), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 1, m_uAxis: 1 0 0, m_vAxis: 0 -1 0, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 32 33 32, 33 32 32], m_boundary: { normal: (0 0 1), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 0, m_uAxis: 1 0 0, m_vAxis: 0 -1 0, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 33 32 32, 32 32 33], m_boundary: { normal: (0 1 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 4, m_uAxis: 1 0 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}, BrushFace{m_points: [32 32 32, 32 32 33, 32 33 32], m_boundary: { normal: (1 0 0), distance: 32 }, m_materialName: material, m_surfaceAttributes: SurfaceAttributes{contents: nullopt, flags: nullopt, value: nullopt, color: nullopt}, m_materialReference: AssetReference<T>{m_asset: null}, m_uvCoordSystem: UvCoordSystem{m_system: ParaxialUvCoordSystem{m_index: 2, m_uAxis: 0 1 0, m_vAxis: 0 0 -1, m_uvAttributes: UvAttributes{offset: 0 0, scale: 1 1, rotation: 0}}}, m_preservePlanePrecision: 0, m_sourceDisplacement: NULL_ADDRESS, m_sourceLightmapScale: nullopt}]},
               m_linkId: brush_link_id,
               m_children: [],
             },
@@ -111,7 +120,14 @@ TEST_CASE("convertToString")
       ],
     }
   ],
-})");
+})"};
+  for (auto pos = expected.find("NULL_ADDRESS"); pos != std::string::npos;
+       pos = expected.find("NULL_ADDRESS", pos))
+  {
+    expected.replace(pos, std::string_view{"NULL_ADDRESS"}.size(), nullAddress.str());
+  }
+
+  CHECK(convertToString(worldNode) == expected);
 }
 
 } // namespace tb::mdl
