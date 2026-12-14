@@ -29,6 +29,7 @@
 #include "mdl/Entity.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionTestUtils.h"
+#include "mdl/EntityNode.h"
 #include "mdl/EntityPropertiesVariableStore.h"
 #include "mdl/FgdParser.h"
 #include "mdl/LoadEntityDefinitions.h"
@@ -84,6 +85,63 @@ TEST_CASE("FgdParser keeps properties named like flags and nested helper argumen
   CHECK(readOnly->readOnly);
   CHECK(readOnly->shortDescription == "Read only");
   CHECK(getPropertyDefinition(entity, "radius"));
+}
+
+TEST_CASE(
+  "loadEntityDefinitions applies Source player hulls and a missing spotlight icon")
+{
+  auto env = fs::TestEnvironment{};
+  env.createFile("preview.fgd", R"(
+    @PointClass size(-16 -16 0, 16 16 72) = info_player_start []
+    @PointClass = info_player_deathmatch []
+    @PointClass studio("models/test.mdl") = info_teleport_destination []
+    @PointClass = info_target []
+    @PointClass lightprop("models/helper.mdl") = light_spot []
+  )");
+  auto status = TestParserStatus{};
+  for (const auto source : {false, true})
+  {
+    const auto definitions =
+      loadEntityDefinitions(env.dir() / "preview.fgd", RgbaF{1, 1, 1, 1}, status, source)
+      | kdl::value();
+    REQUIRE(definitions.size() == 5);
+    for (const auto& definition : definitions)
+    {
+      REQUIRE(definition.pointEntityDefinition);
+      auto entity = Entity{{{"classname", definition.name}, {"origin", "20 40 60"}}};
+      entity.setDefinition(&definition);
+      auto node = EntityNode{std::move(entity)};
+      if (definition.name == "light_spot")
+      {
+        const auto spec = node.entity().modelSpecification() | kdl::value();
+        CHECK(spec.path == (source ? "editor/light.vmt" : ""));
+      }
+      else if (source && definition.name != "info_target")
+      {
+        CHECK(node.logicalBounds() == vm::bbox3d{{4, 24, 60}, {36, 56, 122}});
+      }
+      else if (definition.name == "info_player_start")
+      {
+        CHECK(node.logicalBounds() == vm::bbox3d{{4, 24, 60}, {36, 56, 132}});
+      }
+      else
+      {
+        CHECK(node.logicalBounds() == vm::bbox3d{{12, 32, 52}, {28, 48, 68}});
+      }
+    }
+  }
+
+  env.createFile("inherited.fgd", R"(
+    @BaseClass iconsprite("editor/custom.vmt") = CustomIcon []
+    @PointClass base(CustomIcon) = light_spot []
+  )");
+  const auto definitions =
+    loadEntityDefinitions(env.dir() / "inherited.fgd", RgbaF{1, 1, 1, 1}, status, true)
+    | kdl::value();
+  REQUIRE(definitions.size() == 1);
+  REQUIRE(definitions.front().pointEntityDefinition);
+  const auto& model = definitions.front().pointEntityDefinition->modelDefinition;
+  CHECK((model.defaultModelSpecification() | kdl::value()).path == "editor/custom.vmt");
 }
 
 TEST_CASE("FgdParser accepts shipped game FGD syntax variants")
@@ -605,6 +663,35 @@ TEST_CASE("FgdParser")
       REQUIRE(found != definitions.end());
       return *found;
     };
+    for (const auto* name :
+         {"info_player_start", "info_player_deathmatch", "info_teleport_destination"})
+    {
+      CAPTURE(name);
+      const auto& spawn = findDefinition(name);
+      REQUIRE(spawn.pointEntityDefinition);
+      CHECK(
+        spawn.pointEntityDefinition->bounds == vm::bbox3d{{-16, -16, 0}, {16, 16, 62}});
+    }
+    const auto defaultValue = [&](const std::string& name, const std::string& key) {
+      CAPTURE(name, key);
+      const auto* property = getKeyValuePropertyDefinition(findDefinition(name), key);
+      REQUIRE(property);
+      CHECK_FALSE(property->readOnly);
+      return PropertyDefinition::defaultValue(*property);
+    };
+    for (const auto* name : {"light", "light_spot"})
+    {
+      CHECK(defaultValue(name, "_light") == "255 255 255 300");
+      CHECK(defaultValue(name, "style") == "0");
+      CHECK(defaultValue(name, "_fifty_percent_distance") == "0");
+      CHECK(defaultValue(name, "_zero_percent_distance") == "0");
+      CHECK(getPropertyDefinition(findDefinition(name), "TurnOn"));
+    }
+    CHECK(defaultValue("light_spot", "pitch") == "-90");
+    CHECK(defaultValue("light_spot", "_inner_cone") == "30");
+    CHECK(defaultValue("light_spot", "_cone") == "45");
+    CHECK(defaultValue("light_environment", "_light") == "255 250 235 500");
+    CHECK(defaultValue("light_environment", "_ambient") == "180 200 255 200");
     const auto& relay = findDefinition("logic_relay");
     const auto* event = getPropertyDefinition(relay, "OnTrigger");
     const auto* input = getPropertyDefinition(relay, "Trigger");

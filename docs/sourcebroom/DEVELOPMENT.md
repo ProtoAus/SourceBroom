@@ -1,5 +1,34 @@
 # SourceBroom development
 
+## Surf authoring: entity previews and ramp materials — 2026-12-14
+
+- Source-only definition loading applies −16 −16 0 to 16 16 62 hulls to
+  `info_player_start`, `info_player_deathmatch` and `info_teleport_destination`.
+  The thumbnail yaw is not part of entity transforms. Sprite-only light tints
+  use per-draw uniforms, not modifications to shared materials; the sun uses the
+  original midtones and a dark ambient rim without the editor brightness boost.
+  Both teleport materials request additive blending; only meshes confined to the
+  local floor receive it. The MDL material cache separates floor and figure even
+  when they reference the same material.
+- Native inspectors initially show stored values and common editable FGD hints.
+  Focus changes don't author missing defaults. The surf preset is explicit,
+  single-entity, case-insensitive for existing keys, missing-only and undoable.
+  Output editing still uses the native ordered-connections path when shown.
+- Straight sections coalesce before sampling and rounding. `SurfRampTexture`
+  dresses a detached candidate, matches side materials by profile edges, and
+  samples both ends of the seed edge and advances in the signed texel direction
+  from its adjoining face. Quads propagate both actual exit UVs; triangle pairs
+  share the diagonal. Existing-strip traversal fixes the first selected face and
+  walks both directions using complete shared edges and opposite entry/exit. It
+  edits selected faces via a single non-collatable native command. No private
+  map, dependency manifest or external material is shipped by these changes.
+- Linux Release: rebuilt TrenchBroom and model, app, render and UI test targets.
+  268 focused offscreen CTest cases passed; the separate XCB OpenGL alpha test
+  passed 3,864 assertions including sun midtones/rim, additive black and state restoration.
+  Reopened synthetic banked and planar strips were checked at shared vertices,
+  not just by comparing serialized text. Still manual: installed model/artwork
+  appearance, compilation, runtime asset mounts and in-game movement.
+
 ## Native Make Structural, native Snap Vertices, ramp seam sampling — 2026-11-25
 
 - **Unwrap (Make Structural / reparent to world):** `VmfScene::validateReparentImpl`

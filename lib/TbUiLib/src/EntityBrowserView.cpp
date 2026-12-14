@@ -41,7 +41,9 @@
 #include "mdl/EntityModel.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
 #include "mdl/SourceEntityCategory.h"
+#include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
 #include "render/Transformation.h"
 #include "ui/MapDocument.h"
@@ -63,6 +65,31 @@
 
 namespace tb::ui
 {
+
+vm::quatf entityBrowserModelRotation(
+  const mdl::MapFormat format,
+  const std::string_view classname,
+  const mdl::Orientation orientation,
+  const vm::quatf& rotation)
+{
+  if (format == mdl::MapFormat::SourceVMF)
+  {
+    if (
+      kdl::ci::str_is_equal(classname, "info_player_start")
+      || kdl::ci::str_is_equal(classname, "info_player_deathmatch"))
+    {
+      return rotation * vm::quatf{vm::vec3f{0, 0, 1}, vm::to_radians(90.0f)};
+    }
+    if (
+      orientation == mdl::Orientation::ViewPlaneParallel
+      && kdl::ci::str_is_equal(classname, "light_environment"))
+    {
+      // The billboard shader ignores rotation. Fit the anchored icon as drawn.
+      return vm::quatf{1.0f, vm::vec3f::zero()};
+    }
+  }
+  return rotation;
+}
 
 EntityBrowserView::EntityBrowserView(
   AppController& appController, QScrollBar* scrollBar, MapDocument& document)
@@ -344,7 +371,9 @@ void EntityBrowserView::addEntityToLayout(
       const auto scalingMatrix = vm::scaling_matrix(modelScale);
       const auto center = bounds.center();
       const auto scaledCenter = scalingMatrix * center;
-      transform = vm::translation_matrix(scaledCenter) * vm::rotation_matrix(m_rotation)
+      const auto rotation = entityBrowserModelRotation(
+        map.worldNode().mapFormat(), definition.name, modelOrientation, m_rotation);
+      transform = vm::translation_matrix(scaledCenter) * vm::rotation_matrix(rotation)
                   * scalingMatrix * vm::translation_matrix(-center);
     }
     else

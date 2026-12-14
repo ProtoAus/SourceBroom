@@ -2,6 +2,26 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
+## What's new in 0.2.0
+
+- **Pinstripe surf ramps.** Position a texture on the starting ramp, then turn on
+  **Pinstripe — follow the bend** in the Surf Ramp Builder. For an existing ramp,
+  select the face whose alignment you want to keep first, add the rest of one
+  continuous strip, then choose **Pinstripe selected faces** in the material
+  browser. Tight turns can stretch the pattern. See the
+  [ramp guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.0/docs/sourcebroom/SURF_RAMP_BUILDER.md).
+- **Cleaner ramp geometry.** The builder keeps each side's material by default,
+  uses nodraw on hidden joins and combines consecutive straight sections.
+- **Light previews.** Light sprites show their RGB colour. The sun is centred in
+  its box, with the ambient colour on its shaded rim.
+- **Player helpers.** Player starts, deathmatch starts and teleport destinations
+  show a 32 × 32 × 62 surf standing hull. Player thumbnails face the same way,
+  and the teleport floor ring blends without making the player transparent.
+- **Simpler entity inspector.** Common light settings are easier to find. Fill
+  missing surf light settings from the defaults menu without overwriting existing
+  values. **Show default properties** and **Show Source Outputs** are off by
+  default for Source maps; existing properties and connections are preserved.
+
 ## Download
 
 | System | Download |

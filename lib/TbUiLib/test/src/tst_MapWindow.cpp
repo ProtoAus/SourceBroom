@@ -2659,6 +2659,57 @@ void main() {
         resource->dropSync(gl);
       }
     }
+    if (config.name == gl::Shaders::EntityModelShader.name)
+    {
+      // A black texel should carry the ambient rim on a sun sprite, but contribute
+      // nothing on the additive teleport hologram. Non-lights must not inherit RGB.
+      const auto draw = [&](const uint8_t shade, const bool additive) {
+        auto pixels = gl::TextureBuffer{4};
+        const auto rgba = std::array<uint8_t, 4>{shade, shade, shade, 255};
+        std::copy(rgba.begin(), rgba.end(), pixels.data());
+        auto texture = gl::Texture{
+          1, 1, RgbaF{}, GL_RGBA, gl::NoEmbeddedDefaults{}, std::move(pixels)};
+        texture.setAlphaDomain(img::ImageAlphaDomain::Graduated);
+        auto resource = gl::createTextureResource(std::move(texture));
+        resource->uploadSync(gl);
+        auto material = gl::Material{"helper", resource};
+        material.setRelativePath("helper.vmt");
+        if (additive)
+        {
+          material.setBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        }
+        gl::setAlphaFuncUniforms(shader, &material);
+        gl.clearColor(0, 0, 1, 1);
+        gl.clear(GL_COLOR_BUFFER_BIT);
+        gl.enable(GL_BLEND);
+        gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        material.activate(gl, GL_NEAREST, GL_NEAREST);
+        gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        auto pixel = std::array<uint8_t, 4>{};
+        functions->glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        material.deactivate(gl);
+        resource->dropSync(gl);
+        return pixel;
+      };
+      shader.set("SourceLightColor", vm::vec4f{1, 0, 0, 1});
+      shader.set("SourceAmbientColor", vm::vec4f{0, 1, 0, 1});
+      CHECK(draw(255, false) == std::array<uint8_t, 4>{255, 0, 0, 255});
+      const auto rim = draw(0, false);
+      CHECK(rim[0] == 0);
+      CHECK(std::abs(int(rim[1]) - 56) <= 2);
+      CHECK(rim[2] == 0);
+      shader.set("Brightness", 1.4f); // Default editor exposure, not a sun tint.
+      const auto mid = draw(128, false);
+      CHECK(std::abs(int(mid[0]) - 128) <= 2);
+      CHECK(mid[1] == 0);
+      shader.set("SourceAmbientColor", vm::vec4f{0, 0, 0, 0});
+      CHECK(std::abs(int(draw(128, false)[0]) - 179) <= 2); // Other light sprites.
+      shader.set("Brightness", 1.0f);
+      shader.set("SourceLightColor", vm::vec4f{0, 0, 0, 0});
+      CHECK(draw(0, true) == std::array<uint8_t, 4>{0, 0, 255, 255});
+      CHECK(draw(0, false) == std::array<uint8_t, 4>{0, 0, 0, 255});
+      shader.set("SourceAmbientColor", vm::vec4f{0, 0, 0, 0});
+    }
     if (config.name == gl::Shaders::MaterialBrowserShader.name)
     {
       // Pending and failed tiles must remain visible even with no bound texture.

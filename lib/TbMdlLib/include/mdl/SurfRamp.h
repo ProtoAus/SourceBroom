@@ -39,6 +39,9 @@ struct SurfRampOptions
   double maxSegmentLength = 256.0;
   double maxAngle = 5.0;
   size_t maxBrushes = 512;
+  // Used when dressing the validated geometry for the native builder preview.
+  bool keepProfileMaterials = true;
+  bool pinstripe = false;
 };
 
 struct SurfRampGeometry
@@ -46,6 +49,7 @@ struct SurfRampGeometry
   std::vector<Brush> brushes;
   std::vector<std::vector<vm::vec3d>> stations;
   std::vector<vm::vec3d> tangents;
+  // Adjacent straight sections share the end of their coalesced run.
   std::vector<size_t> sectionEndStations;
 };
 
@@ -57,7 +61,7 @@ struct SurfRampGeometry
  * constant within each section (a circular arc or helix). Profiles are parallel
  * transported, with independent smoothstep bank about travel. Sections accumulate.
  * Station zero is copied exactly, including in integer mode; subsequent vertices
- * are rounded once. A section without yaw, pitch or bank is a single cell. A
+ * are rounded once. A run without yaw, pitch or bank is a single cell. A curved
  * section whose cells would contain a plane inside VBSP's axis-snap window is
  * resampled with up to 16 more cells. Unsafe folds, altered hull caps, overlap and
  * rounding damage refuse the entire result. No nodes, native IDs or document state

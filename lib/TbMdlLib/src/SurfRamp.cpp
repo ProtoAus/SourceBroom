@@ -298,6 +298,7 @@ Result<SurfRampGeometry> generateSurfRamp(
   }
   auto counts = std::vector<size_t>{};
   auto total = size_t{0};
+  auto previousStraight = false;
   for (const auto& section : sections)
   {
     if (
@@ -310,6 +311,12 @@ Result<SurfRampGeometry> generateSurfRamp(
     // add seams, and every seam is a place a Source player trace can snag.
     const auto straight =
       section.yaw == 0.0 && section.pitch == 0.0 && section.bank == 0.0;
+    if (straight && previousStraight)
+    {
+      counts.push_back(0); // Extend the preceding run before sampling or rounding.
+      continue;
+    }
+    previousStraight = straight;
     // Sum bounds rotation-vector magnitude; smoothstep bank's peak derivative is 1.5.
     const auto count = straight ? 1.0
                                 : std::ceil(
@@ -502,8 +509,17 @@ Result<SurfRampGeometry> generateSurfRamp(
 
   for (size_t sectionIndex = 0; sectionIndex < sections.size(); ++sectionIndex)
   {
-    const auto& section = sections[sectionIndex];
-    auto built = buildSection(section, counts[sectionIndex]);
+    auto section = sections[sectionIndex];
+    const auto first = sectionIndex;
+    while (sectionIndex + 1 < sections.size() && counts[sectionIndex + 1] == 0)
+    {
+      section.length += sections[++sectionIndex].length;
+    }
+    if (!finite(section.length))
+    {
+      return Error{"Surf ramp straight run overflows"};
+    }
+    auto built = buildSection(section, counts[first]);
     if (built.is_error())
     {
       return std::get<Error>(built.error());
@@ -513,12 +529,14 @@ Result<SurfRampGeometry> generateSurfRamp(
     // section starts from is fixed; resample the rest with more cells instead of
     // emitting planes the compiler would rotate out of their shared seams.
     const auto& incoming = geometry.stations.back();
-    if (vbspWouldSnap(cells.brushes, incoming))
+    // Straight runs have no angular samples to adjust.
+    const auto curved = section.yaw != 0 || section.pitch != 0 || section.bank != 0;
+    if (curved && vbspWouldSnap(cells.brushes, incoming))
     {
-      auto spare = options.maxBrushes - total;
+      const auto spare = options.maxBrushes - total;
       for (size_t extra = 1; extra <= maxAxisResamples && extra <= spare; ++extra)
       {
-        auto retry = buildSection(section, counts[sectionIndex] + extra);
+        auto retry = buildSection(section, counts[first] + extra);
         if (retry.is_success())
         {
           auto candidate = std::move(retry) | kdl::value();
@@ -544,7 +562,10 @@ Result<SurfRampGeometry> generateSurfRamp(
     routeCenter = cells.endCenter;
     tangent = cells.endTangent;
     offsets = std::move(cells.endOffsets);
-    geometry.sectionEndStations.push_back(geometry.stations.size() - 1);
+    geometry.sectionEndStations.insert(
+      geometry.sectionEndStations.end(),
+      sectionIndex - first + 1,
+      geometry.stations.size() - 1);
   }
   return geometry;
 }

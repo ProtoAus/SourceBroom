@@ -40,6 +40,7 @@
 #include "render/Transformation.h"
 
 #include "vm/mat.h"
+#include "vm/mat_ext.h"
 #include "vm/vec.h"
 
 #include <algorithm>
@@ -269,8 +270,24 @@ void EntityModelRenderer::renderPass(RenderContext& renderContext, const bool tr
 
       shader.set("Orientation", static_cast<int>(modelData->orientation()));
 
-      const auto transformation =
+      auto transformation =
         vm::mat4x4f{entityNode.entity().modelTransformation(defaultModelScaleExpression)};
+      auto sprite = std::optional<SourceLightSprite>{};
+      if (modelData->orientation() == mdl::Orientation::ViewPlaneParallel)
+      {
+        if (const auto* frame = modelData->frame(0))
+        {
+          sprite = sourceLightSprite(entityNode, frame->bounds());
+        }
+      }
+      if (sprite)
+      {
+        shader.set("SourceLightColor", sprite->light);
+        shader.set("SourceAmbientColor", sprite->ambient);
+        const auto offset = sprite->verticalOffset * vm::length(transformation[1]);
+        transformation =
+          vm::translation_matrix(renderContext.camera().up() * offset) * transformation;
+      }
       const auto multMatrix =
         MultiplyModelMatrix{renderContext.transformation(), transformation};
 
@@ -279,6 +296,11 @@ void EntityModelRenderer::renderPass(RenderContext& renderContext, const bool tr
       auto renderFunc = gl::AlphaTestedMaterialRenderFunc{
         shader, renderContext.minFilterMode(), renderContext.magFilterMode()};
       renderer.render(gl, shader.program(), renderFunc);
+      if (sprite)
+      {
+        // The same program also draws other models and browser thumbnails.
+        shader.set("SourceLightColor", vm::vec4f{0, 0, 0, 0});
+      }
     };
 
   if (transparent)

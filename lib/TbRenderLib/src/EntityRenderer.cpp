@@ -28,7 +28,9 @@
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
 #include "mdl/EntityNodeBase.h"
+#include "mdl/MapFormat.h"
 #include "mdl/PropertyDefinition.h"
+#include "mdl/WorldNode.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
 #include "render/RenderService.h"
@@ -36,9 +38,9 @@
 
 #include "kd/flat_set.h"
 #include "kd/overload.h"
+#include "kd/ranges/to.h"
 #include "kd/string_compare.h"
 #include "kd/string_format.h"
-#include "kd/ranges/to.h"
 
 #include "vm/mat.h"
 #include "vm/mat_ext.h"
@@ -334,6 +336,38 @@ public:
 };
 
 } // namespace
+
+std::optional<SourceLightSprite> sourceLightSprite(
+  const mdl::EntityNode& node, const vm::bbox3f& frameBounds)
+{
+  const auto& entity = node.entity();
+  const auto& name = entity.classname();
+  const auto sun = kdl::ci::str_is_equal(name, "light_environment");
+  if (
+    !sun && !kdl::ci::str_is_equal(name, "light")
+    && !kdl::ci::str_is_equal(name, "light_spot"))
+  {
+    return std::nullopt;
+  }
+  const auto* root = static_cast<const mdl::Node*>(&node);
+  while (root->parent())
+  {
+    root = root->parent();
+  }
+  const auto* world = dynamic_cast<const mdl::WorldNode*>(root);
+  if (!world || world->mapFormat() != mdl::MapFormat::SourceVMF)
+  {
+    return std::nullopt;
+  }
+
+  const auto white = RgbaF{1, 1, 1, 1};
+  // Hammer places the sun above a separate helper model. We draw only the
+  // billboard, so undo its vertical anchor in view space, not along world Z.
+  return SourceLightSprite{
+    helperColor(entity, "_light", white).to<RgbaF>(),
+    sun ? helperColor(entity, "_ambient", white).to<RgbaF>() : RgbaF{0, 0, 0, 0},
+    sun ? -frameBounds.center().z() : 0.0f};
+}
 
 EntityRenderer::EntityRenderer(
   Logger& logger,

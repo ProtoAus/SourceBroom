@@ -81,13 +81,15 @@ fs::TestFileSystem modelFileSystem(
   const std::string& materialParameters = {},
   const uint32_t textureFlags = 0,
   const bool patchMaterial = false,
-  const bool distinctSkinPixels = false)
+  const bool distinctSkinPixels = false,
+  const std::string& modelName = "prop")
 {
-  auto entries = std::vector<fs::Entry>{fs::FileEntry{"prop.mdl", file(prop.mdl)}};
+  auto entries =
+    std::vector<fs::Entry>{fs::FileEntry{modelName + ".mdl", file(prop.mdl)}};
   if (sidecars)
   {
-    entries.push_back(fs::FileEntry{"prop.vvd", file(prop.vvd)});
-    entries.push_back(fs::FileEntry{"prop.dx90.vtx", file(prop.vtx)});
+    entries.push_back(fs::FileEntry{modelName + ".vvd", file(prop.vvd)});
+    entries.push_back(fs::FileEntry{modelName + ".dx90.vtx", file(prop.vtx)});
   }
   // Public, authored one-pixel RGBA VTF and mixed-case VMT path control.
   auto vtf = std::string(84, '\0');
@@ -160,7 +162,10 @@ fs::TestFileSystem modelFileSystem(
         "models", {fs::DirectoryEntry{"test", std::move(materials)}}}}});
   return fs::TestFileSystem{fs::DirectoryEntry{"", std::move(entries)}, {}};
 }
-fs::TestFileSystem bodyFileSystem(const test::SyntheticBodyProp& prop)
+fs::TestFileSystem bodyFileSystem(
+  const test::SyntheticBodyProp& prop,
+  const std::string& basename = "prop",
+  const std::string& materialParameters = {})
 {
   auto materials = std::vector<fs::Entry>{};
   for (size_t i = 0; i < 8; ++i)
@@ -182,15 +187,17 @@ fs::TestFileSystem bodyFileSystem(const test::SyntheticBodyProp& prop)
     materials.push_back(fs::FileEntry{name + ".vtf", file(vtf)});
     materials.push_back(
       fs::FileEntry{
-        name + ".vmt", file("VertexLitGeneric { $basetexture " + name + " }")});
+        name + ".vmt",
+        file(
+          "VertexLitGeneric { $basetexture " + name + " " + materialParameters + " }")});
   }
   return fs::TestFileSystem{
     fs::DirectoryEntry{
       "",
       {
-        fs::FileEntry{"prop.mdl", file(prop.mdl)},
-        fs::FileEntry{"prop.vvd", file(prop.vvd)},
-        fs::FileEntry{"prop.dx90.vtx", file(prop.vtx)},
+        fs::FileEntry{basename + ".mdl", file(prop.mdl)},
+        fs::FileEntry{basename + ".vvd", file(prop.vvd)},
+        fs::FileEntry{basename + ".dx90.vtx", file(prop.vtx)},
         fs::DirectoryEntry{"materials", std::move(materials)},
       }},
     {}};
@@ -711,6 +718,74 @@ TEST_CASE("Source VMT alpha and culling control brush and prop render policy")
         }
       }
     }
+  }
+}
+
+TEST_CASE("loadSourceModel limits additive teleport alpha to the floor on cached skins")
+{
+  auto logger = NullLogger{};
+  const auto floor = GENERATE(true, false);
+  auto prop = withMaterialSkins(test::SyntheticProp{});
+  if (!floor)
+  {
+    // Same $additive VMT and two vertices at foot height, but not a floor.
+    test::put(prop.vvd, 64 + 48 + 16 + 8, std::bit_cast<uint32_t>(62.0f));
+  }
+  for (const auto& name : {std::string{"info_teleport_destination"}, std::string{"prop"}})
+  {
+    const auto teleport = name == "info_teleport_destination";
+    auto fs =
+      modelFileSystem(prop, true, false, "$additive 1", 0x2000u, false, false, name);
+    const auto model = loadSourceModel(name + ".mdl", fs, logger) | kdl::value();
+    for (const auto i : {0u, 1u, 3u})
+    {
+      CAPTURE(name, i);
+      const auto* skin = model.surface(0).skin(i);
+      REQUIRE(skin);
+      REQUIRE(skin->texture());
+      const auto blend = skin->effectiveBlendFunc();
+      if (teleport && floor && i != 1u)
+      {
+        CHECK(skin->texture()->alphaDomain() == img::ImageAlphaDomain::Graduated);
+        CHECK(blend.enable == gl::MaterialBlendFunc::Enable::UseFactors);
+        CHECK(blend.srcFactor == GL_SRC_ALPHA);
+        CHECK(blend.destFactor == GL_ONE);
+      }
+      else
+      {
+        CHECK(skin->texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+        CHECK(blend.enable == gl::MaterialBlendFunc::Enable::UseDefault);
+      }
+    }
+  }
+}
+
+TEST_CASE("loadSourceModel isolates the teleport floor from a figure using the same VMT")
+{
+  auto logger = NullLogger{};
+  const auto figure = GENERATE(0u, 1u);
+  auto prop = test::SyntheticBodyProp{{{false}, {false}}};
+  test::put(prop.mdl, prop.meshes[1][0], 0u); // Share both material skin families.
+  // Each part contains five vertices; the mesh starts at the second one.
+  test::put(prop.vvd, 64 + (figure * 5 + 1) * 48 + 24, std::bit_cast<uint32_t>(62.0f));
+  auto fs = bodyFileSystem(prop, "info_teleport_destination", "$additive 1");
+  const auto model =
+    loadSourceModel("info_teleport_destination.mdl", fs, logger) | kdl::value();
+  REQUIRE(model.surfaceCount() == 2);
+  for (const auto family : {0u, 1u})
+  {
+    const auto* ring = model.surface(1 - figure).skin(family);
+    const auto* player = model.surface(figure).skin(family);
+    REQUIRE(ring);
+    REQUIRE(player);
+    REQUIRE(ring->texture());
+    REQUIRE(player->texture());
+    REQUIRE(ring->relativePath() == player->relativePath());
+    CHECK(ring->texture()->alphaDomain() == img::ImageAlphaDomain::Graduated);
+    CHECK(ring->effectiveBlendFunc().destFactor == GL_ONE);
+    CHECK(player->texture()->alphaDomain() == img::ImageAlphaDomain::Opaque);
+    CHECK(
+      player->effectiveBlendFunc().enable == gl::MaterialBlendFunc::Enable::UseDefault);
   }
 }
 

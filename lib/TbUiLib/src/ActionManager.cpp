@@ -19,6 +19,7 @@
 
 #include "ui/ActionManager.h"
 
+#include <QMessageBox>
 #include <QtSystemDetection>
 
 #include "base/PreferenceManager.h"
@@ -29,6 +30,7 @@
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Groups.h"    // IWYU pragma: keep
 #include "mdl/Map_Selection.h" // IWYU pragma: keep
+#include "mdl/SurfRampTexture.h"
 #include "mdl/Tag.h"
 #include "prefs/Preferences.h"
 #include "ui/ActionExecutionContext.h"
@@ -1428,6 +1430,29 @@ void ActionManager::createToolsMenu()
       [](auto& context) { context.mapWindow().showSurfRampBuilder(); },
       [](const auto& context) {
         return context.hasDocument() && context.mapWindow().canBuildSurfRamp();
+      },
+    }));
+  toolsMenu.addItem(addAction(
+    Action{
+      "Menu/Edit/Tools/Pinstripe Selected Faces",
+      "Pinstripe Selected Faces",
+      ActionContext::Any,
+      KeySequence{},
+      [](auto& context) {
+        auto& map = context.map();
+        const auto result = mdl::pinstripeSelectedFaces(map, map.currentMaterialName());
+        if (result.is_error())
+        {
+          QMessageBox::warning(
+            &context.mapWindow(),
+            "Pinstripe Selected Faces",
+            QString::fromStdString(std::get<Error>(result.error()).msg));
+        }
+      },
+      [](const auto& context) {
+        return context.hasDocument()
+               && !context.mapWindow().toolBox().anyModalToolActive()
+               && mdl::canPinstripeSelectedFaces(context.map());
       },
     }));
   toolsMenu.addItem(addAction(

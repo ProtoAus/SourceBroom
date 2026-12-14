@@ -38,6 +38,7 @@
 #include "mdl/GroupNode.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/NodeIndex.h"
@@ -52,6 +53,7 @@
 #include "kd/flat_set.h"
 #include "kd/range_utils.h"
 #include "kd/reflection_impl.h"
+#include "kd/string_compare.h"
 #include "kd/string_compare_natural.h"
 #include "kd/string_utils.h"
 
@@ -384,6 +386,58 @@ kdl::flat_map<std::string, PropertyRow> rowsForEntityNodes(
   return result;
 }
 
+void addSourceBasicRows(
+  kdl::flat_map<std::string, PropertyRow>& rows,
+  const std::vector<mdl::EntityNodeBase*>& nodes)
+{
+  // An edit applies to the entire selection, so don't suggest one class's defaults
+  // on unrelated entities. Only use keyvalues declared by the active game FGD.
+  const auto* definition = mdl::selectEntityDefinition(nodes);
+  if (!definition)
+  {
+    return;
+  }
+  const auto add = [&](const std::string& key) {
+    if (
+      mdl::getKeyValuePropertyDefinition(*definition, key)
+      && std::ranges::none_of(rows.keys(), [&](const auto& existing) {
+           return kdl::ci::str_is_equal(existing, key);
+         }))
+    {
+      rows[key] = makeRow(key, nodes);
+    }
+  };
+
+  // Keep the common naming, model and direction controls discoverable. In
+  // particular trigger_push can aim using just the FGD's unstored pushdir.
+  for (const auto* key : {"targetname", "angles", "movedir", "pushdir", "model"})
+  {
+    add(key);
+  }
+  const auto& name = definition->name;
+  if (name == "light" || name == "light_spot")
+  {
+    add("_light");
+    add("style");
+    add("_fifty_percent_distance");
+    add("_zero_percent_distance");
+  }
+  if (name == "light_environment")
+  {
+    add("_light");
+    add("_ambient");
+  }
+  if (name == "light_spot" || name == "light_environment")
+  {
+    add("pitch");
+  }
+  if (name == "light_spot")
+  {
+    add("_inner_cone");
+    add("_cone");
+  }
+}
+
 std::vector<std::string> getAllPropertyKeys(const mdl::Map& map)
 {
   auto result = kdl::flat_set<std::string>{};
@@ -589,7 +643,7 @@ kdl_reflect_impl(PropertyRow);
 
 EntityPropertyModel::EntityPropertyModel(MapDocument& document, QObject* parent)
   : QAbstractTableModel{parent}
-  , m_showDefaultRows{true}
+  , m_showDefaultRows{document.map().worldNode().mapFormat() != mdl::MapFormat::SourceVMF}
   , m_shouldShowProtectedProperties{false}
   , m_document{document}
 {
@@ -682,7 +736,13 @@ void EntityPropertyModel::updateFromMap()
   MODEL_LOG(qDebug() << "updateFromMapDocument");
 
   const auto entityNodes = m_document.map().selection().allEntities();
-  const auto rowsMap = rowsForEntityNodes(entityNodes, m_showDefaultRows, true);
+  auto rowsMap = rowsForEntityNodes(entityNodes, m_showDefaultRows, true);
+  if (
+    !m_showDefaultRows
+    && m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    addSourceBasicRows(rowsMap, entityNodes);
+  }
 
   setRows(rowsMap);
   m_shouldShowProtectedProperties = computeShouldShowProtectedProperties(entityNodes);
@@ -1146,8 +1206,17 @@ bool EntityPropertyModel::updateProperty(
 {
   contract_pre(rowIndex < m_rows.size());
 
+  const auto& row = m_rows.at(rowIndex);
+  // Closing an untouched cell editor also submits its displayed FGD value.
+  if (
+    row.valueState == ValueState::Unset && newValue == row.value
+    && m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF)
+  {
+    return true;
+  }
+
   auto hasChange = false;
-  const auto& key = m_rows.at(rowIndex).key;
+  const auto& key = row.key;
   for (const auto* node : nodes)
   {
     if (const auto* oldValue = node->entity().property(key))

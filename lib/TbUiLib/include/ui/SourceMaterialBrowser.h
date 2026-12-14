@@ -41,6 +41,7 @@ private:
   QLineEdit* m_path = nullptr;
   QLabel* m_status = nullptr;
   QPushButton* m_apply = nullptr;
+  QPushButton* m_pinstripe = nullptr;
   QPushButton* m_use = nullptr;
   QLabel* m_folderStatus = nullptr;
   QPushButton* m_cancelFolders = nullptr;
@@ -73,7 +74,7 @@ private:
   struct Intent
   {
     std::size_t generation;
-    bool applyFaces;
+    QPushButton* button;
   };
   std::optional<Intent> m_intent;
   NotifierConnection m_connections;
@@ -107,7 +108,7 @@ private:
   void cancelFolders();
   void documentChanged();
   void refreshActions();
-  void apply(bool applyFaces);
+  void apply(QPushButton* button);
   void documentLoaded();
 };
 

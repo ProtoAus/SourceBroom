@@ -1,6 +1,7 @@
 #include "mdl/BrushFace.h"
 #include "mdl/MapFormat.h"
 #include "mdl/SurfRamp.h"
+#include "mdl/SurfRampTexture.h"
 
 #include "kd/result.h"
 
@@ -300,6 +301,189 @@ TEST_CASE("SurfRamp straight sections are single cells")
   CHECK(geometry.sectionEndStations[1] - geometry.sectionEndStations[0] == 16);
   CHECK(geometry.sectionEndStations[2] - geometry.sectionEndStations[1] == 1);
   CHECK(geometry.brushes.size() == 18);
+}
+
+TEST_CASE("SurfRamp merges adjacent straight runs before sampling and budgeting")
+{
+  auto options = SurfRampOptions{.maxBrushes = 1};
+  auto route = generate({{128}, {256}, {512}}, options) | kdl::value();
+  checkGeometry(route, rectangle);
+  REQUIRE(route.brushes.size() == 1);
+  CHECK(route.sectionEndStations == std::vector<size_t>{1, 1, 1});
+  CHECK(route.stations.back()[0] == rectangle[0] + vm::vec3d{896, 0, 0});
+  CHECK(generate({{128}, {0}, {512}}, options).is_error());
+  options.maxBrushes = 3;
+  route = generate({{128}, {128}, {64, 5}, {100}, {24}}, options) | kdl::value();
+  CHECK(route.sectionEndStations == std::vector<size_t>{1, 1, 2, 3, 3});
+  CHECK(route.brushes.size() == 3);
+}
+
+TEST_CASE("SurfRamp pinstripes continue the seed's translated rotated and mirrored UVs")
+{
+  const auto overrideMaterial = GENERATE(false, true);
+  const auto bank = GENERATE(0.0, 20.0);
+  auto profile = rectangle;
+  for (auto& p : profile)
+  {
+    p = p + vm::vec3d{2816, -1350, 128};
+  }
+  auto before = profile;
+  for (auto& p : before)
+  {
+    p[0] -= 64;
+  }
+  auto seed = (generate({{64}}, {}, before) | kdl::value()).brushes.front();
+  const auto end = *seed.findFace(vm::vec3d{1, 0, 0});
+  auto& top = seed.face(*seed.findFace(vm::vec3d{0, 0, 1}));
+  top.setMaterialName("dev/stripe");
+  REQUIRE(top.setUvAttributes({{47.5f, -13.25f}, {-0.5f, 0.25f}, 90.0f}).is_success());
+  // Explicit skew as well as signed scales. Both U and V advance along travel.
+  top.restoreUvCoordSystemSnapshot({{0.6, 0.8, 0}, {0.8, -0.4, 0}});
+  const auto options = SurfRampOptions{
+    .maxAngle = 10.0, .keepProfileMaterials = !overrideMaterial, .pinstripe = true};
+  CAPTURE(bank, overrideMaterial);
+  auto generated = generate({{96}, {512, 60, 0, bank}}, options, profile);
+  INFO((generated.is_error() ? std::get<Error>(generated.error()).msg : ""));
+  REQUIRE(generated.is_success());
+  auto route = std::move(generated).value();
+  const auto textured = textureSurfRamp(route, seed, end, options);
+  INFO((textured.is_error() ? std::get<Error>(textured.error()).msg : ""));
+  REQUIRE(textured.is_success());
+  const auto& first = route.brushes.front();
+  const auto& straight = first.face(*first.findFace(vm::vec3d{0, 0, 1}));
+  CHECK(
+    straight.materialName() == (overrideMaterial ? "tools/toolsnodraw" : "dev/stripe"));
+  // At both ends of the first straight panel the original world projection
+  // must agree, including the texel phase far from the origin.
+  for (const auto& p : straight.vertexPositions())
+  {
+    CHECK(
+      vm::is_equal(
+        straight.uvCoordSystem().uvCoords(p, vm::vec2f::one()),
+        top.uvCoordSystem().uvCoords(p, vm::vec2f::one()),
+        0.002f));
+  }
+  const auto& last = route.brushes.back();
+  const auto& start = route.stations.front();
+  const auto& stop = route.stations.back();
+  const auto midpoint = [](const auto& station) {
+    return (station[2] + station[3]) / 2.0;
+  };
+  auto distance = 0.0;
+  for (size_t i = 1; i < route.stations.size(); ++i)
+  {
+    distance += vm::length(midpoint(route.stations[i]) - midpoint(route.stations[i - 1]));
+  }
+  const auto expected = top.uvCoordSystem().uvCoords(
+    midpoint(start) + vm::vec3d{distance, 0, 0}, vm::vec2f::one());
+  auto checked = false;
+  for (const auto& face : last.faces())
+  {
+    const auto points = face.vertexPositions();
+    const auto has = [&](const auto& p) {
+      return std::ranges::any_of(points, [&](const auto& q) {
+        return vm::is_equal(p, q, SurfRampOptions::geometryEpsilon);
+      });
+    };
+    if (has(stop[2]) && has(stop[3]) && !has(stop[0]) && !has(stop[1]))
+    {
+      CHECK(
+        vm::is_equal(
+          face.uvCoordSystem().uvCoords(midpoint(stop), vm::vec2f::one()),
+          expected,
+          0.003f));
+      checked = true;
+    }
+  }
+  CHECK(checked);
+}
+
+TEST_CASE("SurfRamp pinstripes preserve the profile and both ends of every UV seam")
+{
+  const auto bank = GENERATE(0.0, 20.0);
+  const auto profile = GENERATE(rectangle, triangle);
+  auto prior = profile;
+  for (auto& p : prior)
+  {
+    p[0] -= 64;
+  }
+  auto source = generate({{64}}, {}, prior) | kdl::value();
+  auto& seed = source.brushes.front();
+  const auto end = *seed.findFace(vm::vec3d{1, 0, 0});
+  for (size_t f = 0; f < seed.faceCount(); ++f)
+  {
+    seed.face(f).setMaterialName("dev/side" + std::to_string(f));
+  }
+  const auto original = seed;
+  auto options = SurfRampOptions{.pinstripe = true};
+  auto route = generate({{512, 60, 0, bank}, {128}}, options, profile) | kdl::value();
+  const auto result = textureSurfRamp(route, seed, end, options);
+  INFO((result.is_error() ? std::get<Error>(result.error()).msg : ""));
+  REQUIRE(result.is_success());
+  CHECK(seed == original);
+  const auto texels = [](const BrushFace& face, const vm::vec3d& p) {
+    return face.uvCoordSystem().uvCoords(p, vm::vec2f::one());
+  };
+  auto seams = size_t{0};
+  auto seedSeams = size_t{0};
+  for (size_t i = 0; i < route.brushes.size(); ++i)
+  {
+    const auto& brush = route.brushes[i];
+    const auto last = i + 1 == route.brushes.size();
+    auto hidden = size_t{0};
+    for (const auto& face : brush.faces())
+    {
+      if (face.materialName() == "tools/toolsnodraw")
+      {
+        ++hidden;
+        continue;
+      }
+      REQUIRE(face.materialName().starts_with("dev/side"));
+      CHECK(face.uvAttributes().valid());
+      if (face.materialName() == seed.face(end).materialName())
+      {
+        CHECK(last);
+        continue;
+      }
+      if (i == 0)
+      {
+        const auto& sourceFace = seed.face(*seed.findFace(face.materialName()));
+        for (const auto& p : face.vertexPositions())
+        {
+          if (vm::abs(p.x()) < SurfRampOptions::geometryEpsilon)
+          {
+            CHECK(vm::is_equal(texels(face, p), texels(sourceFace, p), 0.002f));
+            ++seedSeams;
+          }
+        }
+      }
+      // Any two panels of the same strip must agree at every shared vertex,
+      // including the diagonal where a bank splits a panel into triangles.
+      for (size_t j = i; j <= std::min(i + 1, route.brushes.size() - 1); ++j)
+      {
+        for (const auto& other : route.brushes[j].faces())
+        {
+          if (&other == &face || other.materialName() != face.materialName())
+          {
+            continue;
+          }
+          for (const auto& p : face.vertexPositions())
+          {
+            if (std::ranges::any_of(other.vertexPositions(), [&](const auto& q) {
+                  return vm::is_equal(p, q, SurfRampOptions::geometryEpsilon);
+                }))
+            {
+              CHECK(vm::is_equal(texels(face, p), texels(other, p), 0.002f));
+              ++seams;
+            }
+          }
+        }
+      }
+    }
+    CHECK(hidden == (last ? 1 : 2));
+  }
+  CHECK(seedSeams >= 2 * profile.size());
+  CHECK(seams >= 2 * profile.size() * (route.brushes.size() - 1));
 }
 
 TEST_CASE("SurfRamp avoids planes VBSP would snap to an axis")

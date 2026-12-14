@@ -53,8 +53,9 @@ Unsupported native owners refuse rather than moving geometry to a different owne
 ## Resolution, rounding and seams
 
 **Maximum segment length** (default **256** units) and **maximum angular step**
-(default 5°) control sampling of curved sections. A section with no turn, incline
-or bank is always **one brush**, whatever its length. Smaller values create a
+(default 5°) control sampling of curved sections. Consecutive sections with no
+turn, incline or bank are combined into **one straight brush** before rounding
+and brush budgeting. Back still removes one planned section at a time. Smaller values create a
 closer curve approximation with more brushes, and therefore more seams. Coplanar
 hull faces are merged by brush construction; this is not a global minimum-brush
 optimizer. The status reports the actual brush count. The default budget is 512
@@ -103,13 +104,35 @@ implied by the editor preview.
 
 ## Materials and lifetime
 
-The riding-surface material uses the current non-tools picker material when usable,
-otherwise an upward non-tools skin from the source brush. Selecting a nodraw end
-cap therefore need not turn the entire ramp into nodraw. The popup permits a
-material override or copying the current picker material. Construction caps use
-`tools/toolsnodraw`; fresh faces receive Source lightmap scale 16 and new UVs from
-the configured face defaults. Original UVs, opaque metadata and brush text are not
-rewritten. This is not a guarantee of seamless texture coordinates along every bend.
+**Keep each side’s original material** is on by default. Each edge of the selected
+profile extends the adjacent side's material and lightmap scale, including both
+triangles of a twisted panel. The far end uses the selected end's material. New
+attachment and internal caps use `tools/toolsnodraw`. The existing brush, including
+its end cap, is not changed. To use one material on all exposed faces instead,
+uncheck Keep and type the VMT name, or click **Use current material**.
+
+**Pinstripe — follow the bend** continues each adjoining face’s texture. Position
+and rotate your stripes on the original ramp first, then select its end cap to
+build. Both ends of each attachment edge use the original texel coordinates.
+Offsets, mirrored scales, rotated axes and skew carry into the bend instead of
+restarting the pattern at zero. The material override changes the image, not the
+reference placement; use the same image dimensions to keep the same repeat size.
+Each side is independent. A twisted pair of triangles shares its diagonal UVs.
+A flat quad still has one affine projection: the two rails of a tight turn can
+stretch differently. If a seed side has an edge-on, collapsed projection, only
+the first texel can be used as a starting point. Use a repeating material and
+smaller angular steps for tight bends.
+
+**Already built?** Select the riding face whose placement you want to keep
+**first**. Add the rest of one continuous strip, choose a texture in the Source
+material browser and click **Pinstripe selected faces**. Alternatively, **Tools →
+Pinstripe Selected Faces** uses the current material. The first face retains its
+exact UVs, even in the middle of a strip. The tool follows shared edges in both
+directions; the remaining selection order doesn’t matter. Include one quad or both
+triangles of each panel per brush, across at least two brushes. Leave out the
+sides, caps and any displacements. Branches, loops, gaps, unmatched triangles and
+degenerate projections refuse the whole edit. This is a single undoable material/UV
+edit; it neither rebuilds brushes nor merges existing geometry.
 
 Changing the source, selection, native owner, map or transaction context invalidates
 the ghost. Content/material replacement retires detached material references before

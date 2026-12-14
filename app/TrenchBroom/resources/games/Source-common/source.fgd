@@ -29,17 +29,29 @@
 @SolidClass = worldspawn [
  skyname(string) : "Sky" : "sky_day01_01"
 ]
-@PointClass base(Named) color(0 180 0) size(-16 -16 0, 16 16 72) = info_player_start : "Player start" []
+@PointClass base(Named) studio("models/editor/playerstart.mdl") color(0 180 0) size(-16 -16 0, 16 16 62) = info_player_start : "Player start" []
+@PointClass base(Named) studio("models/editor/playerstart.mdl") color(0 180 0) size(-16 -16 0, 16 16 62) = info_player_deathmatch : "Deathmatch player start" []
+@PointClass base(Named) studio("models/editor/info_teleport_destination.mdl") color(200 180 255) size(-16 -16 0, 16 16 62) = info_teleport_destination : "Teleport destination" []
 @PointClass base(Named) color(0 80 220) size(-16 -16 0, 16 16 72) = info_player_counterterrorist : "Counter-terrorist start" []
 @PointClass base(Named) color(220 80 0) size(-16 -16 0, 16 16 72) = info_player_terrorist : "Terrorist start" []
 @PointClass base(Named) color(200 180 255) size(-8 -8 -8, 8 8 8) = info_target : "Named target" []
-@PointClass base(Named) color(255 255 80) size(-8 -8 -8, 8 8 8) = light : "Point light" [
- _light(color255) : "Color and brightness" : "255 255 255 300"
+@BaseClass base(Named) = LocalLight [
+ _light(color255) : "Color and brightness" : "255 255 255 300" : "Enter red, green and blue (0-255), then the brightness."
+ _fifty_percent_distance(string) : "Distance to half brightness" : "0" : "Distance in map units. Leave at 0 for the default falloff."
+ _zero_percent_distance(string) : "Distance to darkness" : "0" : "Set this farther than the half-brightness distance, or leave at 0 for automatic falloff."
+ style(choices) : "Light pattern" : 0 = [ 0 : "Steady" 1 : "Flicker" 2 : "Slow pulse" 4 : "Fast flash" ]
  input TurnOn(void) : "Turn the light on"
  input TurnOff(void) : "Turn the light off"
  input Toggle(void) : "Toggle the light"
 ]
-@PointClass base(Named) color(255 255 80) size(-8 -8 -8, 8 8 8) = light_environment : "Environment light" [
+@PointClass base(LocalLight) iconsprite("editor/light.vmt") color(255 255 80) size(-8 -8 -8, 8 8 8) = light : "Point light" []
+@PointClass base(LocalLight) color(255 255 80) size(-8 -8 -8, 8 8 8) = light_spot : "Spotlight" [
+ angles(string) : "Direction (pitch yaw roll)" : "0 0 0"
+ pitch(integer) : "Vertical aim in degrees (-90 points down)" : -90
+ _inner_cone(integer) : "Bright inner angle in degrees" : 30
+ _cone(integer) : "Outer angle in degrees" : 45
+]
+@PointClass base(Named) iconsprite("editor/ficool2/light_environment.vmt") color(255 255 80) size(-8 -8 -8, 8 8 8) = light_environment : "Environment light" [
  angles(string) : "Sun direction (yaw)" : "0 45 0"
  pitch(float) : "Sun pitch" : -45
  _light(color255) : "Sun color and brightness" : "255 250 235 500"

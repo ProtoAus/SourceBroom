@@ -13,6 +13,7 @@
 #include "mdl/MapFixture.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/SourceDisplacementFixture.h"
+#include "mdl/SurfRampTexture.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
@@ -100,6 +101,146 @@ TEST_CASE("SurfRampTool preview native build reopen and one-step undo")
   CHECK(bytes(map) == built);
   map.undoCommand();
   tool.deactivate();
+}
+
+TEST_CASE("SurfRampTool pinstripes an existing strip in one reversible native edit")
+{
+  const auto bank = GENERATE(0.0, 12.0);
+  auto source = mdl::test::displacementCreationFixture();
+  const auto material = std::string{"dev/dev_measurewall01a"};
+  source.replace(source.rfind(material), material.size(), "dev/top");
+  const auto uvStart = source.rfind("\"uaxis\"");
+  source.replace(
+    uvStart,
+    source.rfind("\"lightmapscale\"") - uvStart,
+    R"("uaxis" "[0 1 0 39.75] -0.5" "vaxis" "[1 0 0 -11.5] 0.25" "rotation" "90" )");
+  auto f = RampFixture{source};
+  auto& map = f.document.map();
+  selectEnd(map);
+  auto tool = SurfRampTool{f.document};
+  REQUIRE(tool.activate());
+  REQUIRE(tool.setPlan({{512, 45, 0, bank}}, {}, "dev/ignored"));
+  REQUIRE(tool.build());
+  tool.deactivate();
+  const auto built = bytes(map);
+  CHECK(built.find("dev/ignored") == std::string::npos);
+  auto strip = std::vector<mdl::BrushFaceHandle>{};
+  for (auto* child : map.worldNode().defaultLayer()->children())
+  {
+    auto& node = *static_cast<mdl::BrushNode*>(child);
+    if (&node == &seed(map))
+    {
+      continue;
+    }
+    for (size_t i = 0; i < node.brush().faceCount(); ++i)
+    {
+      if (node.brush().face(i).materialName() == "dev/top")
+      {
+        strip.emplace_back(node, i);
+      }
+    }
+  }
+  REQUIRE(strip.size() > 4);
+  mdl::deselectAll(map);
+  mdl::selectBrushFaces(map, {strip.front(), strip.back()});
+  CHECK(
+    mdl::pinstripeSelectedFaces(map, "dev/pinstripes")
+      .is_error()); // a gap, no partial edit
+  CHECK(bytes(map) == built);
+  mdl::deselectAll(map);
+  const auto position = GENERATE(0, 1, 2);
+  if (position == 1)
+  {
+    std::swap(strip.front(), strip[3]); // Work outwards from an interior face.
+  }
+  else if (position == 2)
+  {
+    std::ranges::reverse(strip);
+  }
+  mdl::selectBrushFaces(map, strip);
+  const auto anchorAxes = strip.front().face().takeUvCoordSystemSnapshot();
+  const auto anchorAttributes = strip.front().face().uvAttributes();
+  REQUIRE(anchorAxes);
+  CHECK(anchorAttributes.offset == vm::vec2f{39.75f, -11.5f});
+  map.setCurrentMaterialName("dev/pinstripes");
+  map.startTransaction("Foreign root", mdl::TransactionScope::LongRunning);
+  CHECK_FALSE(mdl::canPinstripeSelectedFaces(map));
+  map.cancelTransaction();
+  REQUIRE(mdl::canPinstripeSelectedFaces(map));
+  const auto result = mdl::pinstripeSelectedFaces(map, map.currentMaterialName());
+  INFO((result.is_error() ? std::get<Error>(result.error()).msg : ""));
+  REQUIRE(result.is_success());
+  const auto painted = bytes(map);
+  CHECK(painted != built);
+  CHECK(strip.front().face().takeUvCoordSystemSnapshot() == anchorAxes);
+  CHECK(strip.front().face().uvAttributes() == anchorAttributes);
+  for (const auto& handle : strip)
+  {
+    CHECK(handle.face().materialName() == "dev/pinstripes");
+  }
+  f.env.createFile("painted.vmf", painted);
+  auto reopened = mdl::MapFixture{};
+  auto& reopenedMap = reopened.load(f.env.dir() / "painted.vmf", config);
+  CHECK(bytes(reopenedMap) == painted);
+  // Inspect the re-parsed axes, not just the token-preserving serializer. Both
+  // rails and both ends of each split diagonal must agree after a disk round trip.
+  auto seen = std::vector<std::pair<vm::vec3d, vm::vec2f>>{};
+  auto shared = size_t{0};
+  for (const auto* child : reopenedMap.worldNode().defaultLayer()->children())
+  {
+    for (const auto& face : static_cast<const mdl::BrushNode*>(child)->brush().faces())
+    {
+      if (face.materialName() != "dev/pinstripes")
+      {
+        continue;
+      }
+      for (const auto& p : face.vertexPositions())
+      {
+        const auto uv = face.uvCoordSystem().uvCoords(p, vm::vec2f::one());
+        const auto it = std::ranges::find_if(seen, [&](const auto& sample) {
+          return vm::is_equal(p, sample.first, mdl::SurfRampOptions::geometryEpsilon);
+        });
+        if (it != seen.end())
+        {
+          ++shared;
+          CHECK(vm::is_equal(uv, it->second, 0.003f));
+        }
+        else
+        {
+          seen.emplace_back(p, uv);
+        }
+      }
+    }
+  }
+  CHECK(shared >= 2 * (strip.size() - 1));
+  map.undoCommand();
+  CHECK(bytes(map) == built);
+  map.redoCommand();
+  CHECK(bytes(map) == painted);
+}
+
+TEST_CASE("SurfRampTool can override all exposed materials without painting hidden joins")
+{
+  auto f = RampFixture{};
+  auto& map = f.document.map();
+  selectEnd(map);
+  auto tool = SurfRampTool{f.document};
+  REQUIRE(tool.activate());
+  const auto options =
+    mdl::SurfRampOptions{.keepProfileMaterials = false, .pinstripe = true};
+  REQUIRE(tool.setPlan({{128}, {128}}, options, "dev/racing"));
+  CHECK(tool.brushCount() == 1);
+  REQUIRE(tool.build());
+  tool.deactivate();
+  const auto& brush =
+    static_cast<mdl::BrushNode*>(map.worldNode().defaultLayer()->children().back())
+      ->brush();
+  for (const auto& face : brush.faces())
+  {
+    CHECK(
+      face.materialName()
+      == (face.normal().x() == -1 ? "tools/toolsnodraw" : "dev/racing"));
+  }
 }
 
 TEST_CASE("SurfRampTool refusal and closing never publish preview geometry")

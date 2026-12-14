@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include <QApplication>
 #include <QAbstractItemView>
-#include <QScreen>
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QHeaderView>
+#include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QSettings>
 #include <QTableWidget>
 #include <QTest>
@@ -18,16 +21,23 @@
 #include "mdl/GameConfigFixture.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/PropertyDefinition.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/EntityInspector.h"
+#include "ui/EntityPropertyGrid.h"
+#include "ui/EntityPropertyModel.h"
 #include "ui/MapDocument.h"
+#include "ui/MapDocumentFixture.h"
 
 #include <cmath>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -44,12 +54,13 @@ TEST_CASE(
     QSettings::IniFormat,
     QSettings::UserScope,
     QString::fromStdString(env.dir().string()));
-  const auto original = std::string{R"(world { id 1 classname worldspawn }
-entity { id 2 classname trigger_once targetname sender connections {
-OnStartTouch "door,Enable,,0.000,01"
-} }
-entity { id 3 classname func_door targetname door }
-)"};
+  const auto original = std::string{
+    "world { id 1 classname worldspawn }\n"
+    "entity { id 2 classname trigger_once targetname sender connections {\n"
+    "\"OnStartTouch\" \"door,Enable,,0.000,01\"\n"
+    "\"OnStartTouch\" \"door\033Open\033x,y\0330.25\033-1\"\n"
+    "} }\n"
+    "entity { id 3 classname func_door targetname door }\n"};
   env.createFile("outputs.vmf", original);
   auto fixture = AppControllerFixture{};
   auto& app = fixture.appController();
@@ -96,10 +107,30 @@ entity { id 3 classname func_door targetname door }
   inspector.show();
   auto* table = inspector.findChild<QTableWidget*>("sourceOutputs");
   REQUIRE(table);
-  REQUIRE(table->rowCount() == 1);
+  auto* toggle = inspector.findChild<QCheckBox*>("showSourceOutputs");
+  REQUIRE(toggle);
+  CHECK(toggle->isVisible());
+  CHECK_FALSE(toggle->isChecked());
+  CHECK_FALSE(table->isVisible());
+  CHECK(table->rowCount() == 0);
+  toggle->click();
+  REQUIRE(table->isVisible());
+  REQUIRE(table->rowCount() == 2);
+  CHECK(table->item(1, 3)->text() == "x,y");
+  CHECK(table->item(1, 6)->text() == "ESC");
+  toggle->click();
+  CHECK_FALSE(table->isVisible());
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(map.modificationCount() == 0);
+  toggle->click();
+  REQUIRE(table->rowCount() == 2);
   REQUIRE_FALSE(inspector.findChild<QPushButton*>("sourceBrowseProps"));
-  QApplication::processEvents();
-  CHECK(std::abs(table->horizontalHeader()->length() - table->viewport()->width()) <= 1);
+  // Showing the panel queues a splitter resize, then a scrollbar/layout pass.
+  // Drain both before measuring the stretch columns independently of the popup.
+  CHECK(QTest::qWaitFor([&] {
+    return std::abs(table->horizontalHeader()->length() - table->viewport()->width())
+           <= 1;
+  }));
   auto descriptions = QStringList{};
   for (auto col = 0; col < 7; ++col)
   {
@@ -173,10 +204,163 @@ entity { id 3 classname func_door targetname door }
   combo->setEditText("1");
   const auto index = table->model()->index(0, 3);
   table->itemDelegateForIndex(index)->setModelData(combo, table->model(), index);
-  REQUIRE(emitter->entity().sourceConnections().size() == 1);
+  REQUIRE(emitter->entity().sourceConnections().size() == 2);
   CHECK(emitter->entity().sourceConnections().front().value == "door,Enable,1,0.000,01");
+  toggle->click();
+  auto edited = original;
+  const auto oldValue = std::string{"door,Enable,,0.000,01"};
+  edited.replace(edited.find(oldValue), oldValue.size(), "door,Enable,1,0.000,01");
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == edited);
   map.undoCommand();
+  CHECK_FALSE(table->isVisible());
+  toggle->click();
+  REQUIRE(table->rowCount() == 2);
+  CHECK(table->item(0, 3)->text().isEmpty());
   CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
   CHECK(map.modificationCount() == 0);
+}
+
+TEST_CASE("Source light basics remain editable FGD hints with default rows hidden")
+{
+  auto env = fs::TestEnvironment{};
+  const auto original = std::string{R"(world { id 1 classname worldspawn }
+entity { id 2 classname light }
+entity { id 3 classname light_spot _light "001 002 003 450.00" }
+entity { id 4 classname light_environment }
+)"};
+  env.createFile("lights.vmf", original);
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  auto document = MapDocument::loadDocument(
+                    app.environmentConfig(),
+                    mdl::QuakeGameInfo,
+                    mdl::MapFormat::SourceVMF,
+                    vm::bbox3d{8192},
+                    env.dir() / "lights.vmf",
+                    app.taskManager(),
+                    app.glManager().resourceManager())
+                  | kdl::value();
+  auto& map = document->map();
+  using namespace mdl::PropertyValueTypes;
+  auto definitions = std::vector<mdl::EntityDefinition>{};
+  for (const auto* name : {"light", "light_spot", "light_environment"})
+  {
+    definitions.push_back(
+      mdl::EntityDefinition{
+        .name = name,
+        .propertyDefinitions =
+          {{"_light", String{"40 50 60 700"}, "Custom brightness"},
+           {"style", Integer{2}},
+           {"_fifty_percent_distance", String{"256"}},
+           {"_zero_percent_distance", Output{}},
+           {"_ambient", String{"10 20 30 40"}},
+           {"pitch", Integer{-75}},
+           {"_cone", Integer{40}},
+           {"advanced", Integer{123}}},
+        .pointEntityDefinition = mdl::PointEntityDefinition{.bounds = vm::bbox3d{8}}});
+  }
+  map.entityDefinitionsWillChangeNotifier();
+  map.entityDefinitionManager().setDefinitions(std::move(definitions));
+  map.entityDefinitionsDidChangeNotifier();
+  const auto& entities = map.worldNode().defaultLayer()->children();
+  REQUIRE(entities.size() == 3);
+  mdl::selectNodes(map, {entities[0]});
+  auto model = EntityPropertyModel{*document};
+  REQUIRE_FALSE(model.showDefaultRows());
+  CHECK(model.rowIndexForPropertyKey("advanced") == -1);
+  model.setShowDefaultRows(true);
+  REQUIRE(model.rowIndexForPropertyKey("advanced") >= 0);
+  model.setShowDefaultRows(false);
+  const auto value = [&](const std::string& key) {
+    const auto index =
+      model.index(model.rowIndexForPropertyKey(key), EntityPropertyModel::ColumnValue);
+    REQUIRE(index.isValid());
+    CHECK(model.flags(index).testFlag(Qt::ItemIsEditable));
+    return index;
+  };
+  CHECK(model.rowIndexForPropertyKey("advanced") == -1);
+  CHECK(model.rowIndexForPropertyKey("_ambient") == -1);
+  CHECK(model.rowIndexForPropertyKey("_zero_percent_distance") == -1);
+  CHECK(value("style").data().toString() == "2");
+  CHECK(value("_fifty_percent_distance").data().toString() == "256");
+  const auto light = value("_light");
+  CHECK(light.data().toString() == "40 50 60 700");
+  CHECK(light.data(Qt::ToolTipRole).toString() == "Custom brightness");
+  CHECK(model.rowForModelIndex(light)->valueState == ValueState::Unset);
+  CHECK_FALSE(model.canRemove(light.row()));
+  REQUIRE(model.setData(light, light.data(Qt::EditRole), Qt::EditRole));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(map.modificationCount() == 0);
+  REQUIRE(model.setData(light, "30 40 50 600", Qt::EditRole));
+  model.updateFromMap();
+  CHECK(value("_light").data().toString() == "30 40 50 600");
+  CHECK(model.rowForModelIndex(value("_light"))->valueState == ValueState::SingleValue);
+  CHECK(model.rowForModelIndex(value("style"))->valueState == ValueState::Unset);
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+
+  mdl::deselectAll(map);
+  mdl::selectNodes(map, {entities[1]});
+  model.updateFromMap();
+  CHECK(value("_light").data().toString() == "001 002 003 450.00");
+  CHECK(value("_cone").data().toString() == "40");
+  CHECK(value("pitch").data().toString() == "-75");
+  CHECK(model.rowIndexForPropertyKey("_ambient") == -1);
+  auto grid = EntityPropertyGrid{*document};
+  auto* preset = grid.findChild<QAction*>("fillMissingSurfLight");
+  REQUIRE(preset);
+  auto* menu = qobject_cast<QMenu*>(preset->parent());
+  REQUIRE(menu);
+  menu->aboutToShow();
+  REQUIRE(preset->isVisible());
+  preset->trigger();
+  model.updateFromMap();
+  CHECK(value("_light").data().toString() == "001 002 003 450.00");
+  CHECK(value("_fifty_percent_distance").data().toString() == "800");
+  CHECK(value("style").data().toString() == "0");
+  preset->trigger(); // no second command when all settings exist
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+
+  mdl::deselectAll(map);
+  mdl::selectNodes(map, {entities[2]});
+  model.updateFromMap();
+  CHECK(value("_ambient").data().toString() == "10 20 30 40");
+  preset->trigger();
+  model.updateFromMap();
+  CHECK(value("_ambient").data().toString() == "191 230 255 120");
+  CHECK(value("pitch").data().toString() == "-53");
+  map.undoCommand();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(model.rowIndexForPropertyKey("_fifty_percent_distance") == -1);
+  CHECK(model.rowIndexForPropertyKey("style") == -1);
+  CHECK(model.rowIndexForPropertyKey("_cone") == -1);
+  mdl::selectNodes(map, {entities[0]});
+  model.updateFromMap();
+  CHECK(model.rowIndexForPropertyKey("_ambient") == -1);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(map.modificationCount() == 0);
+}
+
+TEST_CASE("Non-Source light inspectors have no output toggle or extra defaults")
+{
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.create();
+  auto& map = document.map();
+  map.entityDefinitionManager().setDefinitions({
+    {"light", {}, {}, {{"style", mdl::PropertyValueTypes::Integer{0}}}},
+  });
+  auto* light = new mdl::EntityNode{mdl::Entity{{{"classname", "light"}}}};
+  mdl::addNodes(map, {{&mdl::parentForNodes(map), {light}}});
+  mdl::selectNodes(map, {light});
+  auto grid = EntityPropertyGrid{document};
+  auto* toggle = grid.findChild<QCheckBox*>("showSourceOutputs");
+  REQUIRE(toggle);
+  CHECK(toggle->isHidden());
+  auto* model = grid.findChild<EntityPropertyModel*>();
+  REQUIRE(model);
+  REQUIRE(model->rowIndexForPropertyKey("style") >= 0);
+  model->setShowDefaultRows(false);
+  CHECK(model->rowIndexForPropertyKey("style") == -1);
 }
 } // namespace tb::ui

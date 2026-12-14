@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,7 @@ class ResourceId;
 namespace mdl
 {
 enum class EntityDefinitionSortOrder;
+enum class MapFormat;
 enum class Orientation;
 
 struct EntityDefinition;
@@ -64,6 +66,12 @@ namespace ui
 {
 class AppController;
 class MapDocument;
+
+vm::quatf entityBrowserModelRotation(
+  mdl::MapFormat format,
+  std::string_view classname,
+  mdl::Orientation orientation,
+  const vm::quatf& rotation);
 
 using EntityGroupData = std::string;
 

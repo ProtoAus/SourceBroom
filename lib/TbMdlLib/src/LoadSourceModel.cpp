@@ -56,9 +56,19 @@ struct Materials
   static constexpr size_t FallbackBytes = 32u * 32u * 4u;
   size_t remaining;
   std::shared_ptr<gl::TextureResource> fallback;
-  std::map<std::string, std::shared_ptr<gl::TextureResource>> cache;
+  struct Skin
+  {
+    std::shared_ptr<gl::TextureResource> texture;
+    bool additive = false;
+  };
+  // A material can be shared by the floor and the solid figure. Their texture
+  // alpha policies differ, so never reuse the floor's pixels for the figure.
+  std::map<std::pair<std::string, bool>, Skin> cache;
 
-  gl::Material load(const std::string& name, const std::vector<std::string>& directories)
+  gl::Material load(
+    const std::string& name,
+    const std::vector<std::string>& directories,
+    const bool teleportFloor)
   {
     auto path = std::filesystem::path{};
     for (const auto& directory : name.empty() ? std::vector<std::string>{} : directories)
@@ -72,17 +82,25 @@ struct Materials
       }
     }
     const auto key = path.empty() ? name : path.generic_string();
-    if (const auto it = cache.find(key); it != cache.end())
-    {
-      auto material = gl::Material{key, it->second};
+    const auto makeMaterial = [&](const Skin& skin) {
+      auto material = gl::Material{key, skin.texture};
       material.setRelativePath(path);
+      if (skin.additive)
+      {
+        material.setBlendFunc(GL_SRC_ALPHA, GL_ONE);
+      }
       return material;
+    };
+    const auto cacheKey = std::pair{key, teleportFloor};
+    if (const auto it = cache.find(cacheKey); it != cache.end())
+    {
+      return makeMaterial(it->second);
     }
     if (cache.size() >= 256)
     {
       throw std::runtime_error("Source model: referenced material limit exceeded");
     }
-    auto texture = [&]() -> std::shared_ptr<gl::TextureResource> {
+    auto skin = [&]() -> Skin {
       try
       {
         if (path.empty())
@@ -113,7 +131,7 @@ struct Materials
           {
             remaining -= std::min(remaining, buffer.size());
           }
-          return gl::createTextureResource(std::move(pixels));
+          return {gl::createTextureResource(std::move(pixels))};
         }
         const auto bytes = readFile(fs, info.baseTexture, SourceModelMaxFileSize);
         auto reader = fs::Reader::from(bytes.data(), bytes.data() + bytes.size());
@@ -125,14 +143,18 @@ struct Materials
             + std::get<Error>(decoded.error()).msg + ")");
         }
         auto pixels = std::move(decoded) | kdl::value();
-        pixels.setAlphaDomain(info.alphaDomain);
+        // Both hologram materials declare $additive. Only the horizontal ring
+        // should let the map show through in the editor, not the player.
+        const auto additive = teleportFloor && info.additive;
+        pixels.setAlphaDomain(
+          additive ? img::ImageAlphaDomain::Graduated : info.alphaDomain);
         pixels.setEmbeddedDefaults(
           gl::SourceEmbeddedDefaults{info.noCull, info.alphaTestReference, info.opacity});
         for (const auto& buffer : pixels.buffersIfLoaded())
         {
           remaining -= buffer.size();
         }
-        return gl::createTextureResource(std::move(pixels));
+        return {gl::createTextureResource(std::move(pixels)), additive};
       }
       catch (const std::exception& e)
       {
@@ -151,13 +173,11 @@ struct Materials
             gl::Texture{
               32, 32, RgbaF{}, GL_RGBA, gl::NoEmbeddedDefaults{}, std::move(pixels)});
         }
-        return fallback;
+        return {fallback};
       }
     }();
-    cache.emplace(key, texture);
-    auto material = gl::Material{key, std::move(texture)};
-    material.setRelativePath(path);
-    return material;
+    cache.emplace(cacheKey, skin);
+    return makeMaterial(skin);
   }
 };
 } // namespace
@@ -228,14 +248,23 @@ Result<EntityModelData> loadSourceModel(
     }
     auto materials =
       Materials{fs, logger, decodedTextureBudget - Materials::FallbackBytes, {}, {}};
+    const auto teleport =
+      kdl::ci::str_is_equal(path.filename().string(), "info_teleport_destination.mdl");
     for (size_t i = 0; i < geometry.meshes.size(); ++i)
     {
       const auto& mesh = geometry.meshes[i];
       auto& surface = data.addSurface("mesh" + std::to_string(i), 1);
+      // Classify the entire mesh in local coordinates rather than relying on
+      // skin order or the names of installed editor materials.
+      const auto teleportFloor =
+        teleport && std::ranges::all_of(mesh.indices, [&](const auto index) {
+          return std::abs(geometry.vertices[index].position[2]) < 0.001f;
+        });
       auto skins = std::vector<gl::Material>{};
       for (const auto& name : mesh.materials)
       {
-        skins.push_back(materials.load(name, geometry.materialDirectories));
+        skins.push_back(
+          materials.load(name, geometry.materialDirectories, teleportFloor));
       }
       surface.setSkins(std::move(skins));
       auto vertices = std::vector<EntityModelVertex>{};

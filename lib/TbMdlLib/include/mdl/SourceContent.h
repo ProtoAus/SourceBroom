@@ -101,6 +101,7 @@ struct SourceMaterialInfo
   std::array<float, 3> colorModulation{1.0f, 1.0f, 1.0f};
   // Sprite shader anchor in texture coordinates (EditorPreview only); centred if unset.
   std::optional<std::array<float, 2>> spriteOrigin = std::nullopt;
+  bool additive = false; // EditorPreview hint; not a strict shader admission.
 };
 Result<SourceMaterialInfo> sourceMaterial(
   std::string_view vmt, SourceMaterialMode mode = SourceMaterialMode::Strict);

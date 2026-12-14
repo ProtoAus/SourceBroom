@@ -165,15 +165,30 @@ SurfRampDialog::SurfRampDialog(MapDocument& document, SurfRampTool& tool, QWidge
   wire->setObjectName("surfRampWireframe");
   wire->setChecked(tool.wireframe());
   qualityLayout->addRow(wire);
+  m_keepMaterials = new QCheckBox{tr("Keep each side’s original material"), this};
+  m_keepMaterials->setObjectName("surfRampKeepMaterials");
+  m_keepMaterials->setChecked(true);
+  m_keepMaterials->setToolTip(tr(
+    "Extend the materials around the selected end face. "
+    "Only hidden joins get tools/toolsnodraw. Uncheck to use one material instead."));
+  qualityLayout->addRow(m_keepMaterials);
+  m_pinstripe = new QCheckBox{tr("Pinstripe — follow the bend"), this};
+  m_pinstripe->setObjectName("surfRampPinstripe");
+  m_pinstripe->setToolTip(tr(
+    "Continue each side's existing texture placement around the bend. "
+    "Align the stripes on the original ramp before building."));
+  qualityLayout->addRow(m_pinstripe);
   m_material = new QLineEdit{QString::fromStdString(tool.material()), this};
   m_material->setObjectName("surfRampMaterial");
-  qualityLayout->addRow(tr("Riding-surface material"), m_material);
+  m_material->setEnabled(false);
+  qualityLayout->addRow(tr("Override material"), m_material);
   auto* useCurrent = new QPushButton{tr("Use current texture picker material"), this};
   useCurrent->setAutoDefault(false);
   qualityLayout->addRow(useCurrent);
   connect(useCurrent, &QPushButton::clicked, this, [this] {
     if (!m_retired)
     {
+      m_keepMaterials->setChecked(false);
       m_material->setText(QString::fromStdString(m_document.map().currentMaterialName()));
     }
   });
@@ -240,6 +255,11 @@ SurfRampDialog::SurfRampDialog(MapDocument& document, SurfRampTool& tool, QWidge
     connect(s, &QDoubleSpinBox::valueChanged, this, [this] { schedule(); });
   }
   connect(m_integer, &QCheckBox::toggled, this, [this] { schedule(); });
+  connect(m_keepMaterials, &QCheckBox::toggled, this, [this](const bool keep) {
+    m_material->setEnabled(!keep);
+    schedule();
+  });
+  connect(m_pinstripe, &QCheckBox::toggled, this, [this] { schedule(); });
   connect(m_material, &QLineEdit::textChanged, this, [this] { schedule(); });
   connect(m_next, &QPushButton::clicked, this, [this] {
     if (!apply() || m_sections.size() >= mdl::SurfRampOptions::maxSections)
@@ -302,6 +322,8 @@ bool SurfRampDialog::apply()
   options.maxSegmentLength = m_span->value();
   options.maxAngle = m_resolution->value();
   options.snapToIntegers = m_integer->isChecked();
+  options.keepProfileMaterials = m_keepMaterials->isChecked();
+  options.pinstripe = m_pinstripe->isChecked();
   const auto ok =
     m_tool.setPlan(m_sections, options, m_material->text().trimmed().toStdString());
   updateStatus();

@@ -629,6 +629,7 @@ Result<SourceMaterialInfo> parseMaterial(
         : flag("$translucent") ? img::ImageAlphaDomain::Graduated
                                : img::ImageAlphaDomain::Opaque};
       result.noCull = flag("$nocull");
+      result.additive = flag("$additive");
       if (const auto* origin = child(shader.children, "$spriteorigin"))
       {
         result.spriteOrigin = parseSpriteOrigin(origin->value);

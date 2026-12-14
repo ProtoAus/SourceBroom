@@ -29,6 +29,7 @@
 #include "mdl/Map_Assets.h"
 #include "mdl/Map_Brushes.h"
 #include "mdl/SourceMaterialCategory.h"
+#include "mdl/SurfRampTexture.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/WorldNode.h"
 #include "ui/MapDocument.h"
@@ -156,13 +157,19 @@ SourceMaterialBrowser::SourceMaterialBrowser(
   m_use->setObjectName("sourceMaterialUse");
   m_apply = new QPushButton{tr("Apply to selected faces"), this};
   m_apply->setObjectName("sourceMaterialApply");
+  m_pinstripe = new QPushButton{tr("Pinstripe selected faces"), this};
+  m_pinstripe->setObjectName("sourceMaterialPinstripe");
+  m_pinstripe->setToolTip(tr(
+    "Select the face whose texture placement you want to keep first, then the "
+    "rest of the strip. Include both triangles on split panels."));
   auto* close = new QPushButton{tr("Close"), this};
-  for (auto* button : {m_use, m_apply, close})
+  for (auto* button : {m_use, m_apply, m_pinstripe, close})
   {
     button->setAutoDefault(false);
   }
   buttons->addWidget(m_use);
   buttons->addWidget(m_apply);
+  buttons->addWidget(m_pinstripe);
   buttons->addStretch();
   buttons->addWidget(close);
   layout->addLayout(buttons);
@@ -179,14 +186,13 @@ SourceMaterialBrowser::SourceMaterialBrowser(
         selectMaterialName(material->name());
       }
     });
-  for (const auto faces : {false, true})
+  for (auto* button : {m_use, m_apply, m_pinstripe})
   {
-    auto* button = faces ? m_apply : m_use;
-    connect(button, &QPushButton::pressed, this, [this, button, faces] {
-      m_intent =
-        button->isEnabled() ? std::optional<Intent>{{m_generation, faces}} : std::nullopt;
+    connect(button, &QPushButton::pressed, this, [this, button] {
+      m_intent = button->isEnabled() ? std::optional<Intent>{{m_generation, button}}
+                                     : std::nullopt;
     });
-    connect(button, &QPushButton::clicked, this, [this, faces] { apply(faces); });
+    connect(button, &QPushButton::clicked, this, [this, button] { apply(button); });
   }
   connect(m_games, &SourceAssetPicker::contextWillChange, this, [this] {
     invalidateDiscovery(true);
@@ -838,6 +844,7 @@ void SourceMaterialBrowser::refreshActions()
   ++m_generation;
   m_intent.reset();
   m_apply->setDown(false);
+  m_pinstripe->setDown(false);
   m_use->setDown(false);
   const auto& map = m_document.map();
   const auto ready =
@@ -855,13 +862,14 @@ void SourceMaterialBrowser::refreshActions()
     count ? tr("Apply to %1 selected faces").arg(qulonglong(count))
           : tr("Select faces or brushes to apply"));
   m_apply->setEnabled(ready && count > 0);
+  m_pinstripe->setEnabled(ready && mdl::canPinstripeSelectedFaces(map));
   m_use->setEnabled(ready);
 }
 
-void SourceMaterialBrowser::apply(const bool applyFaces)
+void SourceMaterialBrowser::apply(QPushButton* button)
 {
   const auto intent = std::exchange(m_intent, std::nullopt);
-  if (!intent || intent->generation != m_generation || intent->applyFaces != applyFaces)
+  if (!intent || intent->generation != m_generation || intent->button != button)
   {
     m_status->setText(tr("The selection or material changed. Click the action again."));
     return;
@@ -882,7 +890,17 @@ void SourceMaterialBrowser::apply(const bool applyFaces)
     refreshActions();
     return;
   }
-  if (applyFaces)
+  if (button == m_pinstripe)
+  {
+    const auto result = mdl::pinstripeSelectedFaces(map, name);
+    if (result.is_error())
+    {
+      m_status->setText(QString::fromStdString(std::get<Error>(result.error()).msg));
+      refreshActions();
+      return;
+    }
+  }
+  else if (button == m_apply)
   {
     const auto faces = map.selection().allBrushFaces();
     if (faces.empty())
@@ -906,7 +924,7 @@ void SourceMaterialBrowser::apply(const bool applyFaces)
   }
   map.setCurrentMaterialName(name);
   m_status->setText(
-    applyFaces
+    button != m_use
       ? tr("Material applied. Undo is available for changed faces.")
       : tr("Material selected for new brushes. Existing faces were not changed."));
   refreshActions();

@@ -24,6 +24,8 @@ uniform sampler2D Material;
 uniform bool ApplyTinting;
 uniform vec4 TintColor;
 uniform bool GrayScale;
+uniform vec4 SourceLightColor;
+uniform vec4 SourceAmbientColor;
 
 varying vec4 worldCoordinates;
 
@@ -41,7 +43,23 @@ void main()
     discard;
   }
 
-  gl_FragColor = vec4(Brightness / 2.0 * materialColor(texel.rgb), materialAlpha(texel.a));
+  float brightness = Brightness;
+  if (SourceLightColor.a > 0.0)
+  {
+    // Preserve the artwork's shading and coverage, not its original hue.
+    float shade = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+    texel.rgb = SourceLightColor.rgb * shade;
+    if (SourceAmbientColor.a > 0.0)
+    {
+      // Keep the sun's original contrast. Only its darkest outline gets a
+      // low ambient tint; the map exposure boost would clip the sun's RGB.
+      vec3 rim = SourceAmbientColor.rgb * (0.22 + 0.2 * shade);
+      texel.rgb = mix(rim, texel.rgb, smoothstep(0.08, 0.32, shade));
+      brightness = min(brightness, 1.0);
+    }
+  }
+
+  gl_FragColor = vec4(brightness / 2.0 * materialColor(texel.rgb), materialAlpha(texel.a));
   gl_FragColor = vec4(clamp(2.0 * gl_FragColor.rgb, 0.0, 1.0), gl_FragColor.a);
 
   if (GrayScale)

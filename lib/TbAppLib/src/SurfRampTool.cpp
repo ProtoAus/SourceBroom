@@ -13,6 +13,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Selection.h"
+#include "mdl/SurfRampTexture.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
@@ -64,20 +65,6 @@ std::optional<mdl::BrushFaceHandle> selectedEndFace(const MapDocument& document)
     return std::nullopt;
   }
   return handle;
-}
-
-bool isCap(const mdl::BrushFace& face, const std::vector<vm::vec3d>& points)
-{
-  const auto polygon = face.polygon().vertices();
-  if (polygon.size() != points.size())
-  {
-    return false;
-  }
-  return std::all_of(polygon.begin(), polygon.end(), [&](const auto& p) {
-    return std::any_of(points.begin(), points.end(), [&](const auto& q) {
-      return vm::is_equal(p, q, mdl::SurfRampOptions::geometryEpsilon);
-    });
-  });
 }
 
 bool usableMaterial(const std::string& name)
@@ -405,7 +392,7 @@ bool SurfRampTool::rebuild()
   auto& map = m_document.map();
   try
   {
-    if (m_material.empty())
+    if (!m_options.keepProfileMaterials && m_material.empty())
     {
       m_error = "Choose a surface material.";
       return publish(false);
@@ -426,11 +413,17 @@ bool SurfRampTool::rebuild()
       return publish(false);
     }
     auto geometry = std::move(generated).value();
+    const auto textured =
+      mdl::textureSurfRamp(geometry, m_seed->brush, m_seed->faceIndex, m_options);
+    if (textured.is_error())
+    {
+      m_error = std::get<Error>(textured.error()).msg;
+      return publish(false);
+    }
     auto candidates = std::vector<std::unique_ptr<mdl::BrushNode>>{};
     auto raw = std::vector<mdl::Node*>{};
-    for (size_t i = 0; i < geometry.brushes.size(); ++i)
+    for (auto& brush : geometry.brushes)
     {
-      auto& brush = geometry.brushes[i];
       // Touching the seed cap is expected; a valid positive-volume intersection
       // is not. Test on a detached copy, never on native source contents.
       if (brush.bounds().intersects(m_seed->brush.bounds()))
@@ -445,13 +438,6 @@ bool SurfRampTool::rebuild()
       }
       for (auto& face : brush.faces())
       {
-        // Internal and terminal cross-sections are construction caps, not the
-        // riding skin. They remain available as end profiles for later builds.
-        if (isCap(face, geometry.stations[i]) || isCap(face, geometry.stations[i + 1]))
-        {
-          face.setMaterialName("tools/toolsnodraw");
-        }
-        face.setSourceLightmapScale(16);
         face.setMaterial(map.materialManager().material(face.materialName()));
       }
       candidates.push_back(std::make_unique<mdl::BrushNode>(std::move(brush)));

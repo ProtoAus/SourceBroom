@@ -22,6 +22,9 @@
 #include "base/Color.h"
 #include "render/Renderable.h"
 
+#include "vm/bbox.h"
+
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -45,6 +48,16 @@ namespace render
 {
 class RenderBatch;
 struct ShaderConfig;
+
+struct SourceLightSprite
+{
+  RgbaF light;
+  RgbaF ambient; // Zero alpha disables the shadow tint for ordinary lights.
+  float verticalOffset;
+};
+
+std::optional<SourceLightSprite> sourceLightSprite(
+  const mdl::EntityNode& node, const vm::bbox3f& frameBounds);
 
 class EntityModelRenderer
 {

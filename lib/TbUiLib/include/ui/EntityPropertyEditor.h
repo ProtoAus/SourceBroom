@@ -63,6 +63,9 @@ public:
   explicit EntityPropertyEditor(MapDocument& document, QWidget* parent = nullptr);
   ~EntityPropertyEditor() override;
 
+signals:
+  void showSourceOutputsChanged(bool show);
+
 private:
   void OnCurrentRowChanged();
 

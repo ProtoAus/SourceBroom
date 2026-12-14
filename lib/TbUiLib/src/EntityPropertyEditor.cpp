@@ -275,6 +275,11 @@ void EntityPropertyEditor::createGui()
 
   connect(
     m_propertyGrid,
+    &EntityPropertyGrid::showSourceOutputsChanged,
+    this,
+    &EntityPropertyEditor::showSourceOutputsChanged);
+  connect(
+    m_propertyGrid,
     &EntityPropertyGrid::currentRowChanged,
     this,
     &EntityPropertyEditor::OnCurrentRowChanged);

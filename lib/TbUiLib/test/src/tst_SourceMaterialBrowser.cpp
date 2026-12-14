@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QOpenGLContext>
@@ -486,6 +487,23 @@ TEST_CASE("Source material picker stages names and applies only explicit fresh i
   CHECK(folders->topLevelItem(0)->text(0) == "All materials (3)");
   CHECK(folders->topLevelItem(0)->childCount() == 2);
   REQUIRE(apply->isEnabled());
+  SECTION(
+    "pinstripe requires explicit fresh faces and rejects a whole brush or two sides")
+  {
+    auto* pinstripe = child<QPushButton>(picker, "sourceMaterialPinstripe");
+    CHECK_FALSE(pinstripe->isEnabled());
+    mdl::deselectAll(map);
+    mdl::selectBrushFaces(map, {{*brush, 0}, {*brush, 1}});
+    picker.selectMaterialName("brick/nested/red_wall");
+    REQUIRE(pinstripe->isEnabled());
+    pinstripe->pressed();
+    picker.selectMaterialName("tools/toolsnodraw");
+    pinstripe->clicked();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    pinstripe->click();
+    CHECK(child<QLabel>(picker, "sourceMaterialStatus")->text().contains("open strip"));
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  }
   SECTION("explicit apply is undoable and repeated apply never clears material")
   {
     apply->click();

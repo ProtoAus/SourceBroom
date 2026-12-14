@@ -17,6 +17,7 @@
 #include "gl/GlManager.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionManager.h"
+#include "mdl/EntityModel.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
@@ -139,6 +140,30 @@ struct RecentScope
   }
 };
 } // namespace
+
+TEST_CASE(
+  "Entity browser turns only Source player thumbnails left and fits the sun billboard")
+{
+  const auto forward = vm::vec3f{1, 0, 0};
+  const auto left = vm::vec3f{0, 1, 0};
+  const auto view = vm::quatf{vm::vec3f{0, 1, 0}, vm::to_radians(20.0f)};
+  for (const auto format : {mdl::MapFormat::SourceVMF, mdl::MapFormat::Standard})
+  {
+    const auto source = format == mdl::MapFormat::SourceVMF;
+    for (const auto* name : {"info_player_start", "info_player_deathmatch"})
+    {
+      const auto rotation =
+        entityBrowserModelRotation(format, name, mdl::Orientation::Oriented, view);
+      CHECK(vm::is_equal(rotation * forward, view * (source ? left : forward), 0.0001f));
+    }
+    const auto teleport = entityBrowserModelRotation(
+      format, "info_teleport_destination", mdl::Orientation::Oriented, view);
+    CHECK(teleport == view);
+    const auto sun = entityBrowserModelRotation(
+      format, "light_environment", mdl::Orientation::ViewPlaneParallel, view);
+    CHECK(vm::is_equal(sun * forward, source ? forward : view * forward, 0.0001f));
+  }
+}
 
 TEST_CASE("Entity browser groups Source entities by kind with important kinds first")
 {

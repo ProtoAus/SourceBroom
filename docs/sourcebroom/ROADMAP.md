@@ -1,5 +1,21 @@
 # SourceBroom alpha roadmap
 
+## Surf authoring: entity previews and ramp materials — 2026-12-14
+
+Native Source maps now show light RGB and a subdued sun ambient rim, use a
+feet-anchored surf standing hull for the three player/destination helpers and
+apply additive blending only to the teleport helper’s floor ring. The entity browser turns the two player thumbnails,
+not placed entities. Basic FGD hints, an explicit missing-only surf light preset
+and opt-in outputs simplify the [inspector](SOURCE_TOOLS.md).
+
+The [Surf Ramp Builder](SURF_RAMP_BUILDER.md) extends each side's material,
+nodraws new hidden caps, combines consecutive straight sections and can project
+stripes through bends from the seed’s current placement. On an existing open
+strip the first selected face anchors the texture, even in the middle.
+Verified with synthetic native save/reopen, history, Qt and OpenGL tests; no
+claim of perfect nonlinear UV warping, compiled gameplay or cross-game asset
+availability. Check installed artwork and play-test the compiled ramp in game.
+
 ## First downloadable release and self-update — 2026-11-29
 
 A7 packaging: SourceBroom now has its own semantic versions (`v0.1.0` tags; upstream

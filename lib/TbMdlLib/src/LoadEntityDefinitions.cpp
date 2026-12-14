@@ -19,17 +19,47 @@
 
 #include "mdl/LoadEntityDefinitions.h"
 
+#include "el/Expression.h"
+#include "el/Value.h"
 #include "fs/DiskIO.h"
 #include "mdl/DefParser.h"
 #include "mdl/EntParser.h"
 #include "mdl/FgdParser.h"
 
 #include "kd/path_utils.h"
+#include "kd/string_compare.h"
 
 namespace tb::mdl
 {
 namespace
 {
+
+void normalizeSourcePointPreview(EntityDefinition& definition)
+{
+  auto& point = definition.pointEntityDefinition;
+  if (!point)
+  {
+    return;
+  }
+  const auto& name = definition.name;
+  if (
+    kdl::ci::str_is_equal(name, "info_player_start")
+    || kdl::ci::str_is_equal(name, "info_player_deathmatch")
+    || kdl::ci::str_is_equal(name, "info_teleport_destination"))
+  {
+    // The standing hull starts at the feet, not the centre of the editor model.
+    point->bounds = vm::bbox3d{{-16, -16, 0}, {16, 16, 62}};
+  }
+  else if (
+    kdl::ci::str_is_equal(name, "light_spot")
+    && point->modelDefinition == ModelDefinition{})
+  {
+    // Some FGDs specify only Hammer's lightprop helper. Fall back to the bulb
+    // after inheritance so that an explicit or inherited preview always wins.
+    point->modelDefinition = ModelDefinition{
+      el::ExpressionNode{el::LiteralExpression{el::Value{"editor/light.vmt"}}}};
+  }
+}
 
 template <typename Parser, typename... Args>
 Result<std::vector<EntityDefinition>> loadEntityDefinitions(
@@ -54,7 +84,17 @@ Result<std::vector<EntityDefinition>> loadEntityDefinitions(
   if (extension == ".fgd")
   {
     return loadEntityDefinitions<FgdParser>(
-      path, status, defaultColor, path, normalizeSourceStudioProperties);
+             path, status, defaultColor, path, normalizeSourceStudioProperties)
+           | kdl::transform([&](auto definitions) {
+               if (normalizeSourceStudioProperties)
+               {
+                 for (auto& definition : definitions)
+                 {
+                   normalizeSourcePointPreview(definition);
+                 }
+               }
+               return definitions;
+             });
   }
   if (extension == ".def")
   {

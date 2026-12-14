@@ -743,6 +743,25 @@ not permission to insert every missing property into the VMF. FGD input/output
 declarations are not fabricated as ordinary keyvalue rows; a genuine stored
 keyvalue with the same name is still retained.
 
+Source starts with **Show default properties** off. Existing keys stay visible.
+A shorter list of editable hints includes naming and direction properties plus
+brightness, local falloff and style, spotlight cones or sun ambient where the FGD
+defines them. Inspecting these hints doesn't write them. To author starter values,
+select one light and choose **Set default properties → Fill missing surf light
+settings**. This adds only absent fields in one undo step: white brightness 80,
+50% distance 800 and style 0 for local lights, or warm sun, cool ambient and a
+−53° pitch for `light_environment`. These are a starting point, not baked results.
+
+When the editor sprites are mounted, light billboards show the RGB part of
+`_light`; the centered sun uses `_ambient` only for its dark rim. The sun keeps
+its original midtones without the map exposure boost. Brightness does not change
+the icon size. On the teleport helper only its floor ring uses additive blending;
+the standing figure stays solid. Player starts, deathmatch starts and teleport destinations
+show a 32×32×62 standing hull, measured up from the feet. The player-thumbnail
+rotation is confined to the browser. None of these helpers edits entity angles.
+
+Enable **Show Source Outputs** next to **Show default properties** to see the
+connections editor. Hiding it does not delete or disable any outputs.
 For a single selected existing entity, its Source outputs table keeps the native
 order and repeated event names. Edit target/input/parameter/delay/fire-count
 fields, add or remove ordinary rows, then use normal undo/redo. Special targets
@@ -752,6 +771,15 @@ editing unavailable. FGD hints do not prove that an entity/input/event exists in
 all Source games. Native save guards remain authoritative.
 
 ## Material progress and base-image limits
+
+A VMF side stores a **material name**, not the image. Seeing the texture in the
+editor does not mount it in the game, and compiling does not automatically pack
+VMT/VTF files. Check the runtime's missing-material list and its mounted games
+before repainting a correctly named face. In World of Surf with lazy add-ons,
+`fs_useaddons "steam:Team Fortress 2/tf" "steam:Counter-Strike Global Offensive/csgo"`
+before `map <name>` requests those installed packs for the session. CS:GO assets
+require a Source 1 installation, not just CS2. For distribution, prefer content
+available to your players or pack your own redistributable materials.
 
 For native Source maps, Material Collections settings group the configured root
 and gameinfo-mounted content under the active **game/profile name**. This is a

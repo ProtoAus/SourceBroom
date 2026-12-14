@@ -338,10 +338,7 @@ class SourceOutputsEditor : public QWidget
   void refresh()
   {
     m_refreshing = true;
-    const auto native =
-      m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
-    setVisible(native);
-    const auto* entity = native ? selected() : nullptr;
+    const auto* entity = isHidden() ? nullptr : selected();
     m_table->setRowCount(0);
     m_add->setEnabled(entity != nullptr);
     m_remove->setEnabled(entity != nullptr);
@@ -481,10 +478,18 @@ public:
         apply(std::move(rows));
       }
     });
+    hide();
     m_connection += document.documentWasLoadedNotifier.connect([this] { refresh(); });
     m_connection += document.documentDidChangeNotifier.connect([this] { refresh(); });
     m_connection +=
       document.selectionDidChangeNotifier.connect([this](const auto&) { refresh(); });
+    refresh();
+  }
+
+  void setShowSourceOutputs(const bool show)
+  {
+    setVisible(
+      show && m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF);
     refresh();
   }
 };
@@ -509,7 +514,14 @@ void EntityInspector::createGui(AppController& appController, MapDocument& docum
   m_splitter->setObjectName("EntityInspector_Splitter");
 
   m_splitter->addWidget(createEntityPropertyEditor(document, m_splitter));
-  m_splitter->addWidget(new SourceOutputsEditor{document, m_splitter});
+  auto* outputs = new SourceOutputsEditor{document, m_splitter};
+  m_splitter->addWidget(outputs);
+  m_splitter->setCollapsible(1, false);
+  connect(
+    m_attributeEditor,
+    &EntityPropertyEditor::showSourceOutputsChanged,
+    outputs,
+    &SourceOutputsEditor::setShowSourceOutputs);
   m_splitter->addWidget(createEntityBrowser(appController, document, m_splitter));
 
   // when the window resizes, keep the attribute editor size constant

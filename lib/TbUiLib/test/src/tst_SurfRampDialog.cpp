@@ -87,6 +87,7 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
     map, {mdl::BrushFaceHandle{*seed, *seed->brush().findFace(vm::vec3d{1, 0, 0})}});
   REQUIRE(window.canBuildSurfRamp());
   QAction* action = nullptr;
+  QAction* pinstripe = nullptr;
   QAction* noTool = nullptr;
   for (auto* menu : window.findChildren<QMenu*>())
   {
@@ -96,6 +97,10 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
       {
         action = candidate;
       }
+      if (candidate->text() == "Pinstripe Selected Faces")
+      {
+        pinstripe = candidate;
+      }
       if (candidate->text() == "Deactivate Current Tool")
       {
         noTool = candidate;
@@ -103,6 +108,7 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
     }
   }
   REQUIRE(action);
+  REQUIRE(pinstripe);
   REQUIRE(noTool);
   REQUIRE(QTest::qWaitFor([&] { return action->isEnabled(); }));
   action->trigger();
@@ -186,6 +192,13 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
   CHECK(window.findChildren<SurfRampDialog*>().size() == 1);
   CHECK(bytes() == original);
   build = button("surfRampBuild");
+  auto* keep = dialog->findChild<QCheckBox*>("surfRampKeepMaterials");
+  auto* follow = dialog->findChild<QCheckBox*>("surfRampPinstripe");
+  REQUIRE(keep);
+  REQUIRE(follow);
+  CHECK(keep->isChecked());
+  CHECK_FALSE(follow->isChecked());
+  follow->click();
   spin("surfRampYaw")->setValue(90);
   spin("surfRampLength")->setValue(1024);
   REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));

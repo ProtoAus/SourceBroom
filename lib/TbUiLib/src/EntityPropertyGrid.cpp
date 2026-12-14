@@ -34,14 +34,20 @@
 #include <QToolButton>
 
 #include "base/Macros.h"
+#include "mdl/CommandProcessor.h"
+#include "mdl/EditorContext.h"
 #include "mdl/EntityNodeBase.h" // IWYU pragma: keep
 #include "mdl/Map.h"
-#include "mdl/CommandProcessor.h"
-#include "mdl/Map_SourceProps.h"
+#include "mdl/MapFormat.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Groups.h"
+#include "mdl/Map_Nodes.h"
+#include "mdl/Map_SourceProps.h"
+#include "mdl/ModelUtils.h"
 #include "mdl/Node.h"
+#include "mdl/NodeContents.h"
 #include "mdl/Transaction.h"
+#include "mdl/WorldNode.h"
 #include "ui/AutoSizeTableRows.h"
 #include "ui/BitmapButton.h"
 #include "ui/BorderLine.h"
@@ -56,6 +62,7 @@
 #include "kd/contracts.h"
 #include "kd/flat_set.h"
 #include "kd/ranges/to.h"
+#include "kd/string_compare.h"
 #include "kd/string_format.h"
 #include "kd/vector_utils.h"
 
@@ -67,6 +74,55 @@
 
 namespace tb::ui
 {
+
+namespace
+{
+// A deliberate authoring action, separate from the read-only FGD hints. Build a
+// single replacement so that the complete preset is one native, undoable edit.
+void fillMissingSurfLight(mdl::Map& map)
+{
+  const auto nodes = map.selection().allEntities();
+  if (
+    !map.vmfScene() || !map.isCurrentDocumentStateObservable()
+    || map.isReadOnlyVmfPreview() || map.commandProcessor().isTransactionActive()
+    || nodes.size() != 1 || !map.editorContext().editable(*nodes.front())
+    || !map.editorContext().visible(*nodes.front()))
+  {
+    return;
+  }
+  auto* node = nodes.front();
+  auto entity = node->entity();
+  const auto add = [&](const std::string& key, const std::string& value) {
+    if (std::ranges::none_of(entity.properties(), [&](const auto& p) {
+          return kdl::ci::str_is_equal(p.key(), key);
+        }))
+    {
+      entity.addOrUpdateProperty(key, value);
+    }
+  };
+  if (entity.classname() == "light_environment")
+  {
+    add("_light", "255 236 168 400");
+    add("_ambient", "191 230 255 120");
+    add("pitch", "-53");
+  }
+  else if (entity.classname() == "light" || entity.classname() == "light_spot")
+  {
+    add("_light", "255 255 255 80");
+    add("_fifty_percent_distance", "800");
+    add("style", "0");
+  }
+  if (entity.properties() != node->entity().properties())
+  {
+    mdl::updateNodeContents(
+      map,
+      "Fill Missing Surf Light Settings",
+      {{node, mdl::NodeContents{std::move(entity)}}},
+      mdl::collectContainingGroups(kdl::vec_static_cast<mdl::Node*>(nodes)),
+      false);
+  }
+}
+} // namespace
 
 EntityPropertyGrid::EntityPropertyGrid(MapDocument& document, QWidget* parent)
   : QWidget{parent}
@@ -419,6 +475,23 @@ void EntityPropertyGrid::createGui()
     [&](const bool /* checked */) { removeSelectedProperties(); });
 
   auto* setDefaultPropertiesMenu = new QMenu{this};
+  auto* surfLight = setDefaultPropertiesMenu->addAction(
+    tr("Fill missing surf light settings"), this, [this] {
+      fillMissingSurfLight(m_document.map());
+    });
+  surfLight->setObjectName("fillMissingSurfLight");
+  surfLight->setVisible(false);
+  connect(setDefaultPropertiesMenu, &QMenu::aboutToShow, this, [this, surfLight] {
+    const auto& map = m_document.map();
+    const auto nodes = map.selection().allEntities();
+    const auto name = nodes.size() == 1 ? nodes[0]->entity().classname() : "";
+    surfLight->setVisible(
+      map.vmfScene()
+      && (name == "light" || name == "light_spot" || name == "light_environment"));
+    surfLight->setEnabled(
+      !map.isReadOnlyVmfPreview() && map.isCurrentDocumentStateObservable()
+      && !map.commandProcessor().isTransactionActive());
+  });
   setDefaultPropertiesMenu->addAction(tr("Set existing default properties"), this, [&]() {
     setDefaultEntityProperties(
       m_document.map(), mdl::SetDefaultPropertyMode::SetExisting);
@@ -442,6 +515,14 @@ void EntityPropertyGrid::createGui()
     this,
     [&](const int state) { m_model->setShowDefaultRows(state == Qt::Checked); });
   m_showDefaultPropertiesCheckBox->setChecked(m_model->showDefaultRows());
+
+  auto* showSourceOutputs = new QCheckBox{tr("Show Source Outputs"), this};
+  showSourceOutputs->setObjectName("showSourceOutputs");
+  connect(
+    showSourceOutputs,
+    &QCheckBox::toggled,
+    this,
+    &EntityPropertyGrid::showSourceOutputsChanged);
 
   connect(m_table, &EntityPropertyTable::addRowShortcutTriggered, this, [&]() {
     addProperty(false);
@@ -488,16 +569,28 @@ void EntityPropertyGrid::createGui()
     emit currentRowChanged();
   });
 
-  // Shortcuts
-
-  auto* toolBar = createMiniToolBarLayout(
+  // Keep the two checkboxes together below the buttons in the narrow Source inspector.
+  auto* toolBar = new QBoxLayout{QBoxLayout::LeftToRight};
+  auto* buttons = createMiniToolBarLayout(
     m_addPropertyButton,
     m_addProtectedPropertyButton,
     m_removePropertiesButton,
     LayoutConstants::WideHMargin,
-    m_setDefaultPropertiesButton,
-    LayoutConstants::WideHMargin,
-    m_showDefaultPropertiesCheckBox);
+    m_setDefaultPropertiesButton);
+  toolBar->addLayout(buttons);
+  toolBar->setAlignment(buttons, Qt::AlignLeft);
+  toolBar->addLayout(
+    createMiniToolBarLayout(m_showDefaultPropertiesCheckBox, showSourceOutputs));
+  const auto updateFormat = [this, toolBar, showSourceOutputs] {
+    const auto source =
+      m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+    toolBar->setDirection(source ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    showSourceOutputs->setVisible(source);
+    showSourceOutputs->setChecked(false);
+    m_model->setShowDefaultRows(!source);
+  };
+  updateFormat();
+  m_notifierConnection += m_document.documentWasLoadedNotifier.connect(updateFormat);
 
   auto* layout = new QVBoxLayout{};
   layout->setContentsMargins(0, 0, 0, 0);

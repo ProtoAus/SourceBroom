@@ -97,6 +97,7 @@ public:
   uint64_t propertySelectionGeneration() const { return m_propertySelectionGeneration; }
 signals:
   void currentRowChanged();
+  void showSourceOutputsChanged(bool show);
   // Explicit mouse/keyboard intent, never model reset/selection restoration.
   void propertySelectionRequested();
 };

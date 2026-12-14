@@ -34,6 +34,8 @@ class SurfRampDialog : public QDialog
   QDoubleSpinBox* m_span = nullptr;
   QDoubleSpinBox* m_resolution = nullptr;
   QCheckBox* m_integer = nullptr;
+  QCheckBox* m_keepMaterials = nullptr;
+  QCheckBox* m_pinstripe = nullptr;
   QLineEdit* m_material = nullptr;
   QLabel* m_status = nullptr;
   QLabel* m_sectionLabel = nullptr;
