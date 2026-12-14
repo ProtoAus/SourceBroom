@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTableWidget>
 #include <QTest>
@@ -125,11 +126,17 @@ TEST_CASE(
   toggle->click();
   REQUIRE(table->rowCount() == 2);
   REQUIRE_FALSE(inspector.findChild<QPushButton*>("sourceBrowseProps"));
-  // Showing the panel queues a splitter resize, then a scrollbar/layout pass.
-  // Drain both before measuring the stretch columns independently of the popup.
-  CHECK(QTest::qWaitFor([&] {
-    return std::abs(table->horizontalHeader()->length() - table->viewport()->width())
-           <= 1;
+  // The header can already fit the old viewport while the splitter still has a
+  // queued resize. Give both rows room, then wait for the actual viewport to
+  // catch up so a late vertical scrollbar can't change the popup's baseline.
+  const auto rowsHeight = table->rowHeight(0) + table->rowHeight(1);
+  table->setMinimumHeight(
+    rowsHeight + table->horizontalHeader()->height() + 2 * table->frameWidth() + 16);
+  REQUIRE(QTest::qWaitFor([&] {
+    return table->viewport()->height() >= rowsHeight
+           && !table->verticalScrollBar()->isVisible()
+           && std::abs(table->horizontalHeader()->length() - table->viewport()->width())
+                <= 1;
   }));
   auto descriptions = QStringList{};
   for (auto col = 0; col < 7; ++col)
