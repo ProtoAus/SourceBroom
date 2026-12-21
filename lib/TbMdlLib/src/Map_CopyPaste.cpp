@@ -41,6 +41,7 @@
 #include "mdl/PatchNode.h"
 #include "mdl/Transaction.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 
 #include "kd/contracts.h"
@@ -50,11 +51,13 @@
 #include "kd/vector_utils.h"
 
 #include <algorithm>
+#include <charconv>
 #include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 
 namespace tb::mdl
@@ -358,43 +361,110 @@ std::vector<std::unique_ptr<Node>> cloneSelectedNodes(const Map& map)
   return roots;
 }
 
+// One ASCII comment survives clipboard newline and character-set conversions.
+// The MAP body remains useful to other editors but is never a native fallback.
+std::string encodeClipboard(const std::string& text)
+{
+  constexpr auto digits = std::string_view{"0123456789abcdef"};
+  auto result = "v1 " + generateUuid() + " " + std::to_string(text.size()) + ":";
+  result.reserve(result.size() + 2 * text.size());
+  for (const auto byte : text)
+  {
+    const auto c = static_cast<unsigned char>(byte);
+    result += digits[c >> 4];
+    result += digits[c & 15];
+  }
+  return result;
+}
+
+std::optional<std::string> decodeClipboard(std::string_view header)
+{
+  if (!header.starts_with("v1 "))
+  {
+    return std::nullopt;
+  }
+  const auto space = header.find(' ', 3);
+  const auto colon = header.find(':', space);
+  if (space == 3 || colon == std::string_view::npos)
+  {
+    return std::nullopt;
+  }
+  size_t length = 0;
+  const auto [end, error] =
+    std::from_chars(header.data() + space + 1, header.data() + colon, length);
+  header.remove_prefix(colon + 1);
+  if (
+    error != std::errc{} || end != header.data() - 1 || length == 0
+    || length > VmfScene::MaxClipboardBytes || header.size() != length * 2)
+  {
+    return std::nullopt;
+  }
+  auto result = std::string(length, '\0');
+  for (auto& c : result)
+  {
+    unsigned char value = 0;
+    const auto [next, ec] = std::from_chars(header.data(), header.data() + 2, value, 16);
+    if (ec != std::errc{} || next != header.data() + 2)
+    {
+      return std::nullopt;
+    }
+    c = static_cast<char>(value);
+    header.remove_prefix(2);
+  }
+  return result;
+}
+
 bool pasteNativeVmfCopy(Map& map, const std::string& token)
 {
   const auto* copy = map.nativeVmfCopy();
-  if (!copy || token.empty() || copy->token != token)
+  auto local = copy && copy->token == token;
+  if (local)
+  {
+    auto roots = std::vector<Node*>{};
+    for (const auto& root : copy->roots)
+    {
+      roots.push_back(root.get());
+    }
+    try
+    {
+      map.vmfScene()->validateDuplication(roots);
+    }
+    catch (const std::invalid_argument&)
+    {
+      // A Cut or a later deletion parked the originals. Import the snapshot
+      // instead of granting detached bindings authority in this document.
+      local = false;
+    }
+  }
+  auto transaction = Transaction{map, "Paste Nodes"};
+  auto addedNodes = std::vector<Node*>{};
+  if (local)
+  {
+    auto nodesToAdd = kdl::flat_map<Node*, std::vector<Node*>>{};
+    auto& parent = parentForNodes(map);
+    for (const auto& root : copy->roots)
+    {
+      nodesToAdd[&parent].push_back(root->cloneRecursively(map.worldBounds()));
+    }
+    addedNodes = addDuplicatedNodes(map, nodesToAdd);
+  }
+  else if (auto text = decodeClipboard(token))
+  {
+    addedNodes = addNativeClipboardNodes(map, std::move(*text));
+  }
+  else
   {
     map.logger().error()
-      << "Native VMF paste refused: these objects were copied from another map "
-         "(or are an older copy). Pasting between maps isn't supported yet, because "
-         "the clipboard text can't carry outputs, lightmap scales, smoothing groups or "
-         "displacements. Copy them again in this map.";
-    return false;
+      << "Missing or damaged native VMF clipboard data. Copy the objects again.";
   }
-
-  auto nodesToAdd = kdl::flat_map<Node*, std::vector<Node*>>{};
-  auto& parent = parentForNodes(map);
-  for (const auto& root : copy->roots)
-  {
-    nodesToAdd[&parent].push_back(root->cloneRecursively(map.worldBounds()));
-  }
-
-  auto transaction = Transaction{map, "Paste Nodes"};
-
-  const auto addedNodes = addDuplicatedNodes(map, nodesToAdd);
   if (addedNodes.empty())
   {
     transaction.cancel();
-    map.logger().error()
-      << "Native VMF paste duplicates the copied objects, so they must still be in "
-         "this map and visible.";
     return false;
   }
-
   deselectAll(map);
   selectNodes(map, collectSelectableNodes(addedNodes, map.editorContext()));
-  transaction.commit();
-
-  return true;
+  return transaction.commit();
 }
 
 } // namespace
@@ -411,11 +481,26 @@ std::string copySelectedNodes(Map& map)
     return serializeSelectedNodes(map);
   }
 
-  auto copy = std::make_unique<NativeVmfCopy>(
-    NativeVmfCopy{generateUuid(), cloneSelectedNodes(map)});
-  auto str = serializeNodes(map, copy->token);
-  map.setNativeVmfCopy(std::move(copy));
-  return str;
+  try
+  {
+    auto copy = std::make_unique<NativeVmfCopy>();
+    copy->roots = cloneSelectedNodes(map);
+    auto roots = std::vector<Node*>{};
+    for (const auto& root : copy->roots)
+    {
+      roots.push_back(root.get());
+    }
+    copy->token =
+      encodeClipboard(map.vmfScene()->clipboardText(roots, map.worldBounds()));
+    auto str = serializeNodes(map, copy->token);
+    map.setNativeVmfCopy(std::move(copy));
+    return str;
+  }
+  catch (const std::exception& e)
+  {
+    map.logger().error() << "Native VMF copy refused: " << e.what();
+    return {};
+  }
 }
 
 std::string serializeSelectedBrushFaces(Map& map)

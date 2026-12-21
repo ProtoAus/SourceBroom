@@ -79,9 +79,9 @@ std::optional<VmfEntryId> property(
   const VmfDocument& d, VmfEntryId block, const std::string& name)
 {
   auto result = std::optional<VmfEntryId>{};
-  for (const auto id : d.entries()[block].children)
+  for (const auto id : d.entry(block).children)
   {
-    if (!d.entries()[id].isBlock() && key(d, id) == name)
+    if (!d.entry(id).isBlock() && key(d, id) == name)
     {
       if (result)
       {
@@ -99,7 +99,7 @@ std::string value(const VmfDocument& d, VmfEntryId block, const std::string& nam
   {
     refuse(block, "missing " + name);
   }
-  return text(d, *d.entries()[*id].value);
+  return text(d, *d.entry(*id).value);
 }
 std::string quote(const std::string& s)
 {
@@ -311,7 +311,7 @@ bool referencesGeometry(const VmfDocument& d, VmfEntryId id)
     const auto classname = property(d, id, "classname");
     if (classname)
     {
-      const auto name = text(d, *d.entries()[*classname].value);
+      const auto name = text(d, *d.entry(*classname).value);
       if (unsafeClass(name))
       {
         return true;
@@ -327,9 +327,9 @@ bool supportedConnections(
   {
     return false;
   }
-  for (const auto row : d.entries()[block].children)
+  for (const auto row : d.entry(block).children)
   {
-    const auto& entry = d.entries()[row];
+    const auto& entry = d.entry(row);
     if (
       entry.isBlock()
       || !validSourceConnection({std::string{key(d, row)}, text(d, *entry.value), row}))
@@ -568,11 +568,11 @@ std::set<VmfEntryId> polygonCacheEdits(
   {
     const auto side = face.lineNumber() - 1;
     auto block = std::optional<VmfEntryId>{};
-    for (const auto child : d.entries()[side].children)
+    for (const auto child : d.entry(side).children)
     {
       if (key(d, child) == "point_data" || key(d, child) == "vertices_plus")
       {
-        if (block || !d.entries()[child].isBlock())
+        if (block || !d.entry(child).isBlock())
         {
           refuse(side, "duplicate, mixed or non-block native polygon cache");
         }
@@ -585,11 +585,11 @@ std::set<VmfEntryId> polygonCacheEdits(
     }
     const auto indexed = key(d, *block) == "point_data";
     auto cache = Cache{face.lineNumber(), *block, {}};
-    for (const auto row : d.entries()[*block].children)
+    for (const auto row : d.entry(*block).children)
     {
       const auto name = key(d, row);
       if (
-        d.entries()[row].isBlock() || !d.entries()[row].value
+        d.entry(row).isBlock() || !d.entry(row).value
         || (name != (indexed ? "point" : "v") && !(indexed && name == "numpts")))
       {
         refuse(row, "unknown or nested native polygon cache field");
@@ -598,7 +598,7 @@ std::set<VmfEntryId> polygonCacheEdits(
       {
         continue;
       }
-      const auto raw = text(d, *d.entries()[row].value);
+      const auto raw = text(d, *d.entry(row).value);
       const auto point = numbers(raw, indexed ? "nnnn" : "nnn", row);
       auto fields = std::vector<std::string>{};
       auto stream = std::istringstream{raw};
@@ -719,7 +719,7 @@ std::set<VmfEntryId> polygonCacheEdits(
       {
         continue; // Removing a side also removes its cache block.
       }
-      for (const auto row : d.entries()[cache.block].children)
+      for (const auto row : d.entry(cache.block).children)
       {
         rewrite->structure.push_back({VmfStructuralEdit::Type::Remove, row, {}});
       }
@@ -793,11 +793,11 @@ std::set<VmfEntryId> polygonCacheEdits(
   {
     const auto side = face.lineNumber() - 1;
     auto block = std::optional<VmfEntryId>{};
-    for (const auto child : d.entries()[side].children)
+    for (const auto child : d.entry(side).children)
     {
       if (key(d, child) == "point_data" || key(d, child) == "vertices_plus")
       {
-        if (block || !d.entries()[child].isBlock())
+        if (block || !d.entry(child).isBlock())
         {
           refuse(side, "duplicate, mixed or non-block native polygon cache");
         }
@@ -818,11 +818,11 @@ std::set<VmfEntryId> polygonCacheEdits(
     const auto& newRing = polygon.after;
     const auto& newForOld = polygon.indices;
     auto rows = std::vector<VmfEntryId>{};
-    for (const auto row : d.entries()[*block].children)
+    for (const auto row : d.entry(*block).children)
     {
       const auto name = key(d, row);
       if (
-        d.entries()[row].isBlock()
+        d.entry(row).isBlock()
         || (indexed ? (name != "numpts" && name != "point") : name != "v"))
       {
         refuse(*block, "unknown or nested native polygon cache field");
@@ -858,7 +858,7 @@ std::set<VmfEntryId> polygonCacheEdits(
     for (size_t rowIndex = 0; rowIndex < rows.size(); ++rowIndex)
     {
       const auto row = rows[rowIndex];
-      const auto raw = text(d, *d.entries()[row].value);
+      const auto raw = text(d, *d.entry(row).value);
       auto input = std::istringstream{raw};
       auto tokens = std::vector<std::string>(indexed ? 4 : 3);
       for (auto& token : tokens)
@@ -975,7 +975,7 @@ std::set<VmfEntryId> polygonCacheEdits(
     };
     if (!inPlace && polygon.afterFace && (!sameRing() || imprecise))
     {
-      for (const auto row : d.entries()[*block].children)
+      for (const auto row : d.entry(*block).children)
       {
         rewrite->structure.push_back({VmfStructuralEdit::Type::Remove, row, {}});
       }
@@ -1011,9 +1011,9 @@ bool opaque(
   {
     return true;
   }
-  for (const auto child : d.entries()[id].children)
+  for (const auto child : d.entry(id).children)
   {
-    if (!d.entries()[child].isBlock())
+    if (!d.entry(child).isBlock())
     {
       const auto owner = key(d, id);
       const auto name = key(d, child);
@@ -1064,7 +1064,7 @@ bool opaque(
           "alphas",
           "triangle_tags",
           "allowed_verts"};
-        for (const auto field : d.entries()[child].children)
+        for (const auto field : d.entry(child).children)
         {
           if (!fields.contains(key(d, field)))
           {
@@ -1104,7 +1104,7 @@ template <typename Resolve>
 Brush canonicalPolygonBrush(
   const VmfDocument& d, const Brush& brush, const VmfEntryId solid, Resolve resolve)
 {
-  if (!d.entries()[solid].isBlock() || key(d, solid) != "solid")
+  if (!d.entry(solid).isBlock() || key(d, solid) != "solid")
   {
     refuse(solid, "polygon cache source is not a native solid");
   }
@@ -1116,8 +1116,8 @@ Brush canonicalPolygonBrush(
     if (const auto side = resolve(face.lineNumber()))
     {
       if (
-        !d.entries()[*side].isBlock() || key(d, *side) != "side"
-        || d.entries()[*side].parent != solid || !sides.insert(*side).second)
+        !d.entry(*side).isBlock() || key(d, *side) != "side"
+        || d.entry(*side).parent != solid || !sides.insert(*side).second)
       {
         refuse(solid, "foreign or duplicate polygon cache side prototype");
       }
@@ -1280,7 +1280,7 @@ void validateAllowedVertexWords(
 {
   // Both branches encode the same 320-bit mask: Source uses ten 32-bit words,
   // Strata five 64-bit words. Parse integers losslessly, never through double.
-  auto stream = std::istringstream{text(d, *d.entries()[row].value)};
+  auto stream = std::istringstream{text(d, *d.entry(row).value)};
   stream.imbue(std::locale::classic());
   auto token = std::string{};
   for (size_t i = 0; i < wordCount; ++i)
@@ -1329,19 +1329,19 @@ void validateDisplacementOwnership(
   const VmfDocument& d, const VmfEntryId side, const size_t size)
 {
   auto found = false;
-  for (const auto block : d.entries()[side].children)
+  for (const auto block : d.entry(side).children)
   {
     if (key(d, block) != "dispinfo")
     {
       continue;
     }
-    if (found || !d.entries()[block].isBlock())
+    if (found || !d.entry(block).isBlock())
     {
       refuse(block, "ambiguous or wrong-shaped displacement ownership");
     }
     found = true;
     auto fields = std::set<std::string_view>{};
-    for (const auto field : d.entries()[block].children)
+    for (const auto field : d.entry(block).children)
     {
       const auto name = key(d, field);
       if (!fields.insert(name).second)
@@ -1352,14 +1352,12 @@ void validateDisplacementOwnership(
         name == "power" || name == "startposition" || name == "elevation"
         || name == "subdiv" || name == "flags")
       {
-        if (d.entries()[field].isBlock())
+        if (d.entry(field).isBlock())
         {
           refuse(field, "wrong-shaped displacement ownership scalar");
         }
         const auto values = numbers(
-          text(d, *d.entries()[field].value),
-          name == "startposition" ? "[nnn]" : "n",
-          field);
+          text(d, *d.entry(field).value), name == "startposition" ? "[nnn]" : "n", field);
         if (
           (name == "subdiv" || name == "flags")
           && (std::trunc(values[0]) != values[0] || values[0] < std::numeric_limits<int32_t>::min() || values[0] > std::numeric_limits<uint32_t>::max()))
@@ -1374,12 +1372,12 @@ void validateDisplacementOwnership(
       const auto allowed = name == "allowed_verts";
       if (
         (!vectors && !tags && !allowed && name != "distances" && name != "alphas")
-        || !d.entries()[field].isBlock())
+        || !d.entry(field).isBlock())
       {
         refuse(field, "opaque displacement ownership field");
       }
       auto rows = std::set<size_t>{};
-      for (const auto row : d.entries()[field].children)
+      for (const auto row : d.entry(field).children)
       {
         const auto rowName = key(d, row);
         auto index = size_t{};
@@ -1404,7 +1402,7 @@ void validateDisplacementOwnership(
             refuse(row, "unsupported native displacement ownership row");
           }
         }
-        if (d.entries()[row].isBlock())
+        if (d.entry(row).isBlock())
         {
           refuse(row, "nested displacement ownership attachment");
         }
@@ -1415,7 +1413,7 @@ void validateDisplacementOwnership(
         }
         const auto count = tags ? 2 * (size - 1) : size * (vectors ? 3 : 1);
         const auto values =
-          numbers(text(d, *d.entries()[row].value), std::string(count, 'n'), row);
+          numbers(text(d, *d.entry(row).value), std::string(count, 'n'), row);
         if (tags && std::ranges::any_of(values, [](const double v) {
               return std::trunc(v) != v || v < std::numeric_limits<int32_t>::min()
                      || v > std::numeric_limits<uint32_t>::max();
@@ -1474,7 +1472,7 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
     {
       refuse(entry, "misplaced or unvalidated polygon cache prevents ownership");
     }
-    for (const auto child : d.entries()[entry].children)
+    for (const auto child : d.entry(entry).children)
     {
       self(self, child, blocks);
     }
@@ -1484,7 +1482,12 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
     {
       validate(node);
     }
-    const auto source = resolve(node.lineNumber());
+    // Only live nodes have generated binding records. An archived solid (e.g.
+    // the last child removed from a pasted entity) already uses template IDs.
+    const auto provenance = [&](const size_t binding) -> std::optional<VmfEntryId> {
+      return live ? resolve(binding) : std::optional{binding - 1};
+    };
+    const auto source = provenance(node.lineNumber());
     if (!source)
     {
       return;
@@ -1520,7 +1523,7 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
     }
     auto edits = std::vector<VmfValueEdit>{};
     auto rewrite = PolygonCacheRewrite{}; // Validation only; emission recomputes it.
-    const auto normalized = canonicalPolygonBrush(d, node.brush(), *source, resolve);
+    const auto normalized = canonicalPolygonBrush(d, node.brush(), *source, provenance);
     const auto blocks =
       polygonCacheEdits(d, before->brush(), normalized, edits, true, &rewrite);
     checkLayout(checkLayout, *source, blocks);
@@ -1533,8 +1536,8 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
         {
           refuse(*source, "displacement ownership unsupported for this operation");
         }
-        for (auto parent = d.entries()[*source].parent; parent;
-             parent = d.entries()[*parent].parent)
+        for (auto parent = d.entry(*source).parent; parent;
+             parent = d.entry(*parent).parent)
         {
           if (key(d, *parent) == "entity")
           {
@@ -1693,7 +1696,7 @@ std::string freshSideText(
     {
       if (const auto field = property(*document, *attributes, name))
       {
-        return text(*document, *document->entries()[*field].value);
+        return text(*document, *document->entry(*field).value);
       }
     }
     return fallback;
@@ -4057,7 +4060,7 @@ void VmfScene::checkGeometryReferences(const VmfEntryId object) const
     {
       refuse(object, "unsupported native group component geometry owner");
     }
-    entry = m_document.entries()[*entry].parent;
+    entry = m_document.entry(*entry).parent;
   }
   if (m_geometryReferenceProblem)
   {
@@ -4109,7 +4112,7 @@ void VmfScene::validateDuplication(const std::vector<Node*>& nodes) const
       {
         refuse(*owner, "unsupported native group component duplication owner");
       }
-      owner = m_document.entries()[*owner].parent;
+      owner = m_document.entry(*owner).parent;
     }
     if (source && opaque(m_document, *source, &displacementSides, &polygonBlocks))
     {
@@ -4163,8 +4166,231 @@ void VmfScene::validateDuplication(const std::vector<Node*>& nodes) const
     check(check, *node, polygonBlocks);
   }
 }
-void VmfScene::validateAdditions(
-  const Node& parent, const std::vector<Node*>& nodes, const bool duplication) const
+namespace
+{
+// Parse with a smaller budget than opening a file. Only the selected closure is
+// portable: world settings, hidden wrappers and document-local visgroup IDs are not.
+VmfScene readClipboard(
+  std::string text, const vm::bbox3d& bounds, EntityPropertyConfig config)
+{
+  if (text.empty() || text.size() > VmfScene::MaxClipboardBytes)
+  {
+    refuse(0, "empty or oversized VMF clipboard");
+  }
+  auto removals = std::vector<VmfStructuralEdit>{};
+  const auto d = VmfDocument::parse(text, 250'000);
+  for (const auto root : d.roots())
+  {
+    const auto name = key(d, root);
+    if (!d.entry(root).isBlock() || (name != "world" && name != "entity"))
+    {
+      refuse(root, "unexpected VMF clipboard root");
+    }
+    if (name == "world")
+    {
+      for (const auto child : d.entry(root).children)
+      {
+        const auto field = key(d, child);
+        if (
+          d.entry(child).isBlock() ? field != "solid" && field != "group"
+                                   : field != "id" && field != "classname")
+        {
+          refuse(child, "unexpected clipboard world data");
+        }
+      }
+    }
+  }
+  for (VmfEntryId id = 0; id < d.entries().size(); ++id)
+  {
+    if (!d.entry(id).isBlock())
+    {
+      continue;
+    }
+    const auto name = key(d, id);
+    if (name == "hidden" && !d.entry(id).children.empty())
+    {
+      refuse(id, "hidden clipboard objects are unsupported");
+    }
+    if (name == "editor")
+    {
+      for (const auto child : d.entry(id).children)
+      {
+        if (d.entry(child).isBlock())
+        {
+          refuse(child, "opaque clipboard editor attachment");
+        }
+        const auto field = key(d, child);
+        if (
+          field == "visgroupid" || field == "visgroupshown"
+          || field == "visgroupautoshown")
+        {
+          removals.push_back({VmfStructuralEdit::Type::Remove, child, {}});
+        }
+      }
+    }
+  }
+  if (!removals.empty())
+  {
+    text = d.serialize({}, removals);
+  }
+  auto scene = VmfScene::read(std::move(text), bounds, std::move(config));
+  const auto& roots = scene.world().defaultLayer()->children();
+  if (roots.empty())
+  {
+    refuse(0, "no portable VMF objects");
+  }
+  scene.validateDuplication(roots);
+  return scene;
+}
+} // namespace
+
+std::string VmfScene::clipboardText(
+  const std::vector<Node*>& roots, const vm::bbox3d& bounds) const
+{
+  validateDuplication(roots);
+  const auto session = m_visgroups.beginEmission(m_document);
+  auto world = "world\n{\n\"id\" " + quote(nativeId(*m_activeWorld))
+               + "\n\"classname\" \"worldspawn\"\n";
+  auto entities = std::string{};
+  const auto append = [&](const auto& self, const Node& node) -> void {
+    auto& out = dynamic_cast<const EntityNode*>(&node) ? entities : world;
+    out += emitNode(node, m_originalNodes, session) + "\n";
+    if (world.size() + entities.size() > MaxClipboardBytes)
+    {
+      refuse(0, "native clipboard limit exceeded; copy a smaller selection");
+    }
+    // VMF groups are flat records; brush entities already emit their own solids.
+    if (dynamic_cast<const GroupNode*>(&node))
+    {
+      for (const auto* child : node.children())
+      {
+        self(self, *child);
+      }
+    }
+  };
+  for (const auto* node : roots)
+  {
+    append(append, *node);
+  }
+  auto text = world + "}\n" + entities;
+  // A Cut must never remove objects that cannot be reconstructed from this text.
+  auto checked =
+    readClipboard(std::move(text), bounds, m_activeWorld->entityPropertyConfig());
+  if (!checked.m_unsupportedGroupObjects.empty())
+  {
+    refuse(0, "unsupported clipboard group membership");
+  }
+  return checked.document().source();
+}
+
+std::vector<Node*> VmfScene::registerClipboard(
+  const Node& parent, std::string text, const vm::bbox3d& bounds)
+{
+  requireEditing();
+  auto source = readClipboard(std::move(text), bounds, parent.entityPropertyConfig());
+  auto& fragment = source.m_document;
+  const auto entries = m_document.m_templateEntries.size();
+  const auto bytes = m_document.m_templateText.size();
+  if (
+    !source.m_unsupportedGroupObjects.empty()
+    || entries + fragment.entries().size() > 1'000'000
+    || bytes + fragment.source().size() > 64 * 1024 * 1024)
+  {
+    refuse(0, "unsupported clipboard groups or retained clipboard budget exhausted");
+  }
+
+  // Rebase every document-relative reference once, before cloning. The parked
+  // baseline and its editable clone must agree on both output and terrain rows.
+  const auto base = VmfDocument::TemplateBase + entries;
+  const auto rebase = [&](const auto& self, Node& node) -> void {
+    node.setFilePosition(base + node.lineNumber(), 1);
+    if (auto* entity = dynamic_cast<EntityNode*>(&node))
+    {
+      auto data = entity->entity();
+      auto rows = data.sourceConnections();
+      for (auto& row : rows)
+      {
+        if (row.sourceEntry)
+        {
+          *row.sourceEntry += base;
+        }
+      }
+      data.setSourceConnections(std::move(rows));
+      entity->setEntity(std::move(data));
+    }
+    if (auto* brush = dynamic_cast<BrushNode*>(&node))
+    {
+      auto data = brush->brush();
+      for (size_t i = 0; i < data.faceCount(); ++i)
+      {
+        auto& face = data.face(i);
+        face.setFilePosition(base + face.lineNumber(), 1);
+        if (face.sourceDisplacement())
+        {
+          auto mesh = *face.sourceDisplacement();
+          mesh.m_entry += base;
+          const auto adjust = [&](auto& row) {
+            if (row.entry)
+            {
+              *row.entry += base;
+            }
+          };
+          adjust(mesh.m_startRow);
+          adjust(mesh.m_elevationRow);
+          for (auto* rows :
+               {&mesh.m_directionRows,
+                &mesh.m_distanceRows,
+                &mesh.m_alphaRows,
+                &mesh.m_offsetRows,
+                &mesh.m_offsetNormalRows})
+          {
+            std::ranges::for_each(*rows, adjust);
+          }
+          face.setSourceDisplacement(std::move(mesh));
+        }
+      }
+      brush->setBrush(std::move(data));
+    }
+    for (auto* child : node.children())
+    {
+      self(self, *child);
+    }
+  };
+  auto originals = NodeMap{};
+  auto owned = std::vector<std::unique_ptr<Node>>{};
+  auto nodes = std::vector<Node*>{};
+  for (auto* root : source.m_world->defaultLayer()->children())
+  {
+    rebase(rebase, *root);
+    collect(*root, originals);
+    owned.emplace_back(root->cloneRecursively(bounds));
+    nodes.push_back(owned.back().get());
+  }
+  m_clipboardWorlds.reserve(m_clipboardWorlds.size() + 1);
+  m_document.appendTemplates(std::move(fragment));
+  try
+  {
+    registerAdditionBatchImpl({{&parent, nodes}}, Addition::Clipboard);
+  }
+  catch (...)
+  {
+    m_document.m_templateEntries.resize(entries);
+    m_document.m_templateText.resize(bytes);
+    auto& keys = m_document.m_decodedKeys;
+    keys.erase(keys.lower_bound(base), keys.end());
+    throw;
+  }
+  m_originalNodes.merge(originals);
+  m_clipboardWorlds.push_back(std::move(source.m_world));
+  for (auto& node : owned)
+  {
+    node.release();
+  }
+  return nodes;
+}
+
+void VmfScene::validateAdditionParent(
+  const Node& parent, const std::vector<Node*>& nodes) const
 {
   if (!nodes.empty())
   {
@@ -4242,6 +4468,11 @@ void VmfScene::validateAdditions(
       refuse(0, "displacement copies require direct world ownership");
     }
   }
+}
+void VmfScene::validateAdditions(
+  const Node& parent, const std::vector<Node*>& nodes, const bool duplication) const
+{
+  validateAdditionParent(parent, nodes);
   if (duplication)
   {
     validateDuplication(nodes);
@@ -4292,11 +4523,35 @@ void VmfScene::registerAdditionBatch(
   const std::vector<std::pair<const Node*, std::vector<Node*>>>& batches,
   const bool duplication)
 {
+  registerAdditionBatchImpl(batches, duplication ? Addition::Duplicate : Addition::Fresh);
+}
+
+void VmfScene::registerAdditionBatchImpl(
+  const std::vector<std::pair<const Node*, std::vector<Node*>>>& batches,
+  const Addition mode)
+{
   requireEditing();
+  const auto duplication = mode == Addition::Duplicate;
+  const auto importing = mode == Addition::Clipboard;
+  const auto sourceEntry = [&](const size_t binding) -> std::optional<VmfEntryId> {
+    if (importing)
+    {
+      if (binding <= VmfDocument::TemplateBase)
+      {
+        refuse(0, "missing clipboard template");
+      }
+      return binding - 1;
+    }
+    return duplication ? prototype(binding) : std::nullopt;
+  };
   auto nodes = std::vector<Node*>{};
   for (const auto& [parent, children] : batches)
   {
-    if (parent)
+    if (parent && importing)
+    {
+      validateAdditionParent(*parent, children);
+    }
+    else if (parent)
     {
       validateAdditions(*parent, children, duplication);
     }
@@ -4345,7 +4600,7 @@ void VmfScene::registerAdditionBatch(
       return allocated;
     };
   const auto registerNode = [&](auto&& self, Node& node, size_t groupOwner) -> void {
-    const auto source = duplication ? prototype(node.lineNumber()) : std::nullopt;
+    const auto source = sourceEntry(node.lineNumber());
     const auto kind = dynamic_cast<EntityNode*>(&node)  ? GeneratedKind::Entity
                       : dynamic_cast<GroupNode*>(&node) ? GeneratedKind::Group
                                                         : GeneratedKind::Solid;
@@ -4361,7 +4616,7 @@ void VmfScene::registerAdditionBatch(
         Group{"Group " + additions.at(allocated).nativeId},
         std::move(linkId));
     }
-    if (duplication && kind != GeneratedKind::Group)
+    if ((duplication || importing) && kind != GeneratedKind::Group)
     {
       leafLinks.emplace_back(&node, generateUuid());
     }
@@ -4377,11 +4632,8 @@ void VmfScene::registerAdditionBatch(
       auto sides = std::set<size_t>{};
       for (const auto& face : brush->brush().faces())
       {
-        const auto originalSide =
-          duplication ? prototype(face.lineNumber()) : std::nullopt;
-        if (
-          originalSide
-          && (!source || m_document.entries()[*originalSide].parent != source))
+        const auto originalSide = sourceEntry(face.lineNumber());
+        if (originalSide && (!source || m_document.entry(*originalSide).parent != source))
         {
           refuse(
             source.value_or(0),
@@ -5136,7 +5388,7 @@ void VmfScene::validateSideState(const BrushNode& node) const
     {
       refuse(0, "generated solid acquired unregistered side");
     }
-    if (side && (!source || m_document.entries()[*side].parent != source
+    if (side && (!source || m_document.entry(*side).parent != source
                  || key(m_document, *side) != "side" || !prototypes.insert(*side).second))
     {
       refuse(0, "side prototype does not uniquely belong to native solid");
@@ -5152,9 +5404,9 @@ void VmfScene::validateSideState(const BrushNode& node) const
   if (generated == m_generated.end() && source)
   {
     auto baseline = std::set<size_t>{};
-    for (const auto child : m_document.entries()[*source].children)
+    for (const auto child : m_document.entry(*source).children)
     {
-      if (m_document.entries()[child].isBlock() && key(m_document, child) == "side")
+      if (m_document.entry(child).isBlock() && key(m_document, child) == "side")
       {
         baseline.insert(child + 1);
       }
@@ -5248,12 +5500,12 @@ void VmfScene::validateClipOwner(
     auto schemas = std::set<std::string_view>{};
     auto sides = size_t{0};
     auto cached = size_t{0};
-    for (const auto side : m_document.entries()[*source].children)
+    for (const auto side : m_document.entry(*source).children)
     {
       if (key(m_document, side) == "side")
       {
         ++sides;
-        for (const auto field : m_document.entries()[side].children)
+        for (const auto field : m_document.entry(side).children)
         {
           const auto name = key(m_document, field);
           if (name == "point_data" || name == "vertices_plus")
@@ -5271,8 +5523,8 @@ void VmfScene::validateClipOwner(
   }
   if (source)
   {
-    for (auto parent = m_document.entries()[*source].parent; parent;
-         parent = m_document.entries()[*parent].parent)
+    for (auto parent = m_document.entry(*source).parent; parent;
+         parent = m_document.entry(*parent).parent)
     {
       if (
         key(m_document, *parent) == "entity"
@@ -5518,7 +5770,7 @@ void VmfScene::registerCsgReplacements(
       {
         if (const auto entry = property(m_document, *attributes, name))
         {
-          return text(m_document, *m_document.entries()[*entry].value);
+          return text(m_document, *m_document.entry(*entry).value);
         }
       }
       return std::string{fallback};
@@ -6446,10 +6698,10 @@ void VmfScene::nodeEdits(
       return name == "_tb_def" && dynamic_cast<const WorldNode*>(before)
              && dynamic_cast<const WorldNode*>(after) && key(d, id) == "world"
              && std::none_of(
-               d.entries()[id].children.begin(),
-               d.entries()[id].children.end(),
+               d.entry(id).children.begin(),
+               d.entry(id).children.end(),
                [&](const auto child) {
-                 return d.entries()[child].isBlock() && key(d, child) == name;
+                 return d.entry(child).isBlock() && key(d, child) == name;
                });
     };
     auto names = std::set<std::string>{};
@@ -6500,9 +6752,9 @@ void VmfScene::nodeEdits(
     if (bc != ac)
     {
       auto blocks = std::vector<VmfEntryId>{};
-      for (const auto child : d.entries()[id].children)
+      for (const auto child : d.entry(id).children)
       {
-        if (d.entries()[child].isBlock() && key(d, child) == "connections")
+        if (d.entry(child).isBlock() && key(d, child) == "connections")
         {
           blocks.push_back(child);
         }
@@ -6950,7 +7202,7 @@ std::string VmfScene::emitNode(
       return record->second.nativeId;
     }
     const auto side = prototype(face.lineNumber());
-    if (!side || !source || d.entries()[*side].parent != source)
+    if (!side || !source || d.entry(*side).parent != source)
     {
       refuse(0, "native side provenance does not belong to emitted solid");
     }
@@ -7034,9 +7286,9 @@ std::string VmfScene::emitNode(
     // A partial brush-entity duplicate keeps the native owner payload, not its
     // unselected solids. Hidden wrappers remain lossless but lose copied solids.
     const auto removeOldSolids = [&](auto&& self, const VmfEntryId block) -> void {
-      for (const auto child : d.entries()[block].children)
+      for (const auto child : d.entry(block).children)
       {
-        if (d.entries()[child].isBlock())
+        if (d.entry(child).isBlock())
         {
           const auto name = key(d, child);
           if (name == "solid")
@@ -7105,9 +7357,9 @@ void VmfScene::membershipEdits(
     refuse(source, "foreign native group membership");
   }
   auto editors = std::vector<VmfEntryId>{};
-  for (const auto child : m_document.entries()[source].children)
+  for (const auto child : m_document.entry(source).children)
   {
-    if (m_document.entries()[child].isBlock() && key(m_document, child) == "editor")
+    if (m_document.entry(child).isBlock() && key(m_document, child) == "editor")
     {
       editors.push_back(child);
     }
@@ -7119,7 +7371,7 @@ void VmfScene::membershipEdits(
   auto fields = std::vector<VmfEntryId>{};
   if (!editors.empty())
   {
-    for (const auto child : m_document.entries()[editors.front()].children)
+    for (const auto child : m_document.entry(editors.front()).children)
     {
       if (key(m_document, child) == "groupid")
       {
@@ -7140,11 +7392,11 @@ void VmfScene::membershipEdits(
   if (!fields.empty())
   {
     const auto field = fields.front();
-    if (!m_document.entries()[field].value)
+    if (!m_document.entry(field).value)
     {
       refuse(source, "invalid native membership");
     }
-    const auto old = text(m_document, *m_document.entries()[field].value);
+    const auto old = text(m_document, *m_document.entry(field).value);
     if (desired.empty())
     {
       structure.push_back({VmfStructuralEdit::Type::Remove, field, {}});
@@ -7253,6 +7505,11 @@ std::string VmfScene::serialize(const WorldNode& world) const
   };
   for (const auto& [binding, before] : original)
   {
+    // Clipboard baselines are not objects in the loaded document.
+    if (binding > VmfDocument::TemplateBase)
+    {
+      break;
+    }
     if (!current.contains(binding))
     {
       removed.insert(binding - 1);
@@ -7304,6 +7561,10 @@ std::string VmfScene::serialize(const WorldNode& world) const
   }
   for (const auto& [binding, before] : original)
   {
+    if (binding > VmfDocument::TemplateBase)
+    {
+      break;
+    }
     const auto found = current.find(binding);
     if (found == current.end())
     {

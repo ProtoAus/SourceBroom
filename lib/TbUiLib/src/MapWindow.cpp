@@ -1449,7 +1449,11 @@ void MapWindow::cutSelection()
   {
     auto& map = m_document->map();
 
-    copyToClipboard();
+    const auto nodes = map.selection().nodes;
+    if (!copyToClipboard() || map.selection().nodes != nodes)
+    {
+      return;
+    }
     auto transaction = mdl::Transaction{map, "Cut"};
     if (!removeSelectedNodes(map))
     {
@@ -1468,7 +1472,7 @@ void MapWindow::copySelection()
   }
 }
 
-void MapWindow::copyToClipboard()
+bool MapWindow::copyToClipboard()
 {
   auto& map = m_document->map();
   const auto& selection = map.selection();
@@ -1476,18 +1480,27 @@ void MapWindow::copyToClipboard()
                    : selection.hasBrushFaces() ? serializeSelectedBrushFaces(map)
                                                : std::string{};
 
+  if (str.empty())
+  {
+    return false;
+  }
   auto* clipboard = QApplication::clipboard();
-  clipboard->setText(mapStringToUnicode(map.encoding(), str));
+  const auto text = mapStringToUnicode(map.encoding(), str);
+  clipboard->setText(text);
+  if (clipboard->text() != text)
+  {
+    logger().error() << "Could not put the selection on the clipboard.";
+    return false;
+  }
+  return true;
 }
 
 bool MapWindow::canCutSelection() const
 {
   const auto& map = m_document->map();
   const auto& selection = map.selection();
-  // Native paste duplicates the copied objects, which must still be in the map.
-  // Cut would delete them, so its paste could never succeed.
-  return !map.vmfScene() && widgetOrChildHasFocus(m_mapView) && selection.hasNodes()
-         && !m_mapView->toolBox().anyModalToolActive();
+  return !map.isReadOnlyVmfPreview() && widgetOrChildHasFocus(m_mapView)
+         && selection.hasNodes() && !m_mapView->toolBox().anyModalToolActive();
 }
 
 bool MapWindow::canCopySelection() const

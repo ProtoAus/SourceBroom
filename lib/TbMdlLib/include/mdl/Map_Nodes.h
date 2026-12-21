@@ -24,6 +24,7 @@
 #include "kd/flat_map.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace tb::mdl
@@ -60,6 +61,9 @@ std::vector<Node*> addNativeBrushesInTransaction(
  * native data. Their sources must still be live in this map. */
 std::vector<Node*> addDuplicatedNodes(
   Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+
+/** Paste a standalone, validated native VMF selection with new destination IDs. */
+std::vector<Node*> addNativeClipboardNodes(Map& map, std::string text);
 
 void duplicateSelectedNodes(Map& map);
 

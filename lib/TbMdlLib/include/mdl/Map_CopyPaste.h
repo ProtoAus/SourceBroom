@@ -30,9 +30,8 @@ class Node;
 
 enum class PasteType;
 
-/** Objects copied from a native VMF map, kept by that map. The clipboard text only
- * names the copy: it cannot carry outputs, lightmap scales, smoothing groups,
- * displacements or other native data, so paste uses these clones instead. */
+/** Same-document shortcut for a live copy, including map-local visgroups.
+ * The clipboard also carries a standalone native selection for other maps. */
 struct NativeVmfCopy
 {
   // Written into the clipboard text. Names the copy; grants nothing by itself.
@@ -45,7 +44,7 @@ struct NativeVmfCopy
 /** On a native VMF map the text begins with a marker line, so that a paste into a
  * native map never rebuilds these objects from their lossy MAP text. */
 std::string serializeSelectedNodes(Map& map);
-/** serializeSelectedNodes, also keeping a native VMF map's copy for paste. */
+/** Returns an empty string if the selection cannot safely be copied. */
 std::string copySelectedNodes(Map& map);
 std::string serializeSelectedBrushFaces(Map& map);
 

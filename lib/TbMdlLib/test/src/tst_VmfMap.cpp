@@ -5725,13 +5725,198 @@ TEST_CASE("VmfMap native copy and paste", "[vmf]")
     CHECK(readBinary(path) == original);
   }
 
-  SECTION("untrusted or stale native copies refuse without changing the map")
+  SECTION("a standalone copy survives Cut, source closure and overlapping IDs")
+  {
+    const auto cut = GENERATE(false, true);
+    CAPTURE(cut);
+    auto env = fs::TestEnvironment{};
+    const auto sourcePath = env.dir() / "from.vmf";
+    const auto destinationPath = env.dir() / "to.vmf";
+    const auto original = sourceData(nativeRamp(true));
+    const auto destination = nativeRamp(false);
+    writeBinary(sourcePath, original);
+    writeBinary(destinationPath, destination);
+    auto clipboard = std::string{};
+    {
+      auto fixture = MapFixture{};
+      auto& map = fixture.load(sourcePath, config);
+      selectNodes(map, {&ramp(map), &nativeNode(map, "9")});
+      clipboard = copySelectedNodes(map);
+      REQUIRE_FALSE(clipboard.empty());
+      if (cut)
+      {
+        auto transaction = Transaction{map, "Cut"};
+        REQUIRE(removeSelectedNodes(map));
+        REQUIRE(transaction.commit());
+        const auto removed = map.vmfScene()->serialize(map.worldNode());
+        REQUIRE(map.worldNode().defaultLayer()->childCount() == 0);
+        REQUIRE(paste(map, clipboard) == PasteType::Node);
+        REQUIRE(map.worldNode().defaultLayer()->childCount() == 2);
+        const auto pasted = map.vmfScene()->serialize(map.worldNode());
+        CHECK(
+          nativeFragment(pasted, "10").find("\"smoothing_groups\" \"3\"")
+          != std::string::npos);
+        map.undoCommand();
+        CHECK(map.vmfScene()->serialize(map.worldNode()) == removed);
+        map.undoCommand();
+        CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+        map.redoCommand();
+        map.redoCommand();
+        CHECK(map.vmfScene()->serialize(map.worldNode()) == pasted);
+      }
+    }
+    auto targetFixture = MapFixture{};
+    auto& target = targetFixture.load(destinationPath, config);
+    const auto entries = target.vmfScene()->document().entries().size();
+    REQUIRE(paste(target, clipboard) == PasteType::Node);
+    CHECK(target.vmfScene()->document().entries().size() == entries);
+    CHECK(target.vmfScene()->document().serialize() == destination);
+    REQUIRE(target.selection().nodes.size() == 2);
+    auto& brush = dynamic_cast<BrushNode&>(nativeNode(target, "10"));
+    auto& marker = dynamic_cast<EntityNode&>(nativeNode(target, "11"));
+    REQUIRE(marker.entity().sourceConnections().size() == 2);
+    target.editorContext().setAlignmentLock(false);
+    REQUIRE(translateSelection(target, {128, 0, 0}));
+    REQUIRE(paste(target, clipboard) == PasteType::Node);
+    const auto path = env.dir() / "standalone.vmf";
+    REQUIRE(target.saveAs(path).is_success());
+    const auto saved = readBinary(path);
+    CHECK(nativeFragment(saved, "2") == nativeFragment(destination, "2"));
+    CHECK(nativeFragment(saved, "9") == nativeFragment(destination, "9"));
+    CHECK(
+      nativeFragment(saved, "10").find("\"lightmapscale\" \"32\"") != std::string::npos);
+    CHECK(nativeFragment(saved, "12").find("[1 0 0 0.1250] 0.2500") != std::string::npos);
+    CHECK(nativeFragment(saved, "11").find("/*keep editor*/") != std::string::npos);
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(path, config);
+    REQUIRE(reopened.worldNode().defaultLayer()->childCount() == 6);
+    checkReopenedBrush(
+      dynamic_cast<BrushNode&>(nativeNode(reopened, "10")).brush(), brush.brush(), false);
+    const auto& rows =
+      dynamic_cast<EntityNode&>(nativeNode(reopened, "13")).entity().sourceConnections();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].value == "marker,Enable,,0,-1");
+    CHECK(rows[1].value == "marker,Disable,,1,-1");
+    for (auto i = 0; i < 3; ++i)
+    {
+      target.undoCommand();
+    }
+    CHECK(target.vmfScene()->serialize(target.worldNode()) == destination);
+    for (auto i = 0; i < 3; ++i)
+    {
+      target.redoCommand();
+    }
+    CHECK(target.vmfScene()->serialize(target.worldNode()) == saved);
+    CHECK(readBinary(sourcePath) == original);
+    CHECK(readBinary(destinationPath) == destination);
+  }
+
+  SECTION("portable groups, terrain and brush entities are editable after paste")
+  {
+    const auto kind =
+      GENERATE(std::string{"group"}, std::string{"terrain"}, std::string{"brush entity"});
+    CAPTURE(kind);
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "source.vmf";
+    const auto destination = env.dir() / "destination.vmf";
+    writeBinary(
+      path,
+      kind == "group"     ? nativeGroupedRamp()
+      : kind == "terrain" ? nativeDisplacementRoom()
+                          : nativeRamp(false));
+    writeBinary(destination, nativeGroupedRamp());
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    auto targetFixture = MapFixture{};
+    auto& target = targetFixture.load(destination, config);
+    auto& node = nativeNode(map, kind == "group" ? "10" : "2");
+    selectNodes(map, {&node});
+    if (kind == "brush entity")
+    {
+      REQUIRE(createBrushEntity(map, EntityDefinition{.name = "func_detail"}));
+      deselectAll(map);
+      selectNodes(map, {&node});
+    }
+    const auto clipboard = copySelectedNodes(map);
+    REQUIRE_FALSE(clipboard.empty());
+    REQUIRE(paste(target, clipboard) == PasteType::Node);
+    target.editorContext().setAlignmentLock(false);
+    REQUIRE(translateSelection(target, {0, 128, 0}));
+    const auto pasted = env.dir() / "pasted.vmf";
+    REQUIRE(target.saveAs(pasted).is_success());
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(pasted, config);
+    auto& root = nativeNode(reopened, "12");
+    if (kind == "group")
+    {
+      CHECK(dynamic_cast<GroupNode*>(&root));
+      CHECK(nativeNode(reopened, "13").parent() == &root);
+      CHECK(nativeNode(reopened, "14").parent() == &nativeNode(reopened, "13"));
+      CHECK(nativeNode(reopened, "2").parent() == &nativeNode(reopened, "11"));
+    }
+    else if (kind == "terrain")
+    {
+      CHECK(
+        nativeFragment(readBinary(pasted), "12").find("dispinfo") != std::string::npos);
+      CHECK(dynamic_cast<BrushNode&>(root).brush().bounds().min.y() == 128);
+    }
+    else
+    {
+      CHECK(dynamic_cast<EntityNode&>(root).entity().classname() == "func_detail");
+      CHECK(nativeNode(reopened, "13").parent() == &root);
+    }
+    REQUIRE(removeSelectedNodes(target));
+    CHECK(target.vmfScene()->serialize(target.worldNode()) == nativeGroupedRamp());
+    target.undoCommand();
+    CHECK(target.vmfScene()->serialize(target.worldNode()) == readBinary(pasted));
+  }
+
+  SECTION("a portable copy cannot bind an unrelated visgroup with the same number")
+  {
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "members.vmf";
+    const auto other = env.dir() / "other.vmf";
+    writeBinary(
+      path,
+      "visgroups { visgroup { name A visgroupid 7 color \"1 2 3\" } }\n"
+      "world { id 1 classname worldspawn }\n"
+      "entity { id 2 classname info_target editor { visgroupid 7 visgroupshown 1 color "
+      "\"6 5 4\" } }\n");
+    writeBinary(
+      other,
+      "visgroups { visgroup { name B visgroupid 7 color \"4 5 6\" } }\n"
+      "world { id 1 classname worldspawn }\n");
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    selectNodes(map, {&nativeNode(map, "2")});
+    const auto clipboard = copySelectedNodes(map);
+    REQUIRE_FALSE(clipboard.empty());
+    REQUIRE(paste(map, clipboard) == PasteType::Node);
+    const auto local = nativeFragment(map.vmfScene()->serialize(map.worldNode()), "3");
+    CHECK(local.find("visgroupid 7") != std::string::npos);
+    auto targetFixture = MapFixture{};
+    auto& target = targetFixture.load(other, config);
+    REQUIRE(paste(target, clipboard) == PasteType::Node);
+    const auto portable =
+      nativeFragment(target.vmfScene()->serialize(target.worldNode()), "2");
+    CHECK(portable.find("visgroup") == std::string::npos);
+    CHECK(portable.find("color \"6 5 4\"") != std::string::npos);
+    // Re-copying an imported template must not depend on either source map.
+    const auto next = copySelectedNodes(target);
+    REQUIRE_FALSE(next.empty());
+    REQUIRE(paste(map, next) == PasteType::Node);
+    const auto returned = nativeFragment(map.vmfScene()->serialize(map.worldNode()), "4");
+    CHECK(returned.find("visgroup") == std::string::npos);
+    CHECK(returned.find("color \"6 5 4\"") != std::string::npos);
+  }
+
+  SECTION("untrusted or incomplete native copies refuse without changing the map")
   {
     const auto operation = GENERATE(
-      std::string{"deleted source"},
-      std::string{"other map"},
+      std::string{"truncated"},
+      std::string{"malformed"},
       std::string{"unnamed copy"},
-      std::string{"replaced copy"});
+      std::string{"old format"});
     CAPTURE(operation);
     auto env = fs::TestEnvironment{};
     const auto path = env.dir() / "refusal control.vmf";
@@ -5743,14 +5928,15 @@ TEST_CASE("VmfMap native copy and paste", "[vmf]")
     auto& other = otherFixture.load(path, config);
     selectNodes(map, {&ramp(map)});
     auto clipboard = copySelectedNodes(map);
-    auto* target = &map;
-    if (operation == "deleted source")
+    auto* target = &other;
+    REQUIRE_FALSE(clipboard.empty());
+    if (operation == "truncated")
     {
-      REQUIRE(removeSelectedNodes(map));
+      clipboard.erase(clipboard.find('\n') - 2, 2);
     }
-    else if (operation == "other map")
+    else if (operation == "malformed")
     {
-      target = &other;
+      clipboard.replace(clipboard.find(':') + 1, 2, "00");
     }
     else if (operation == "unnamed copy")
     {
@@ -5758,8 +5944,8 @@ TEST_CASE("VmfMap native copy and paste", "[vmf]")
     }
     else
     {
-      selectNodes(map, {&nativeNode(map, "9")});
-      static_cast<void>(copySelectedNodes(map));
+      clipboard =
+        "// SourceBroom native VMF copy stale" + clipboard.substr(clipboard.find('\n'));
     }
     const auto childCount = target->worldNode().defaultLayer()->childCount();
     const auto selection = target->selection().nodes;

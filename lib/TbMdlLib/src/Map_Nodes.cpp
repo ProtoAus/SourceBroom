@@ -382,6 +382,11 @@ void deleteDetachedAdditions(const kdl::flat_map<Node*, std::vector<Node*>>& nod
   }
 }
 
+std::vector<Node*> addRegisteredNodes(
+  Map& map,
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  std::optional<uint64_t> ownedRoot);
+
 std::vector<Node*> addNodesImpl(
   Map& map,
   const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
@@ -418,6 +423,14 @@ std::vector<Node*> addNodesImpl(
     }
   }
 
+  return addRegisteredNodes(map, nodes, ownedRoot);
+}
+
+std::vector<Node*> addRegisteredNodes(
+  Map& map,
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
+  const std::optional<uint64_t> ownedRoot)
+{
   auto transaction = std::optional<Transaction>{};
   if (!ownedRoot)
   {
@@ -492,6 +505,24 @@ std::vector<Node*> addDuplicatedNodes(
   Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
 {
   return addNodesImpl(map, nodes, true);
+}
+
+std::vector<Node*> addNativeClipboardNodes(Map& map, std::string text)
+{
+  contract_pre(map.vmfScene() != nullptr);
+  auto& parent = parentForNodes(map);
+  auto nodes = kdl::flat_map<Node*, std::vector<Node*>>{};
+  try
+  {
+    nodes[&parent] =
+      map.vmfScene()->registerClipboard(parent, std::move(text), map.worldBounds());
+  }
+  catch (const std::exception& e)
+  {
+    map.logger().error() << "Native VMF paste refused: " << e.what();
+    return {};
+  }
+  return addRegisteredNodes(map, nodes, std::nullopt);
 }
 
 void duplicateSelectedNodes(Map& map)

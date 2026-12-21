@@ -327,9 +327,50 @@ VmfDocument VmfDocument::parse(
   }
 }
 
+void VmfDocument::appendTemplates(VmfDocument&& fragment)
+{
+  const auto offset = TemplateBase + m_templateText.size();
+  const auto base = TemplateBase + m_templateEntries.size();
+  auto keys = std::map<VmfEntryId, std::string>{};
+  for (auto& [id, name] : fragment.m_decodedKeys)
+  {
+    keys.emplace(id + base, std::move(name));
+  }
+  for (auto& e : fragment.m_entries)
+  {
+    e.key.offset += offset;
+    e.end += offset;
+    if (e.value)
+    {
+      e.value->offset += offset;
+    }
+    if (e.parent)
+    {
+      *e.parent += base;
+    }
+    for (auto& child : e.children)
+    {
+      child += base;
+    }
+  }
+  m_templateText.reserve(m_templateText.size() + fragment.m_source.size());
+  m_templateEntries.reserve(m_templateEntries.size() + fragment.m_entries.size());
+  m_templateText += fragment.m_source;
+  for (auto& e : fragment.m_entries)
+  {
+    m_templateEntries.push_back(std::move(e));
+  }
+  m_decodedKeys.merge(keys);
+}
+
+const VmfEntry& VmfDocument::entry(const VmfEntryId id) const
+{
+  return id < TemplateBase ? m_entries.at(id) : m_templateEntries.at(id - TemplateBase);
+}
+
 std::string_view VmfDocument::decodedKey(const VmfEntryId entry) const
 {
-  const auto& key = m_entries.at(entry).key;
+  const auto& key = this->entry(entry).key;
   if (const auto found = m_decodedKeys.find(entry); found != m_decodedKeys.end())
   {
     return found->second;
@@ -354,11 +395,14 @@ const std::vector<VmfEntryId>& VmfDocument::roots() const
 
 std::string_view VmfDocument::tokenText(const VmfToken& token) const
 {
-  if (token.offset > m_source.size() || token.length > m_source.size() - token.offset)
+  const auto& source = token.offset < TemplateBase ? m_source : m_templateText;
+  const auto offset =
+    token.offset < TemplateBase ? token.offset : token.offset - TemplateBase;
+  if (offset > source.size() || token.length > source.size() - offset)
   {
     throw std::out_of_range{"VMF token range is outside the source document"};
   }
-  return std::string_view{m_source}.substr(token.offset, token.length);
+  return std::string_view{source}.substr(offset, token.length);
 }
 
 std::string_view VmfDocument::tokenContents(const VmfToken& token) const
@@ -380,13 +424,15 @@ std::string VmfDocument::serializeEntry(
   const std::span<const VmfValueEdit> edits,
   const std::span<const VmfStructuralEdit> structuralEdits) const
 {
-  if (id >= m_entries.size())
+  if (
+    id >= m_entries.size()
+    && (id < TemplateBase || id - TemplateBase >= m_templateEntries.size()))
   {
     throw std::invalid_argument{"Invalid VMF subtree entry ID"};
   }
-  const auto& entry = m_entries[id];
-  const auto fragment =
-    VmfDocument::parse(m_source.substr(entry.key.offset, entry.end - entry.key.offset));
+  const auto& entry = this->entry(id);
+  const auto fragment = VmfDocument::parse(
+    std::string{tokenText({entry.key.offset, entry.end - entry.key.offset, false})});
   const auto localId = [&](const VmfEntryId original) {
     if (original < id || original - id >= fragment.entries().size())
     {
@@ -395,7 +441,7 @@ std::string VmfDocument::serializeEntry(
     const auto local = original - id;
     if (
       fragment.entries()[local].key.offset + entry.key.offset
-      != m_entries[original].key.offset)
+      != this->entry(original).key.offset)
     {
       throw std::invalid_argument{"VMF subtree identity mismatch"};
     }

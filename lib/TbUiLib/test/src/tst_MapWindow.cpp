@@ -18,6 +18,7 @@
  */
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
@@ -43,6 +44,7 @@
 #include <QSpinBox>
 #include <QTest>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 
 #include "TestEnvironment.h"
@@ -97,8 +99,6 @@
 #include "ui/CrashDialog.h"
 #include "ui/CrashReporter.h"
 #include "ui/FaceAttribsEditor.h"
-#include "ui/SourceDisplacementPaintBar.h"
-#include <QToolButton>
 #include "ui/GlQt.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
@@ -112,6 +112,7 @@
 #include "ui/QPathUtils.h"
 #include "ui/SourceBuild.h"
 #include "ui/SourceBuildDialog.h"
+#include "ui/SourceDisplacementPaintBar.h"
 #include "ui/SourceToolsDialog.h"
 #include "ui/SwitchableMapViewContainer.h"
 #include "ui/TabBook.h"
@@ -154,6 +155,75 @@ public:
   }
   ~NativeGroupSettingsScope() { QSettings::setDefaultFormat(m_previous); }
 };
+
+TEST_CASE("MapWindow native Cut checks the clipboard before removal", "[vmf]")
+{
+  // Never replace a developer's desktop clipboard when running the regular suite.
+  if (QApplication::platformName() != "offscreen")
+  {
+    SKIP("Requires an isolated offscreen clipboard");
+  }
+  const auto supported = GENERATE(true, false);
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  const auto path = env.dir() / "cut.vmf";
+  const auto original = std::string{"world { id 1 classname worldspawn }\n"}
+                        + "entity { id 2 classname info_target targetname marker "
+                        + (supported ? "" : "opaque { unknown data } ") + "}\n";
+  {
+    auto stream = std::ofstream{path, std::ios::binary};
+    stream << original;
+    REQUIRE(stream);
+  }
+  auto loaded = MapDocument::loadDocument(
+    app.environmentConfig(),
+    mdl::QuakeGameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    path,
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(loaded.is_success());
+  auto window = MapWindow{app, std::move(loaded) | kdl::value()};
+  window.setAttribute(Qt::WA_DontShowOnScreen);
+  window.show();
+  QApplication::setActiveWindow(&window);
+  auto* view = window.currentMapViewBase();
+  REQUIRE(view);
+  view->setFocus();
+  view->setIsCurrent(true);
+  auto& map = window.document().map();
+  auto* layer = map.worldNode().defaultLayer();
+  REQUIRE(layer->childCount() == 1);
+  mdl::selectNodes(map, {layer->children().front()});
+  auto* clipboard = QApplication::clipboard();
+  clipboard->setText("previous contents");
+  REQUIRE(window.canCutSelection());
+  window.cutSelection();
+  if (!supported)
+  {
+    CHECK(clipboard->text() == "previous contents");
+    CHECK(layer->childCount() == 1);
+    CHECK(map.selection().hasNodes());
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+    return;
+  }
+  REQUIRE(layer->childCount() == 0);
+  REQUIRE(clipboard->text().startsWith("// SourceBroom native VMF copy "));
+  REQUIRE(window.canPaste());
+  window.pasteAtOriginalPosition();
+  REQUIRE(layer->childCount() == 1);
+  CHECK(
+    map.vmfScene()->serialize(map.worldNode()).find("targetname marker")
+    != std::string::npos);
+  window.undo();
+  CHECK(layer->childCount() == 0);
+  window.undo();
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
+  CHECK(map.selection().hasNodes());
+}
 
 TEST_CASE("MapWindow native Save As appends VMF and recovers legacy build paths")
 {

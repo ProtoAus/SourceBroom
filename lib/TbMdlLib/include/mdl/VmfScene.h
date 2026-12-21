@@ -98,7 +98,8 @@ private:
     const std::vector<std::tuple<Node*, size_t, std::string>>& members, bool copy);
   std::unique_ptr<WorldNode> m_world;
   std::unique_ptr<WorldNode> m_original;
-  // The private original clone never changes; its index shares that lifetime.
+  // The index includes immutable clipboard baselines, never live bindings.
+  std::vector<std::unique_ptr<WorldNode>> m_clipboardWorlds;
   std::map<size_t, const Node*> m_originalNodes;
   // Positive geometry/table proofs of immutable originals only. Live authority,
   // raw layout, opaque attachments, owners and visibility are never cached.
@@ -204,6 +205,16 @@ private:
     bool readOnlyPreview,
     std::stop_token stopToken);
   void requireEditing() const;
+  void validateAdditionParent(const Node& parent, const std::vector<Node*>& nodes) const;
+  enum class Addition
+  {
+    Fresh,
+    Duplicate,
+    Clipboard
+  };
+  void registerAdditionBatchImpl(
+    const std::vector<std::pair<const Node*, std::vector<Node*>>>& additions,
+    Addition mode);
   std::optional<VmfEntryId> prototype(size_t binding) const;
   void checkGeometryReferences(VmfEntryId object) const;
   void validateSideState(const BrushNode& node) const;
@@ -338,6 +349,12 @@ public:
   void registerAdditions(
     const std::vector<Node*>& nodes, bool duplication, const Node* parent = nullptr);
   void validateDuplication(const std::vector<Node*>& nodes) const;
+  /** Standalone native selection. Imported templates are never live source IDs. */
+  static constexpr size_t MaxClipboardBytes = 16 * 1024 * 1024;
+  std::string clipboardText(
+    const std::vector<Node*>& roots, const vm::bbox3d& bounds) const;
+  std::vector<Node*> registerClipboard(
+    const Node& parent, std::string text, const vm::bbox3d& bounds);
   void registerAdditionBatch(
     const std::vector<std::pair<const Node*, std::vector<Node*>>>& additions,
     bool duplication);

@@ -594,18 +594,26 @@ This is not arbitrary topology support. Generic content edits keep the current
 complete, unique side-identity set; unregistered/aliased topology and unsupported
 clipboard/CSG operations refuse before mutation, with a preserving-save backstop.
 
-**Copy and paste.** Copy in a native map keeps detached clones of the copied objects
-in that map (without asset references) and writes a marker line with a copy token
-ahead of the clipboard's MAP text. Pasting that text into the same map adds new
-clones of the snapshot through Duplicate's admission: new object and side IDs, the
-objects as they were when copied, and the native data the MAP text cannot carry
-(outputs, lightmap scales, smoothing groups, displacements, entity editor data). The
-copied objects must still be in the map and visible. Marked text that this map
-cannot match (another map, an older copy, a reopened map) refuses before mutation.
-Unmarked MAP text, for example from a `.map` document, carries no native identity:
-native creation adds it as new plain entities and convex brushes with default side
-settings, and refuses groups, patches and Quake surface data. Cut stays disabled,
-because it would delete the objects its paste duplicates.
+**Copy, Cut and Paste.** In an editable VMF, use **Ctrl+C** or **Ctrl+X**, then
+**Ctrl+V** at the cursor or **Ctrl+Alt+V** at the original coordinates. The clipboard
+holds a standalone native selection, so the original map need not stay open.
+Cut checks that the selection can be read back and reaches the clipboard before
+removing anything. Undo Paste and Undo Cut are separate operations in their
+respective maps.
+
+Pastes allocate new object and face IDs. Supported groups, entity outputs, brush
+ownership, UVs, lightmap scales, smoothing groups and loaded displacements travel
+with the selection. Names and output targets are not renamed. The live same-map
+copy path retains visgroup membership; portable imports (including after Cut)
+omit map-local visgroup references and visibility flags. Check memberships and
+name collisions after pasting. Game assets are not copied.
+
+Only objects admitted for native duplication are supported. Copy smaller selections
+if the native fragment exceeds 16 MiB or 250,000 entries. A damaged or old native
+marker refuses rather than falling back to the less expressive MAP text. Unmarked
+MAP text, for example from a `.map` document, still imports as new plain entities
+and convex brushes with default side settings, not groups, patches or Quake
+surface data.
 
 A5.14 adds **Both-halves clipping** alongside retained Front/Back for visible
 loaded/fresh/template/duplicated plain world and supported brush-entity solids.

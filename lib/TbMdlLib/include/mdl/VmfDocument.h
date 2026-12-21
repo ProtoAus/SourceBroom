@@ -95,6 +95,14 @@ private:
   // Store no source views, so default document copy/move remains safe.
   std::map<VmfEntryId, std::string> m_decodedKeys;
 
+  // Clipboard prototypes are addressable for subtree edits only. Never include
+  // them in source(), entries(), roots(), or whole-document serialization.
+  friend class VmfScene;
+  static constexpr auto TemplateBase = std::numeric_limits<size_t>::max() / 2;
+  std::string m_templateText;
+  std::vector<VmfEntry> m_templateEntries;
+  void appendTemplates(VmfDocument&& fragment);
+
   VmfDocument() = default;
 
 public:
@@ -107,6 +115,8 @@ public:
 
   const std::string& source() const;
   const std::vector<VmfEntry>& entries() const;
+  /** Lookup by source or retained template identity. */
+  const VmfEntry& entry(VmfEntryId id) const;
   const std::vector<VmfEntryId>& roots() const;
 
   std::string_view tokenText(const VmfToken& token) const;

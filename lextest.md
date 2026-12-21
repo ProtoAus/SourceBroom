@@ -2,7 +2,7 @@
 
 ## Copy and paste in VMF maps — 2026-12-21
 
-Automated synthetic tests cover same-map paste, history, save/reopen and refusals.
+Synthetic tests cover same-map and cross-map paste, Cut, history, save/reopen and refusals.
 
 - [ ] In a COPY of a map, select a few brushes, a brush entity's brush and a
   trigger with outputs. **Ctrl+C**, move the camera, **Ctrl+V**: the copies appear
@@ -10,8 +10,13 @@ Automated synthetic tests cover same-map paste, history, save/reopen and refusal
 - [ ] Save, reopen in Hammer++: the pasted objects have new IDs, the trigger keeps
   its outputs and pasted faces keep their lightmap scale and smoothing groups.
 - [ ] Copy a displacement and paste it; save, compile and look at it in game.
-- [ ] Copy in one map and paste into another: a message explains that this isn't
-  supported yet, and nothing changes. **Edit → Cut** is greyed out in VMF maps.
+- [ ] Copy a group and an entity in one VMF. Close that map, open a different
+  VMF and paste twice. Save and reopen. Check the group, outputs, new IDs and
+  that no unrelated destination visgroup picked up the pasted members.
+- [ ] **Ctrl+X** a brush in a disposable VMF. Paste in the same map; undo twice
+  to restore the original, then redo twice. Repeat across two open maps, undoing
+  Paste in the destination and Cut in the source. Check that a refused Cut leaves
+  the selection in place.
 
 ## Make Structural, Snap Vertices and ramp seams — 2026-11-25
 

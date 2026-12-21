@@ -2,17 +2,20 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.1
+## Unreleased
 
-- **Copy and paste in VMF maps.** Ctrl+C and Ctrl+V now work in `.vmf` maps
-  (they were refused before). Pasted objects get new IDs and keep their outputs,
-  lightmap scales, smoothing groups and displacements, the same way **Duplicate**
-  does. The copied objects must still be in the map when you
-  paste.
-- Pasting objects copied from **another** VMF map isn't supported yet: it shows a
-  message instead of pasting objects that would be missing their Source data.
-  **Cut** is greyed out in VMF maps for now. Brushes and entities copied from a
-  `.map` file paste into a VMF as new objects.
+- **Copy or Cut between VMF maps.** Use Ctrl+C or Ctrl+X in one map, then
+  Ctrl+V in the other. Ctrl+Alt+V keeps the original coordinates. You can close
+  the source map before pasting. Pasted objects get new IDs and keep supported
+  Source data, including outputs and face settings. Portable pastes do not copy
+  map-specific visgroup membership. Names and output targets stay as written.
+
+## What was new in 0.2.1
+
+- **Copy and paste within a VMF map.** 0.2.1 introduced Ctrl+C and Ctrl+V
+  for objects still present in the same map, preserving outputs, lightmap scales,
+  smoothing groups and displacements. That release did not support Cut or paste
+  between VMFs. Brushes and entities copied from a `.map` file pasted as new objects.
 
 ## What was new in 0.2.0
 

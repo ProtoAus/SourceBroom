@@ -254,7 +254,7 @@ public:
 
   void cutSelection();
   void copySelection();
-  void copyToClipboard();
+  bool copyToClipboard();
   bool canCutSelection() const;
   bool canCopySelection() const;
 
