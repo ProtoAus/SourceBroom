@@ -19,18 +19,36 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace tb::mdl
 {
 class Map;
+class Node;
 
 enum class PasteType;
 
+/** Objects copied from a native VMF map, kept by that map. The clipboard text only
+ * names the copy: it cannot carry outputs, lightmap scales, smoothing groups,
+ * displacements or other native data, so paste uses these clones instead. */
+struct NativeVmfCopy
+{
+  // Written into the clipboard text. Names the copy; grants nothing by itself.
+  std::string token;
+  // Detached clones shaped as Duplicate makes them, without asset references.
+  // They keep the copying map's bindings, so only that map may paste them.
+  std::vector<std::unique_ptr<Node>> roots;
+};
+
+/** On a native VMF map the text begins with a marker line, so that a paste into a
+ * native map never rebuilds these objects from their lossy MAP text. */
 std::string serializeSelectedNodes(Map& map);
+/** serializeSelectedNodes, also keeping a native VMF map's copy for paste. */
+std::string copySelectedNodes(Map& map);
 std::string serializeSelectedBrushFaces(Map& map);
 
 PasteType paste(Map& map, const std::string& str);
-
 
 } // namespace tb::mdl

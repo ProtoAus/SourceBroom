@@ -61,6 +61,7 @@
 #include "mdl/MapHeader.h"
 #include "mdl/MapTextEncoding.h"
 #include "mdl/Map_Assets.h"
+#include "mdl/Map_CopyPaste.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
@@ -903,6 +904,29 @@ Logger& Map::logger()
 bool Map::isReadOnlyVmfPreview() const
 {
   return m_vmfScene && m_vmfScene->isReadOnlyPreview();
+}
+
+void Map::setNativeVmfCopy(std::unique_ptr<NativeVmfCopy> copy)
+{
+  contract_pre(m_vmfScene != nullptr);
+
+  if (copy)
+  {
+    // Detached clones outlive asset reloads: like removed nodes, they keep only
+    // names. Adding a pasted clone binds its assets again.
+    const auto roots =
+      copy->roots | std::views::transform([](const auto& root) { return root.get(); })
+      | kdl::ranges::to<std::vector<Node*>>();
+    unsetMaterials(roots);
+    unsetEntityDefinitions(roots);
+    unsetEntityModels(roots);
+  }
+  m_nativeVmfCopy = std::move(copy);
+}
+
+const NativeVmfCopy* Map::nativeVmfCopy() const
+{
+  return m_nativeVmfCopy.get();
 }
 
 kdl::task_manager& Map::taskManager()

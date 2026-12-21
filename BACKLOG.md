@@ -406,7 +406,10 @@ These are observed limitations/follow-ups, not a claim that all have a product f
   unavailable. A5.16 adds live native cordon preflight/history/UI with strict
   controller/box/stale guards; it does not clip the viewport or certify compiler
   regions. Other CSG/topology and opaque/displacement/reference cases still refuse.
-  Some upstream topology/hierarchy tools remain visible.
+  Some upstream topology/hierarchy tools remain visible. Same-map native paste
+  (December 2026) duplicates a copy snapshot through the same admission; paste
+  between native maps still refuses and Cut stays disabled. Follow-up: paste between
+  maps needs the copied objects' native data on the clipboard, not MAP text.
   Follow-up: complete capability-specific affordances before full A5, not merely save-time
   refusal. Falsifier: each unsupported action is unavailable or explains refusal
   before mutation; supported authoring, transforms, selection and undo still work.

@@ -1,5 +1,18 @@
 # Human acceptance — SourceBroom alpha candidates
 
+## Copy and paste in VMF maps — 2026-12-21
+
+Automated synthetic tests cover same-map paste, history, save/reopen and refusals.
+
+- [ ] In a COPY of a map, select a few brushes, a brush entity's brush and a
+  trigger with outputs. **Ctrl+C**, move the camera, **Ctrl+V**: the copies appear
+  at the cursor and stay selected. **Ctrl+Alt+V** pastes at the original position.
+- [ ] Save, reopen in Hammer++: the pasted objects have new IDs, the trigger keeps
+  its outputs and pasted faces keep their lightmap scale and smoothing groups.
+- [ ] Copy a displacement and paste it; save, compile and look at it in game.
+- [ ] Copy in one map and paste into another: a message explains that this isn't
+  supported yet, and nothing changes. **Edit → Cut** is greyed out in VMF maps.
+
 ## Make Structural, Snap Vertices and ramp seams — 2026-11-25
 
 Automated synthetic tests pass (see `docs/sourcebroom/DEVELOPMENT.md`). Ramp seam

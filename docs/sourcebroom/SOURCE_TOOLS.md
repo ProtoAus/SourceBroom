@@ -594,6 +594,19 @@ This is not arbitrary topology support. Generic content edits keep the current
 complete, unique side-identity set; unregistered/aliased topology and unsupported
 clipboard/CSG operations refuse before mutation, with a preserving-save backstop.
 
+**Copy and paste.** Copy in a native map keeps detached clones of the copied objects
+in that map (without asset references) and writes a marker line with a copy token
+ahead of the clipboard's MAP text. Pasting that text into the same map adds new
+clones of the snapshot through Duplicate's admission: new object and side IDs, the
+objects as they were when copied, and the native data the MAP text cannot carry
+(outputs, lightmap scales, smoothing groups, displacements, entity editor data). The
+copied objects must still be in the map and visible. Marked text that this map
+cannot match (another map, an older copy, a reopened map) refuses before mutation.
+Unmarked MAP text, for example from a `.map` document, carries no native identity:
+native creation adds it as new plain entities and convex brushes with default side
+settings, and refuses groups, patches and Quake surface data. Cut stays disabled,
+because it would delete the objects its paste duplicates.
+
 A5.14 adds **Both-halves clipping** alongside retained Front/Back for visible
 loaded/fresh/template/duplicated plain world and supported brush-entity solids.
 Front keeps its original identity; Back is a new same-parent sibling with remapped

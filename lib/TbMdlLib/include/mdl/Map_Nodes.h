@@ -55,6 +55,12 @@ std::vector<Node*> addNativeBrushesInTransaction(
   const kdl::flat_map<Node*, std::vector<Node*>>& nodes,
   uint64_t outerTransactionId);
 
+/** Adds detached clones of this map's objects, taking ownership like addNodes. A
+ * native VMF map admits them as Duplicate does: new IDs, with the source objects'
+ * native data. Their sources must still be live in this map. */
+std::vector<Node*> addDuplicatedNodes(
+  Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes);
+
 void duplicateSelectedNodes(Map& map);
 
 bool reparentNodes(Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodesToAdd);

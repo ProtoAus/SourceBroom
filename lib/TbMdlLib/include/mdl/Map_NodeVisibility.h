@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <functional>
 #include <vector>
 
 namespace tb::mdl
@@ -34,5 +35,11 @@ void showNodes(Map& map, const std::vector<Node*>& nodes);
 void ensureNodesVisible(Map& map, const std::vector<Node*>& nodes);
 void resetNodeVisibility(Map& map, const std::vector<Node*>& nodes);
 void downgradeShownToInherit(Map& map, const std::vector<Node*>& nodes);
+
+/** Hides the given nodes while calling f, then gives each node back its own
+ * visibility: a node that inherited its visibility inherits it again, rather than
+ * being forced to Shown as showNodes would. */
+void withNodesHidden(
+  Map& map, const std::vector<Node*>& nodes, const std::function<void()>& f);
 
 } // namespace tb::mdl

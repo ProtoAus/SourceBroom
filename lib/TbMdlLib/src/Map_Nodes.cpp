@@ -488,6 +488,12 @@ std::vector<Node*> addNativeBrushesInTransaction(
   return addNodesImpl(map, nodes, false, outerTransactionId);
 }
 
+std::vector<Node*> addDuplicatedNodes(
+  Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
+{
+  return addNodesImpl(map, nodes, true);
+}
+
 void duplicateSelectedNodes(Map& map)
 {
   if (auto* scene = map.vmfScene())

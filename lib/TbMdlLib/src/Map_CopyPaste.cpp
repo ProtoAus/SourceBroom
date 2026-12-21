@@ -50,7 +50,12 @@
 #include "kd/vector_utils.h"
 
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
 #include <ranges>
+#include <sstream>
+#include <string_view>
 
 namespace tb::mdl
 {
@@ -225,23 +230,49 @@ void copyAndSetLinkIds(
   }
 }
 
+void clearFilePositions(const Node& node)
+{
+  node.setFilePosition(0, 0);
+  if (const auto* brushNode = dynamic_cast<const BrushNode*>(&node))
+  {
+    for (const auto& face : brushNode->brush().faces())
+    {
+      face.setFilePosition(0, 0);
+    }
+  }
+  for (const auto* child : node.children())
+  {
+    clearFilePositions(*child);
+  }
+}
+
+void clearFilePositions(const kdl::flat_map<Node*, std::vector<Node*>>& nodesToAdd)
+{
+  for (const auto& [parent, children] : nodesToAdd)
+  {
+    for (const auto* child : children)
+    {
+      clearFilePositions(*child);
+    }
+  }
+}
+
 bool pasteNodes(Map& map, const std::vector<Node*>& nodes)
 {
+  const auto nodesToAdd = extractNodesToPaste(nodes, parentForNodes(map));
   if (map.vmfScene())
   {
-    map.logger().error()
-      << "Native VMF node paste is not supported yet; use native Duplicate/Create. "
-         "Clipboard node text has no trusted VMF provenance.";
-    for (auto* node : nodes)
-    {
-      delete node;
-    }
-    return false;
+    // Text without a native copy marker names no VMF object: its line numbers are
+    // clipboard positions, not bindings. Native creation admits it as new objects,
+    // or refuses what it cannot write (groups, patches, Quake surface data).
+    clearFilePositions(nodesToAdd);
   }
-  const auto nodesToAdd = extractNodesToPaste(nodes, parentForNodes(map));
-  fixRedundantPersistentIds(nodesToAdd, allPersistentGroupIds(map.worldNode()));
-  fixRecursiveLinkedGroups(nodesToAdd, map.logger());
-  copyAndSetLinkIds(nodesToAdd, map.worldNode(), map.logger());
+  else
+  {
+    fixRedundantPersistentIds(nodesToAdd, allPersistentGroupIds(map.worldNode()));
+    fixRecursiveLinkedGroups(nodesToAdd, map.logger());
+    copyAndSetLinkIds(nodesToAdd, map.worldNode(), map.logger());
+  }
 
   auto transaction = Transaction{map, "Paste Nodes"};
 
@@ -267,14 +298,124 @@ bool pasteBrushFaces(Map& map, const std::vector<BrushFace>& faces)
   return setBrushFaceAttributes(map, update);
 }
 
+constexpr auto NativeVmfCopyMarker = std::string_view{"// SourceBroom native VMF copy"};
+
+std::string serializeNodes(Map& map, const std::string& nativeCopyToken)
+{
+  auto stream = std::stringstream{};
+  if (map.vmfScene())
+  {
+    stream << NativeVmfCopyMarker;
+    if (!nativeCopyToken.empty())
+    {
+      stream << " " << nativeCopyToken;
+    }
+    stream << "\n";
+  }
+  auto writer = NodeWriter{map.worldNode(), stream};
+  writer.writeNodes(map.selection().nodes, map.taskManager());
+  return stream.str();
+}
+
+/** The token of a marked native copy, empty if the marker names none. */
+std::optional<std::string> nativeVmfCopyToken(const std::string_view str)
+{
+  const auto line = str.substr(0, str.find_first_of("\r\n"));
+  if (!line.starts_with(NativeVmfCopyMarker))
+  {
+    return std::nullopt;
+  }
+  auto token = line.substr(NativeVmfCopyMarker.size());
+  const auto first = token.find_first_not_of(" \t");
+  return first == std::string_view::npos ? std::string{}
+                                         : std::string{token.substr(first)};
+}
+
+/** Clones the selection as Duplicate does: selected brushes of one brush entity
+ * share a single clone of that entity. */
+std::vector<std::unique_ptr<Node>> cloneSelectedNodes(const Map& map)
+{
+  auto roots = std::vector<std::unique_ptr<Node>>{};
+  auto entityClones = std::map<const Node*, Node*>{};
+  for (const auto* original : map.selection().nodes)
+  {
+    auto clone = std::unique_ptr<Node>{original->cloneRecursively(map.worldBounds())};
+    const auto* parent = original->parent();
+    if (dynamic_cast<const EntityNode*>(parent))
+    {
+      auto [entityClone, inserted] = entityClones.try_emplace(parent, nullptr);
+      if (inserted)
+      {
+        entityClone->second = roots.emplace_back(parent->clone(map.worldBounds())).get();
+      }
+      entityClone->second->addChild(clone.release());
+    }
+    else
+    {
+      roots.push_back(std::move(clone));
+    }
+  }
+  return roots;
+}
+
+bool pasteNativeVmfCopy(Map& map, const std::string& token)
+{
+  const auto* copy = map.nativeVmfCopy();
+  if (!copy || token.empty() || copy->token != token)
+  {
+    map.logger().error()
+      << "Native VMF paste refused: these objects were copied from another map "
+         "(or are an older copy). Pasting between maps isn't supported yet, because "
+         "the clipboard text can't carry outputs, lightmap scales, smoothing groups or "
+         "displacements. Copy them again in this map.";
+    return false;
+  }
+
+  auto nodesToAdd = kdl::flat_map<Node*, std::vector<Node*>>{};
+  auto& parent = parentForNodes(map);
+  for (const auto& root : copy->roots)
+  {
+    nodesToAdd[&parent].push_back(root->cloneRecursively(map.worldBounds()));
+  }
+
+  auto transaction = Transaction{map, "Paste Nodes"};
+
+  const auto addedNodes = addDuplicatedNodes(map, nodesToAdd);
+  if (addedNodes.empty())
+  {
+    transaction.cancel();
+    map.logger().error()
+      << "Native VMF paste duplicates the copied objects, so they must still be in "
+         "this map and visible.";
+    return false;
+  }
+
+  deselectAll(map);
+  selectNodes(map, collectSelectableNodes(addedNodes, map.editorContext()));
+  transaction.commit();
+
+  return true;
+}
+
 } // namespace
 
 std::string serializeSelectedNodes(Map& map)
 {
-  auto stream = std::stringstream{};
-  auto writer = NodeWriter{map.worldNode(), stream};
-  writer.writeNodes(map.selection().nodes, map.taskManager());
-  return stream.str();
+  return serializeNodes(map, {});
+}
+
+std::string copySelectedNodes(Map& map)
+{
+  if (!map.vmfScene())
+  {
+    return serializeSelectedNodes(map);
+  }
+
+  auto copy = std::make_unique<NativeVmfCopy>(
+    NativeVmfCopy{generateUuid(), cloneSelectedNodes(map)});
+  auto str = serializeNodes(map, copy->token);
+  map.setNativeVmfCopy(std::move(copy));
+  return str;
 }
 
 std::string serializeSelectedBrushFaces(Map& map)
@@ -291,6 +432,14 @@ std::string serializeSelectedBrushFaces(Map& map)
 
 PasteType paste(Map& map, const std::string& str)
 {
+  if (map.vmfScene())
+  {
+    if (const auto token = nativeVmfCopyToken(str))
+    {
+      return pasteNativeVmfCopy(map, *token) ? PasteType::Node : PasteType::Failed;
+    }
+  }
+
   auto parserStatus = SimpleParserStatus{map.logger()};
 
   // Try parsing as entities, then as brushes, in all compatible formats

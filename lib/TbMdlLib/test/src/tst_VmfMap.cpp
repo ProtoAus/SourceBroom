@@ -4427,7 +4427,8 @@ TEST_CASE("VmfMap", "[vmf]")
     const auto positions = filePositions(map);
     const auto modificationCount = map.modificationCount();
     const auto clipboard = serializeSelectedNodes(map);
-    CHECK_FALSE(clipboard.empty());
+    CHECK(clipboard.starts_with("// SourceBroom native VMF copy\n"));
+    CHECK(copySelectedNodes(map).starts_with("// SourceBroom native VMF copy "));
     CHECK(filePositions(map) == positions);
     CHECK(map.modificationCount() == modificationCount);
     CHECK_FALSE(map.modified());
@@ -5367,6 +5368,7 @@ TEST_CASE("VmfMap", "[vmf]")
       std::string{"opaque duplicate"},
       std::string{"opaque delete"},
       std::string{"node paste"},
+      std::string{"opaque paste"},
       std::string{"opaque csg"});
     CAPTURE(operation);
     auto env = fs::TestEnvironment{};
@@ -5405,6 +5407,10 @@ TEST_CASE("VmfMap", "[vmf]")
       const auto clipboard = serializeSelectedNodes(map);
       REQUIRE_FALSE(clipboard.empty());
       CHECK(paste(map, clipboard) == PasteType::Failed);
+    }
+    else if (operation == "opaque paste")
+    {
+      CHECK(paste(map, copySelectedNodes(map)) == PasteType::Failed);
     }
     else
     {
@@ -5464,6 +5470,347 @@ TEST_CASE("VmfMap", "[vmf]")
     CHECK(readBinary(path) == original);
     CHECK(readBinary(destination) == sentinel);
     CHECK(map.modified());
+  }
+}
+TEST_CASE("VmfMap native copy and paste", "[vmf]")
+{
+  const auto config = MapFixtureConfig{
+    .mapFormat = MapFormat::SourceVMF,
+    .worldBounds = vm::bbox3d{4096},
+  };
+  // Side data a MAP-text paste would reset to 16/0, and native editor text.
+  const auto sourceData = [](std::string source) {
+    for (const auto& [from, to] : std::array<std::pair<std::string, std::string>, 2>{
+           {{"\"lightmapscale\" \"16\"", "\"lightmapscale\" \"32\""},
+            {"\"smoothing_groups\" \"0\"", "\"smoothing_groups\" \"3\""}}})
+    {
+      for (auto at = source.find(from); at != std::string::npos;
+           at = source.find(from, at + to.size()))
+      {
+        source.replace(at, from.size(), to);
+      }
+    }
+    source.insert(source.rfind('}'), " editor { /*keep editor*/ color \"1 2 3\" } ");
+    return source;
+  };
+
+  SECTION("same-map paste duplicates natively with Source data, history and save")
+  {
+    const auto kind = GENERATE(std::string{"brush"}, std::string{"entity"});
+    CAPTURE(kind);
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "paste control.vmf";
+    const auto original = sourceData(nativeRamp(true));
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    const auto originalPositions = filePositions(map);
+    auto& source = nativeNode(map, kind == "brush" ? "2" : "9");
+    selectNodes(map, {&source});
+    const auto count = map.modificationCount();
+    const auto clipboard = copySelectedNodes(map);
+    REQUIRE(clipboard.starts_with("// SourceBroom native VMF copy "));
+    CHECK(filePositions(map) == originalPositions);
+    CHECK(map.modificationCount() == count);
+
+    REQUIRE(paste(map, clipboard) == PasteType::Node);
+    REQUIRE(map.worldNode().defaultLayer()->childCount() == 3);
+    REQUIRE(map.selection().nodes.size() == 1);
+    auto* pasted = map.selection().nodes.front();
+    CHECK(pasted != &source);
+    CHECK(map.vmfScene()->nativeId(*pasted) == "10");
+    if (kind == "brush")
+    {
+      map.editorContext().setAlignmentLock(false);
+      REQUIRE(translateSelection(map, {80, 0, 0}));
+    }
+    REQUIRE(paste(map, clipboard) == PasteType::Node);
+    REQUIRE(map.worldNode().defaultLayer()->childCount() == 4);
+    REQUIRE(map.selection().nodes.size() == 1);
+    CHECK(map.vmfScene()->nativeId(*map.selection().nodes.front()) == "11");
+
+    const auto positions = filePositions(map);
+    const auto savedPath = env.dir() / "pasted.vmf";
+    REQUIRE(map.saveAs(savedPath).is_success());
+    const auto saved = readBinary(savedPath);
+    CHECK(nativeFragment(saved, "2") == nativeFragment(original, "2"));
+    CHECK(nativeFragment(saved, "9") == nativeFragment(original, "9"));
+    CHECK(readBinary(path) == original);
+    for (const auto& id : {std::string{"10"}, std::string{"11"}})
+    {
+      const auto fragment = nativeFragment(saved, id);
+      if (kind == "brush")
+      {
+        CHECK(fragment.find("[1 0 0 0.1250] 0.2500") != std::string::npos);
+        CHECK(fragment.find("\"lightmapscale\" \"32\"") != std::string::npos);
+        CHECK(fragment.find("\"smoothing_groups\" \"3\"") != std::string::npos);
+        CHECK(fragment.find("\"lightmapscale\" \"16\"") == std::string::npos);
+      }
+      else
+      {
+        CHECK(fragment.find("/*keep editor*/ color \"1 2 3\"") != std::string::npos);
+      }
+    }
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(savedPath, config);
+    REQUIRE(reopened.worldNode().defaultLayer()->childCount() == 4);
+    if (kind == "brush")
+    {
+      checkReopenedBrush(
+        dynamic_cast<BrushNode&>(nativeNode(reopened, "10")).brush(),
+        dynamic_cast<BrushNode*>(pasted)->brush(),
+        false);
+      CHECK(
+        dynamic_cast<BrushNode&>(nativeNode(reopened, "10")).brush().bounds().min
+        == vm::vec3d{80, 0, 0});
+    }
+    else
+    {
+      for (const auto& id : {std::string{"10"}, std::string{"11"}})
+      {
+        const auto& rows = dynamic_cast<EntityNode&>(nativeNode(reopened, id))
+                             .entity()
+                             .sourceConnections();
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0].value == "marker,Enable,,0,-1");
+        CHECK(rows[1].value == "marker,Disable,,1,-1");
+      }
+    }
+
+    const auto steps = kind == "brush" ? 3 : 2;
+    for (auto i = 0; i < steps; ++i)
+    {
+      map.undoCommand();
+    }
+    CHECK(filePositions(map) == originalPositions);
+    const auto undone = env.dir() / "paste undone.vmf";
+    REQUIRE(map.saveAs(undone).is_success());
+    CHECK(readBinary(undone) == original);
+    for (auto i = 0; i < steps; ++i)
+    {
+      map.redoCommand();
+    }
+    CHECK(filePositions(map) == positions);
+    const auto redone = env.dir() / "paste redone.vmf";
+    REQUIRE(map.saveAs(redone).is_success());
+    CHECK(readBinary(redone) == saved);
+  }
+
+  SECTION("paste at the cursor leaves pasted objects editable")
+  {
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "cursor control.vmf";
+    const auto original = nativeRamp(false);
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    selectNodes(map, {&ramp(map)});
+    const auto clipboard = copySelectedNodes(map);
+    map.editorContext().setAlignmentLock(false);
+    {
+      // MapWindow::pasteAtCursorPosition hides the paste while picking its target.
+      auto transaction = Transaction{map, "Paste"};
+      REQUIRE(paste(map, clipboard) == PasteType::Node);
+      const auto nodes = map.selection().nodes;
+      auto picked = false;
+      withNodesHidden(map, nodes, [&] {
+        CHECK_FALSE(nodes.front()->visible());
+        picked = true;
+      });
+      CHECK(picked);
+      selectNodes(map, nodes);
+      REQUIRE(translateSelection(map, {0, 96, 0}));
+      REQUIRE(transaction.commit());
+    }
+    REQUIRE(map.selection().nodes.size() == 1);
+    auto* pasted = map.selection().nodes.front();
+    CHECK(pasted->visibilityState() == VisibilityState::Inherited);
+    CHECK(pasted->visible());
+    const auto pastedPath = env.dir() / "cursor pasted.vmf";
+    REQUIRE(map.saveAs(pastedPath).is_success());
+    const auto pastedBytes = readBinary(pastedPath);
+    CHECK(pastedBytes.find("visgroup") == std::string::npos);
+    duplicateSelectedNodes(map);
+    REQUIRE(map.worldNode().defaultLayer()->childCount() == 4);
+    map.undoCommand();
+    const auto unduplicated = env.dir() / "cursor unduplicated.vmf";
+    REQUIRE(map.saveAs(unduplicated).is_success());
+    CHECK(readBinary(unduplicated) == pastedBytes);
+    deselectAll(map);
+    selectNodes(map, {pasted});
+    REQUIRE(removeSelectedNodes(map));
+    REQUIRE(map.worldNode().defaultLayer()->childCount() == 2);
+    const auto removed = env.dir() / "cursor removed.vmf";
+    REQUIRE(map.saveAs(removed).is_success());
+    CHECK(readBinary(removed) == original);
+    map.undoCommand();
+    const auto restored = env.dir() / "cursor restored.vmf";
+    REQUIRE(map.saveAs(restored).is_success());
+    CHECK(readBinary(restored) == pastedBytes);
+  }
+
+  SECTION("a copy keeps its own state after the source changes")
+  {
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "snapshot control.vmf";
+    const auto original = nativeRamp(false);
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    auto& source = ramp(map);
+    const auto copied = source.brush();
+    selectNodes(map, {&source});
+    const auto clipboard = copySelectedNodes(map);
+    map.editorContext().setAlignmentLock(false);
+    REQUIRE(translateSelection(map, {0, 0, 128}));
+    REQUIRE(paste(map, clipboard) == PasteType::Node);
+    REQUIRE(map.selection().brushes.size() == 1);
+    checkReopenedBrush(map.selection().brushes.front()->brush(), copied, false);
+    const auto savedPath = env.dir() / "snapshot.vmf";
+    REQUIRE(map.saveAs(savedPath).is_success());
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(savedPath, config);
+    checkReopenedBrush(
+      dynamic_cast<BrushNode&>(nativeNode(reopened, "10")).brush(), copied, false);
+  }
+
+  SECTION("brush entity and displacement copies paste with their native owners")
+  {
+    const auto kind = GENERATE(std::string{"brush entity"}, std::string{"displacement"});
+    CAPTURE(kind);
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "owner control.vmf";
+    const auto original =
+      kind == "displacement" ? nativeDisplacementRoom() : nativeRamp(false);
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    auto* brush = &ramp(map);
+    selectNodes(map, {brush});
+    const auto definition = EntityDefinition{.name = "func_detail"};
+    if (kind == "brush entity")
+    {
+      auto* owner = createBrushEntity(map, definition);
+      REQUIRE(owner);
+      REQUIRE(brush->parent() == owner);
+      deselectAll(map);
+      selectNodes(map, {brush});
+    }
+    REQUIRE(paste(map, copySelectedNodes(map)) == PasteType::Node);
+    REQUIRE(map.selection().brushes.size() == 1);
+    auto* pasted = map.selection().brushes.front();
+    CHECK(pasted != brush);
+    const auto savedPath = env.dir() / "owner pasted.vmf";
+    REQUIRE(map.saveAs(savedPath).is_success());
+    const auto saved = readBinary(savedPath);
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(savedPath, config);
+    if (kind == "brush entity")
+    {
+      auto* entity = dynamic_cast<EntityNode*>(pasted->parent());
+      REQUIRE(entity);
+      CHECK(entity != brush->parent());
+      CHECK(entity->entity().classname() == "func_detail");
+      CHECK(nativeNode(reopened, map.vmfScene()->nativeId(*entity)).childCount() == 1);
+      CHECK(nativeNode(reopened, "10").childCount() == 1);
+    }
+    else
+    {
+      CHECK(pasted->parent() == map.worldNode().defaultLayer());
+      const auto fragment = nativeFragment(saved, map.vmfScene()->nativeId(*pasted));
+      CHECK(fragment.find("dispinfo") != std::string::npos);
+      CHECK(nativeFragment(saved, "2") == nativeFragment(original, "2"));
+      CHECK(reopened.worldNode().defaultLayer()->childCount() == 3);
+    }
+    CHECK(readBinary(path) == original);
+  }
+
+  SECTION("untrusted or stale native copies refuse without changing the map")
+  {
+    const auto operation = GENERATE(
+      std::string{"deleted source"},
+      std::string{"other map"},
+      std::string{"unnamed copy"},
+      std::string{"replaced copy"});
+    CAPTURE(operation);
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "refusal control.vmf";
+    const auto original = nativeRamp(false);
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    auto otherFixture = MapFixture{};
+    auto& other = otherFixture.load(path, config);
+    selectNodes(map, {&ramp(map)});
+    auto clipboard = copySelectedNodes(map);
+    auto* target = &map;
+    if (operation == "deleted source")
+    {
+      REQUIRE(removeSelectedNodes(map));
+    }
+    else if (operation == "other map")
+    {
+      target = &other;
+    }
+    else if (operation == "unnamed copy")
+    {
+      clipboard = serializeSelectedNodes(map);
+    }
+    else
+    {
+      selectNodes(map, {&nativeNode(map, "9")});
+      static_cast<void>(copySelectedNodes(map));
+    }
+    const auto childCount = target->worldNode().defaultLayer()->childCount();
+    const auto selection = target->selection().nodes;
+    const auto positions = filePositions(*target);
+    const auto count = target->modificationCount();
+    const auto* undo = target->undoCommandName();
+    const auto undoName = undo ? *undo : std::string{};
+    CHECK(paste(*target, clipboard) == PasteType::Failed);
+    CHECK(target->worldNode().defaultLayer()->childCount() == childCount);
+    CHECK(target->selection().nodes == selection);
+    CHECK(filePositions(*target) == positions);
+    CHECK(target->modificationCount() == count);
+    undo = target->undoCommandName();
+    CHECK((undo ? *undo : std::string{}) == undoName);
+    CHECK(readBinary(path) == original);
+  }
+
+  SECTION("unmarked MAP text pastes as fresh native objects")
+  {
+    auto env = fs::TestEnvironment{};
+    const auto path = env.dir() / "text control.vmf";
+    const auto original = sourceData(nativeRamp(false));
+    writeBinary(path, original);
+    auto fixture = MapFixture{};
+    auto& map = fixture.load(path, config);
+    auto& source = ramp(map);
+    selectNodes(map, {&source});
+    auto text = serializeSelectedNodes(map);
+    text.erase(0, text.find('\n') + 1);
+    REQUIRE(paste(map, text) == PasteType::Node);
+    REQUIRE(map.selection().brushes.size() == 1);
+    auto* pasted = map.selection().brushes.front();
+    CHECK(map.vmfScene()->nativeId(*pasted) == "10");
+    const auto savedPath = env.dir() / "text pasted.vmf";
+    REQUIRE(map.saveAs(savedPath).is_success());
+    const auto saved = readBinary(savedPath);
+    CHECK(nativeFragment(saved, "2") == nativeFragment(original, "2"));
+    const auto fragment = nativeFragment(saved, "10");
+    // Text carries no side data: native creation writes the defaults.
+    CHECK(fragment.find("\"lightmapscale\" \"16\"") != std::string::npos);
+    CHECK(fragment.find("\"smoothing_groups\" \"0\"") != std::string::npos);
+    auto reopenedFixture = MapFixture{};
+    auto& reopened = reopenedFixture.load(savedPath, config);
+    checkReopenedBrush(
+      dynamic_cast<BrushNode&>(nativeNode(reopened, "10")).brush(),
+      source.brush(),
+      false);
+    map.undoCommand();
+    const auto undone = env.dir() / "text undone.vmf";
+    REQUIRE(map.saveAs(undone).is_success());
+    CHECK(readBinary(undone) == original);
   }
 }
 TEST_CASE("VmfMap in-place ordinary clip history and admission", "[vmf]")

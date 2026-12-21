@@ -126,6 +126,29 @@ void resetNodeVisibility(Map& map, const std::vector<Node*>& nodes)
   map.executeAndStore(SetVisibilityCommand::reset(nodes));
 }
 
+void withNodesHidden(
+  Map& map, const std::vector<Node*>& nodes, const std::function<void()>& f)
+{
+  auto inherited = std::vector<Node*>{};
+  auto shown = std::vector<Node*>{};
+  for (auto* node : nodes)
+  {
+    (node->visibilityState() == VisibilityState::Inherited ? inherited : shown)
+      .push_back(node);
+  }
+
+  hideNodes(map, nodes);
+  f();
+  if (!shown.empty())
+  {
+    showNodes(map, shown);
+  }
+  if (!inherited.empty())
+  {
+    resetNodeVisibility(map, inherited);
+  }
+}
+
 void downgradeShownToInherit(Map& map, const std::vector<Node*>& nodes)
 {
   const auto nodesToReset = nodes | std::views::filter([](auto* node) {

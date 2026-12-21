@@ -87,6 +87,7 @@ class TagManager;
 class UndoableCommand;
 class WorldNode;
 class VmfScene;
+struct NativeVmfCopy;
 struct PreparedSourceMaterialPaths;
 
 enum class VisualEffect;
@@ -138,6 +139,8 @@ private:
   std::unique_ptr<WorldNode> m_worldNode;
   vm::bbox3d m_worldBounds;
   std::unique_ptr<VmfScene> m_vmfScene;
+  // The last native copy, whose clones name m_vmfScene's bindings.
+  std::unique_ptr<NativeVmfCopy> m_nativeVmfCopy;
   std::filesystem::path m_vmfSavedPath;
   std::string m_vmfSavedBytes;
 
@@ -305,6 +308,11 @@ public: // misc
   VmfScene* vmfScene() { return m_vmfScene.get(); }
   const VmfScene* vmfScene() const { return m_vmfScene.get(); }
   bool isReadOnlyVmfPreview() const;
+
+  /** Keeps the snapshot of a native copy for paste into this map only. Its clones
+   * name this map's scene bindings; their asset references are released here. */
+  void setNativeVmfCopy(std::unique_ptr<NativeVmfCopy> copy);
+  const NativeVmfCopy* nativeVmfCopy() const;
 
   NodeHandleManager& nodeHandles();
   const NodeHandleManager& nodeHandles() const;

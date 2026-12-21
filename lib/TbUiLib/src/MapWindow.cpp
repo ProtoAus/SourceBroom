@@ -1472,7 +1472,7 @@ void MapWindow::copyToClipboard()
 {
   auto& map = m_document->map();
   const auto& selection = map.selection();
-  const auto str = selection.hasNodes()        ? serializeSelectedNodes(map)
+  const auto str = selection.hasNodes()        ? copySelectedNodes(map)
                    : selection.hasBrushFaces() ? serializeSelectedBrushFaces(map)
                                                : std::string{};
 
@@ -1484,8 +1484,8 @@ bool MapWindow::canCutSelection() const
 {
   const auto& map = m_document->map();
   const auto& selection = map.selection();
-  // Native clipboard node paste is deliberately closed. Do not turn Cut into
-  // an irreversible-to-paste deletion; Copy and native Delete remain available.
+  // Native paste duplicates the copied objects, which must still be in the map.
+  // Cut would delete them, so its paste could never succeed.
   return !map.vmfScene() && widgetOrChildHasFocus(m_mapView) && selection.hasNodes()
          && !m_mapView->toolBox().anyModalToolActive();
 }
@@ -1513,12 +1513,14 @@ void MapWindow::pasteAtCursorPosition()
       {
         // The pasted objects must be hidden to prevent the picking done in
         // pasteObjectsDelta from hitting them
-        // (https://github.com/TrenchBroom/TrenchBroom/issues/2755)
+        // (https://github.com/TrenchBroom/TrenchBroom/issues/2755). Native VMF
+        // editing refuses objects forced to Shown, so restore their own visibility.
         const auto nodes = map.selection().nodes;
 
-        hideNodes(map, nodes);
-        const auto delta = m_mapView->pasteObjectsDelta(*bounds, referenceBounds);
-        showNodes(map, nodes);
+        auto delta = vm::vec3d{};
+        withNodesHidden(map, nodes, [&] {
+          delta = m_mapView->pasteObjectsDelta(*bounds, referenceBounds);
+        });
         selectNodes(map, nodes); // Hiding deselected the nodes, so reselect them
         if (!translateSelection(map, delta))
         {
