@@ -1448,6 +1448,13 @@ void admitDisplacementVertices(size_t& count, const BrushNode& node)
   }
 }
 
+// Archived solids (including removed children of pasted entities) already use
+// one-based template identities, not generated bindings from the live scene.
+std::optional<VmfEntryId> archivedEntry(const size_t binding)
+{
+  return binding - 1;
+}
+
 // Ownership validates even unchanged caches. The full raw source subtree is
 // still checked by opaque; no child approval exempts an unknown sibling.
 // Displacement permission is opt-in for whole world-solid copy/removal only.
@@ -1482,12 +1489,8 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
     {
       validate(node);
     }
-    // Only live nodes have generated binding records. An archived solid (e.g.
-    // the last child removed from a pasted entity) already uses template IDs.
-    const auto provenance = [&](const size_t binding) -> std::optional<VmfEntryId> {
-      return live ? resolve(binding) : std::optional{binding - 1};
-    };
-    const auto source = provenance(node.lineNumber());
+    const auto source =
+      live ? resolve(node.lineNumber()) : archivedEntry(node.lineNumber());
     if (!source)
     {
       return;
@@ -1523,7 +1526,9 @@ std::set<VmfEntryId> ownershipPolygonBlocks(
     }
     auto edits = std::vector<VmfValueEdit>{};
     auto rewrite = PolygonCacheRewrite{}; // Validation only; emission recomputes it.
-    const auto normalized = canonicalPolygonBrush(d, node.brush(), *source, provenance);
+    const auto normalized =
+      live ? canonicalPolygonBrush(d, node.brush(), *source, resolve)
+           : canonicalPolygonBrush(d, node.brush(), *source, archivedEntry);
     const auto blocks =
       polygonCacheEdits(d, before->brush(), normalized, edits, true, &rewrite);
     checkLayout(checkLayout, *source, blocks);
