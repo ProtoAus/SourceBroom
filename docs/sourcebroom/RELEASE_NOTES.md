@@ -2,13 +2,17 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## Unreleased
+## What's new in 0.2.2
 
-- **Copy or Cut between VMF maps.** Use Ctrl+C or Ctrl+X in one map, then
-  Ctrl+V in the other. Ctrl+Alt+V keeps the original coordinates. You can close
-  the source map before pasting. Pasted objects get new IDs and keep supported
-  Source data, including outputs and face settings. Portable pastes do not copy
-  map-specific visgroup membership. Names and output targets stay as written.
+- **Copy and paste between VMF maps.** Use Ctrl+C in one map, then Ctrl+V in
+  another. Ctrl+Alt+V keeps the original coordinates. You can close the source
+  map before pasting. Pasted objects get new IDs and keep supported Source data,
+  including outputs, face settings and displacements.
+- **Cut now works in VMFs.** Ctrl+X checks that the selection reached the
+  clipboard before removing it. To undo a move between maps, undo Paste in the
+  destination and Cut in the source.
+- **Check visgroups and names after pasting.** Cross-map pastes and pastes after
+  Cut omit map-specific visgroup membership. Names and output targets stay as written.
 
 ## What was new in 0.2.1
 
@@ -41,8 +45,8 @@ work on copies of your maps and keep backups.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-<version>-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-<version>-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.2-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.2-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
@@ -90,8 +94,8 @@ for them.
   formatting are preserved; an edit that cannot be saved safely is **refused** rather
   than written incorrectly.
 - Brushes: move, rotate, vertex/edge/face tools, clip, mirror, duplicate/delete,
-  copy/paste within a map and CSG (convex merge, subtract, intersect, hollow), with
-  undo/redo.
+  copy/cut/paste within and between maps, and CSG (convex merge, subtract,
+  intersect, hollow), with undo/redo.
 - Displacements: create, paint (raise/lower, smooth, alpha, XYZ offsets) and sew.
 - Material and prop browsers with previews from your installed game's VPKs, entities
   from the game's FGD, direction arrows, outputs, visgroups and cordons.
