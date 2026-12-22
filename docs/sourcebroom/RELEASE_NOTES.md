@@ -2,7 +2,21 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.2
+## What's new in 0.2.3
+
+- **Find entities in your map.** Open **View → Entity Report** (Ctrl+Alt+E)
+  or click **Report** in the Entity browser. Search classes, names, models,
+  properties and outputs, or enter `#42` to find entity ID 42. Filter the list
+  to show, for example, hidden entities or just those with outputs.
+- **Jump to an entity without losing your selection.** Double-click a row to
+  frame it in the editor, or turn on **Follow with camera** and step through
+  the list with the arrow keys. Hidden entities stay hidden.
+- **Inspect before editing.** Read properties and outputs, and orbit or zoom
+  supported models from your installed game. To edit, highlight one or more
+  rows and choose **Select in map** to open the normal Entity inspector.
+  [Entity Report guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.3/docs/sourcebroom/SOURCE_TOOLS.md#entity-report-find-placed-entities).
+
+## What was new in 0.2.2
 
 - **Copy and paste between VMF maps.** Use Ctrl+C in one map, then Ctrl+V in
   another. Ctrl+Alt+V keeps the original coordinates. You can close the source
@@ -45,8 +59,8 @@ work on copies of your maps and keep backups.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.2-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.2-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.3-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.3-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
