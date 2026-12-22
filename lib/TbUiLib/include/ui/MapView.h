@@ -23,12 +23,17 @@
 #include "vm/vec.h"
 
 #include <optional>
+#include <vector>
 
 namespace tb
 {
 namespace gl
 {
 class Camera;
+}
+namespace mdl
+{
+class Node;
 }
 
 namespace ui
@@ -58,7 +63,7 @@ public:
     const vm::bbox3d& bounds, const vm::bbox3d& referenceBounds) const = 0;
 
   virtual void reset2dCameras(const gl::Camera& masterCamera, bool animate) = 0;
-  virtual void focusCameraOnSelection(bool animate) = 0;
+  virtual void focusCameraOnNodes(const std::vector<mdl::Node*>& nodes, bool animate) = 0;
   /** Optional direction affects the perspective view only; legacy calls keep it. */
   virtual void moveCameraToPosition(
     const vm::vec3f& position,

@@ -1819,6 +1819,18 @@ void ActionManager::createViewMenu()
     },
   }));
 
+  viewMenu.addItem(addAction(
+    Action{
+      "Menu/View/Entity Report...",
+      "Entity Report...",
+      ActionContext::Any,
+      KeySequence{"Ctrl+Alt+E"},
+      [](auto& context) { context.mapWindow().showEntityReport(); },
+      [](const auto& context) {
+        return context.hasDocument() && context.map().vmfScene();
+      },
+    }));
+
   auto& cameraMenu = viewMenu.addMenu("Camera");
   cameraMenu.addItem(addAction(Action{
     "Menu/View/Camera/Move to Next Point",

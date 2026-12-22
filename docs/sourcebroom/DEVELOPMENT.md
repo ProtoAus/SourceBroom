@@ -1,5 +1,33 @@
 # SourceBroom development
 
+## Placed VMF entity report — 2026-12-22
+
+[Entity Report](SOURCE_TOOLS.md#entity-report-find-placed-entities) is a
+modeless, per-window view of the live scene, not the FGD placement catalogue.
+The Qt table holds value snapshots, paths and VMF bindings, not live nodes.
+Search and sorting reuse those snapshots. Document/context changes invalidate
+buttons before a coalesced refresh; actions resolve against the current map
+and reject active transactions. Switching documents hides the report. Native
+IDs and names are display data, not selection authority. Compatibility previews
+retain metadata for omitted brush owners separately from the node tree, with
+no fake point, selectable geometry or serializer change.
+
+View containers now forward explicit nodes to the existing 2D/3D framing code.
+The report can frame an entity without selecting it, writing a VMF camera or
+creating a selection undo. Explicit selection validates every required node
+before a single selection transaction. The side panel uses the existing
+SourceModelPreview for supported MDLs and the scene's property projection
+(first occurrence for repeated ordinary keys, all ordered outputs).
+
+Linux Release: rebuilt TrenchBroom, TbMdlLibTest, TbAppLibTest and TbUiLibTest.
+Offscreen CTest: model 497/497, app 83/83, UI 206/206. The two Entity Report
+cases also passed with `SOURCEBROOM_PROP_RENDER_CONTROL=1`, including an
+interior framebuffer check using synthetic MDL/VVD/VTX data. Tests exercise
+both entry points, sorting/filtering, camera follow, guarded selection,
+undo, live deletion, reload, read-only omissions and unchanged VMF bytes.
+Installed artwork, desktop placement and interaction on real maps remain
+[manual checks](../../lextest.md). No release or installation step.
+
 ## Surf authoring: entity previews and ramp materials — 2026-12-14
 
 - Source-only definition loading applies −16 −16 0 to 16 16 62 hulls to

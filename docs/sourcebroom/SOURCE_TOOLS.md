@@ -755,6 +755,33 @@ the conservative global guard. Supported grouped create/transform/duplicate/dele
 plain entity ownership and Front/Back/Both routes remain available. Use copies,
 Save As and matching Hammer++ for manual acceptance, still pending.
 
+## Entity Report: find placed entities
+
+Open **View → Entity Report…** (**Ctrl+Alt+E**) or **Report…** in the Entity
+browser. The browser lists definitions you can place; the report lists what is
+already in the VMF. Leave it open beside the map while you work.
+
+- Click a column heading to sort. **Position** is the point origin or the center
+  of the displayed brush bounds. **Name** is `targetname`, not a unique ID.
+- Type words in any order to match class, name, properties, model, ID, position
+  and outputs, ignoring case. For example, `gate Enable` finds outputs containing
+  both words; `#42` matches exactly ID 42. **Ctrl+F** returns to search; **Down**
+  moves into the list. Narrow the results to point or brush entities, named
+  entities, those with outputs, hidden entities or the current map selection.
+- The side panel shows the inspector's property values and ordered outputs.
+  Supported, mounted MDLs get a static preview: drag to orbit, scroll to zoom.
+  No installed model is needed to browse properties or locate an entity.
+- **Go to** or double-click frames the current row in the editor without
+  changing selection, visibility or saved VMF cameras. Turn on **Follow with
+  camera** to step through locations with the arrow keys. Hidden entities stay
+  hidden. `worldspawn` and brush entities with no displayable solids in a
+  compatibility preview have properties but no camera target.
+- Ctrl/Shift-select rows and choose **Select in map** to replace the selection
+  and open the normal Entity inspector. A brush entity selects its solids. The
+  whole selection must be visible, unlocked and selectable in the current edit
+  context. This action is unavailable in read-only previews. Editing still
+  happens through the inspector, not the report.
+
 ## Entity properties and ordered outputs
 
 Select an **existing** native entity and use the Entity inspector. FGD metadata

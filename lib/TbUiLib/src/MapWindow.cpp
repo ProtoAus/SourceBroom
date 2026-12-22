@@ -89,6 +89,7 @@
 #include "ui/Console.h"
 #include "ui/CrashReporter.h"
 #include "ui/EdgeTool.h"
+#include "ui/EntityReport.h"
 #include "ui/FaceInspector.h"
 #include "ui/FaceTool.h"
 #include "ui/InfoPanel.h"
@@ -113,10 +114,10 @@
 #include "ui/SourceBuildDialog.h"
 #include "ui/SourceMaterialBrowser.h"
 #include "ui/SourcePropBrowser.h"
-#include "ui/SurfRampDialog.h"
-#include "ui/SurfRampTool.h"
 #include "ui/SourceToolsDialog.h"
 #include "ui/Splitter.h"
+#include "ui/SurfRampDialog.h"
+#include "ui/SurfRampTool.h"
 #include "ui/SwitchableMapViewContainer.h"
 #include "ui/VertexTool.h"
 #include "ui/ViewUtils.h"
@@ -2141,7 +2142,7 @@ void MapWindow::focusCameraOnSelection()
 {
   if (canFocusCamera())
   {
-    m_mapView->focusCameraOnSelection(true);
+    m_mapView->focusCameraOnNodes(m_document->map().selection().nodes, true);
   }
 }
 
@@ -2334,6 +2335,21 @@ void MapWindow::browseSourceProps()
   {
     browser->requestReadSelection();
   }
+}
+
+void MapWindow::showEntityReport()
+{
+  if (!m_document->map().vmfScene())
+  {
+    return;
+  }
+  auto* report = findChild<EntityReport*>();
+  if (!report)
+  {
+    report = new EntityReport{m_appController, *this, *m_mapView};
+  }
+  showModelessDialog(report);
+  report->focusSearch();
 }
 
 bool MapWindow::canInspectSourceTools() const

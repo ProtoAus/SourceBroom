@@ -52,6 +52,7 @@ bool readOnlyVmfActionAllowed(const std::filesystem::path& preferencePath)
         "Menu/Edit/Deselect All",
         "Menu/View/Switch to Map Inspector",
         "Menu/View/Switch to Entity Inspector",
+        "Menu/View/Entity Report...",
         "Menu/View/Switch to Face Inspector",
         "Menu/View/Toggle Toolbar",
         "Menu/View/Toggle Info Panel",

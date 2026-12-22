@@ -373,6 +373,7 @@ public:
   bool canBrowseSourceMaterials() const;
   void browseSourceMaterials();
   void browseSourceProps();
+  void showEntityReport();
   bool canInspectSourceTools() const;
   void showSourceToolsDialog();
   void showCompileDialog();

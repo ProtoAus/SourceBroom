@@ -61,6 +61,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityPropertyItemDelegate.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityPropertyModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityPropertyTable.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityReport.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceAttribsEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceInspector.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FileDialogDefaultDir.cpp
@@ -269,6 +270,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityPropertyItemDelegate.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityPropertyModel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityPropertyTable.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityReport.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FaceAttribsEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FaceInspector.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/FileDialogDefaultDir.h

@@ -38,6 +38,7 @@
 #include "mdl/WorldNode.h"
 #include "ui/EntityBrowserView.h"
 #include "ui/MapDocument.h"
+#include "ui/MapWindow.h"
 #include "ui/SearchBox.h"
 #include "ui/ViewConstants.h"
 
@@ -140,6 +141,16 @@ void EntityBrowser::createGui(AppController& appController)
     m_view->setHideUnused(m_usedButton->isChecked());
   });
 
+  m_reportButton = new QPushButton{tr("Report…")};
+  m_reportButton->setObjectName("openEntityReport");
+  m_reportButton->setToolTip(tr("Browse the entities placed in this map"));
+  connect(m_reportButton, &QAbstractButton::clicked, this, [this] {
+    if (auto* owner = qobject_cast<MapWindow*>(window()))
+    {
+      owner->showEntityReport();
+    }
+  });
+
   m_filterBox = createSearchBox();
   connect(m_filterBox, &QLineEdit::textEdited, this, [&]() {
     m_view->setFilterText(m_filterBox->text().toStdString());
@@ -155,6 +166,7 @@ void EntityBrowser::createGui(AppController& appController)
   controlSizer->addWidget(m_sortOrderChoice, 0);
   controlSizer->addWidget(m_groupButton, 0);
   controlSizer->addWidget(m_usedButton, 0);
+  controlSizer->addWidget(m_reportButton, 0);
   controlSizer->addWidget(m_filterBox, 1);
 
   auto* outerSizer = new QVBoxLayout{};
@@ -172,6 +184,7 @@ void EntityBrowser::applyFormatDefaults()
   const auto& map = m_document.map();
   const auto source = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
   m_view->setGroupByKind(source);
+  m_reportButton->setVisible(source);
   m_groupButton->setToolTip(
     source
       ? tr(

@@ -2660,6 +2660,10 @@ VmfScene VmfScene::readImpl(
       }
       if (node->childCount() == 0 && scene.m_unprojectedSolidCount > omissionsBefore)
       {
+        auto metadata = node->entity();
+        metadata.setPointEntity(false);
+        scene.m_unprojectedEntities.push_back(
+          {id, value(d, id, "id"), std::move(metadata), hidden});
         scene.m_diagnostics.push_back(
           {id,
            "Brush entity not projected: all native solids failed; not a point entity"});

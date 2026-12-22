@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include "mdl/Entity.h"
 #include "mdl/NativeCameras.h"
 #include "mdl/NativeCordons.h"
 #include "mdl/NativeVisgroups.h"
@@ -48,6 +49,16 @@ struct VmfCsgReplacement
   BrushNode* source;
   BrushNode* output;
   std::vector<std::vector<size_t>> faceSources;
+};
+
+/** Report-only metadata for a brush entity with no projectable solids in a
+ * compatibility preview. Never a point entity, a scene node or edit authority. */
+struct VmfUnprojectedEntity
+{
+  VmfEntryId entry;
+  std::string nativeId;
+  Entity entity;
+  bool wrapperHidden;
 };
 
 struct VmfSceneDiagnostic
@@ -118,6 +129,7 @@ private:
   std::vector<VmfSceneDiagnostic> m_diagnostics;
   bool m_readOnlyPreview = false;
   size_t m_unprojectedSolidCount = 0;
+  std::vector<VmfUnprojectedEntity> m_unprojectedEntities;
   // Loaded and generated displacement samples, including parked history owners.
   // Never evict an undoable owner to admit another duplicate.
   size_t m_displacementVertices = 0;
@@ -277,6 +289,10 @@ public:
   // An observation for the interface only (keeping displacement tools in place).
   bool hasDisplacements() const { return m_displacementVertices > 0; }
   size_t unprojectedSolidCount() const { return m_unprojectedSolidCount; }
+  const std::vector<VmfUnprojectedEntity>& unprojectedEntities() const
+  {
+    return m_unprojectedEntities;
+  }
 
   WorldNode& world();
   const WorldNode& world() const;

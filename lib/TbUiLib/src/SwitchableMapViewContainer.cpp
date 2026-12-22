@@ -240,9 +240,10 @@ void SwitchableMapViewContainer::reset2dCameras(
   m_mapView->reset2dCameras(masterCamera, animate);
 }
 
-void SwitchableMapViewContainer::focusCameraOnSelection(const bool animate)
+void SwitchableMapViewContainer::focusCameraOnNodes(
+  const std::vector<mdl::Node*>& nodes, const bool animate)
 {
-  m_mapView->focusCameraOnSelection(animate);
+  m_mapView->focusCameraOnNodes(nodes, animate);
 }
 
 void SwitchableMapViewContainer::moveCameraToPosition(

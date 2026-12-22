@@ -239,10 +239,13 @@ void MapView2D::reset2dCameras(const gl::Camera& masterCamera, const bool animat
   }
 }
 
-void MapView2D::focusCameraOnSelection(const bool animate)
+void MapView2D::focusCameraOnNodes(
+  const std::vector<mdl::Node*>& nodes, const bool animate)
 {
-  const auto& map = m_document.map();
-  const auto bounds = vm::bbox3f{map.referenceBounds()};
+  // When cycling views without a selection, retain the last selection's bounds.
+  const auto bounds = vm::bbox3f{
+    nodes.empty() ? m_document.map().referenceBounds()
+                  : mdl::computeLogicalBounds(nodes)};
   const auto diff = bounds.center() - m_camera->position();
   const auto delta = vm::dot(diff, m_camera->up()) * m_camera->up()
                      + vm::dot(diff, m_camera->right()) * m_camera->right();

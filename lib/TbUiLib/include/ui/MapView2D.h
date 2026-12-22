@@ -95,7 +95,7 @@ private: // implement MapView interface
   bool canSelectTall() override;
   void selectTall() override;
   void reset2dCameras(const gl::Camera& masterCamera, bool animate) override;
-  void focusCameraOnSelection(bool animate) override;
+  void focusCameraOnNodes(const std::vector<mdl::Node*>& nodes, bool animate) override;
 
   void moveCameraToPosition(
     const vm::vec3f& position,

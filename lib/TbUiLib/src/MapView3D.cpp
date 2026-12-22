@@ -393,10 +393,10 @@ void MapView3D::reset2dCameras(const gl::Camera&, const bool)
   // nothing to do
 }
 
-void MapView3D::focusCameraOnSelection(const bool animate)
+void MapView3D::focusCameraOnNodes(
+  const std::vector<mdl::Node*>& nodes, const bool animate)
 {
-  const auto& map = m_document.map();
-  if (const auto& nodes = map.selection().nodes; !nodes.empty())
+  if (!nodes.empty())
   {
     const auto newPosition = focusCameraOnObjectsPosition(nodes);
     moveCameraToPosition(newPosition, animate);

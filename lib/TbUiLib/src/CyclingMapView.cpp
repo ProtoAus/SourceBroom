@@ -23,6 +23,7 @@
 #include <QStackedLayout>
 
 #include "gl/Camera.h"
+#include "mdl/Map.h"
 #include "ui/MapDocument.h"
 #include "ui/MapView2D.h"
 #include "ui/MapView3D.h"
@@ -136,11 +137,12 @@ void CyclingMapView::reset2dCameras(const gl::Camera& masterCamera, bool animate
   }
 }
 
-void CyclingMapView::focusCameraOnSelection(const bool animate)
+void CyclingMapView::focusCameraOnNodes(
+  const std::vector<mdl::Node*>& nodes, const bool animate)
 {
   for (auto* mapView : m_mapViews)
   {
-    mapView->focusCameraOnSelection(animate);
+    mapView->focusCameraOnNodes(nodes, animate);
   }
 }
 
@@ -237,7 +239,7 @@ void CyclingMapView::cycleChildMapView(MapView* after)
     if (after == m_mapViews[i])
     {
       switchToMapView(m_mapViews[vm::succ(i, m_mapViews.size())]);
-      focusCameraOnSelection(false);
+      focusCameraOnNodes(m_document.map().selection().nodes, false);
       break;
     }
   }

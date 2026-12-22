@@ -1,5 +1,20 @@
 # Human acceptance — SourceBroom alpha candidates
 
+## Entity Report — 2026-12-22
+
+- [ ] On a VMF copy, open **View → Entity Report…** (Ctrl+Alt+E), then
+  **Report…** in the Entity browser. Confirm one resizable window, readable
+  columns and smooth search on a busy map. Try a duplicate targetname, `#ID`
+  (substitute a number), and the name of a target used by multiple outputs.
+- [ ] Select a mounted prop in the list. Orbit and zoom the preview. Try a
+  missing model, a trigger and a hidden entity; no old picture should linger.
+  Double-click or use **Follow with camera** and the arrow keys. Check 2D and
+  3D views, unchanged selection and no modified indicator from browsing.
+- [ ] Select multiple visible rows with Ctrl/Shift, **Select in map**, then undo.
+  Check the normal inspector and selection, including a brush with several
+  solids. Edit a name and undo while the report is open. Verify hidden or
+  closed-group rows never cause a partial selection.
+
 ## Copy and paste in VMF maps — 2026-12-21
 
 Synthetic tests cover same-map and cross-map paste, Cut, history, save/reopen and refusals.

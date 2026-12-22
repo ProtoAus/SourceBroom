@@ -1,5 +1,14 @@
 # SourceBroom alpha roadmap
 
+## Placed VMF entities — 2026-12-22
+
+[Entity Report](SOURCE_TOOLS.md#entity-report-find-placed-entities) lists placed
+entities, including hidden objects, separately from the placement catalogue.
+Search properties and outputs, inspect supported models, frame locations
+without disturbing selection, or send eligible rows to the Entity inspector.
+Linux synthetic UI and preview framebuffer checks passed; desktop and real-map
+acceptance remain open. This does not broaden VMF editing or preview permissions.
+
 ## Surf authoring: entity previews and ramp materials — 2026-12-14
 
 Native Source maps now show light RGB and a subdued sun ambient rim, use a

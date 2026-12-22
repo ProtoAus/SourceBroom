@@ -85,11 +85,12 @@ void MultiPaneMapView::reset2dCameras(const gl::Camera& masterCamera, const bool
   }
 }
 
-void MultiPaneMapView::focusCameraOnSelection(const bool animate)
+void MultiPaneMapView::focusCameraOnNodes(
+  const std::vector<mdl::Node*>& nodes, const bool animate)
 {
   for (auto* mapView : m_mapViews)
   {
-    mapView->focusCameraOnSelection(animate);
+    mapView->focusCameraOnNodes(nodes, animate);
   }
 }
 
