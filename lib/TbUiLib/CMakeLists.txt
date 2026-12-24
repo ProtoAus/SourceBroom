@@ -169,6 +169,10 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceLoadProgress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceToolsDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceMaterialBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceCompatibility.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceSkyboxPicker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceSurfPresets.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceWorldEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceAssetPicker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SliderField.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDisplacementPaintBar.cpp
@@ -380,6 +384,9 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceLoadProgress.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceToolsDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceMaterialBrowser.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceCompatibility.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceSurfPresets.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceWorldEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceAssetPicker.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SliderField.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SourceDisplacementPaintBar.h

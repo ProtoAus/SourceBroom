@@ -2597,7 +2597,10 @@ VmfScene VmfScene::readImpl(
       scene.m_diagnostics.push_back(
         {id,
          "Preserved native block: " + std::string{name}
-           + "; not interpreted as editable scene data"});
+           + "; not interpreted as editable scene data",
+         std::nullopt,
+         false,
+         true});
     }
   }
   if (!worldId)
@@ -2609,7 +2612,10 @@ VmfScene VmfScene::readImpl(
      "Basic native brush/point authoring and bounded existing-object edits; "
      "opaque geometry, hidden-state authoring and unsupported attachments remain gated. "
      "UV axes parsed as doubles; offsets/scales/rotation use the scene float projection. "
-     "Unchanged native numeric tokens remain authoritative."});
+     "Unchanged native numeric tokens remain authoritative.",
+     std::nullopt,
+     false,
+     true});
   for (const auto root : d.roots())
   {
     if (d.entries()[root].isBlock() && key(d, root) == "versioninfo")
@@ -3479,6 +3485,39 @@ const VmfDocument& VmfScene::document() const
 const std::vector<VmfSceneDiagnostic>& VmfScene::diagnostics() const
 {
   return m_diagnostics;
+}
+std::optional<std::string> VmfScene::attachmentProblem(const Node& node) const
+{
+  try
+  {
+    const auto source = prototype(node.lineNumber());
+    if (!source || !opaque(m_document, *source))
+    {
+      return std::nullopt;
+    }
+    if (dynamic_cast<const EntityNodeBase*>(&node))
+    {
+      return "opaque native data limits property edits";
+    }
+    // A recognized polygon cache or displacement is not itself an opaque brush.
+    auto displacementSides = std::set<VmfEntryId>{};
+    const auto polygonBlocks = ownershipPolygonBlocks(
+      m_document,
+      m_originalNodes,
+      node,
+      [&](const size_t binding) { return prototype(binding); },
+      [&](const BrushNode& brush) { validateSideState(brush); },
+      &displacementSides);
+    if (opaque(m_document, *source, &displacementSides, &polygonBlocks))
+    {
+      return "opaque native data limits brush edits";
+    }
+    return std::nullopt;
+  }
+  catch (const std::invalid_argument& e)
+  {
+    return e.what();
+  }
 }
 std::optional<VmfEntryId> VmfScene::prototype(const size_t binding) const
 {
@@ -6700,11 +6739,18 @@ void VmfScene::nodeEdits(
     }
     const auto& bp = eb->entity().properties();
     const auto& ap = ea->entity().properties();
-    const auto editorDefinition = [&](const std::string& name) {
-      // Choosing the editor's FGD changes no gameplay/geometry semantics. Keep
-      // opaque payload byte-preserved, but never grant this exception to other
-      // keys, entity owners or ambiguous native block/property bindings.
-      return name == "_tb_def" && dynamic_cast<const WorldNode*>(before)
+    const auto independentWorldScalar = [&](const std::string& name) {
+      // These world settings are independent of opaque geometry. Only edit
+      // direct scalar tokens, never entities or same-named blocks.
+      constexpr auto fields = std::array<std::string_view, 6>{
+        "_tb_def",
+        "skyname",
+        "chaptertitle",
+        "startdark",
+        "detailmaterial",
+        "detailvbsp"};
+      return std::ranges::find(fields, name) != fields.end()
+             && dynamic_cast<const WorldNode*>(before)
              && dynamic_cast<const WorldNode*>(after) && key(d, id) == "world"
              && std::none_of(
                d.entry(id).children.begin(),
@@ -6726,7 +6772,7 @@ void VmfScene::nodeEdits(
       const auto* v = ea->entity().property(p.key());
       if (!v || *v != p.value())
       {
-        if (opaque(d, id) && !editorDefinition(p.key()))
+        if (!independentWorldScalar(p.key()) && opaque(d, id))
         {
           refuse(id, "entity has opaque attachments; edit refused");
         }
@@ -6749,7 +6795,8 @@ void VmfScene::nodeEdits(
     {
       if (!eb->entity().hasProperty(p.key()))
       {
-        if ((opaque(d, id) && !editorDefinition(p.key())) || property(d, id, p.key()))
+        if (
+          (!independentWorldScalar(p.key()) && opaque(d, id)) || property(d, id, p.key()))
         {
           refuse(id, "opaque attachment or stale property addition");
         }

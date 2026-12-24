@@ -146,6 +146,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDependencyPack.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEditorMetadata.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityDirection.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceSurfPresets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityCategory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceMaterialCategory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDisplacement.cpp

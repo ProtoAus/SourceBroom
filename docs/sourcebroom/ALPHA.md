@@ -864,7 +864,7 @@ whole A5.22 kit as unmerged recovery and never overwrite an original to test it.
 
 ## Retained A5.22: explicitly edit a native visgroup's RGB
 
-In **Map → LIVE native manual visgroups**, select a supported record, edit its
+In **Map → Layers (VMF visgroups)**, select a supported record, edit its
 three bounded RGB channels, then press **Set RGB on this visgroup only**. The RGB
 column and controls show current UNSAVED state. Name/reparent controls do not
 silently apply drafted RGB. An absent field is labelled **not stored**; the white
@@ -892,8 +892,9 @@ the whole A5.21 kit as recovery and never overwrite an original to test refusal.
 
 ## Retained A5.21: live manual visgroups without converting the VMF
 
-In the **Map** inspector, scroll to **LIVE native manual visgroups**. This shows
-current UNSAVED state, separately from the saved-file metadata dialog. Create,
+In **Map → Layers (VMF visgroups)**, enter a name and choose **Add layer**.
+The new layer is a Hammer visgroup. Use **Assign selection** to add objects.
+This shows current unsaved state, separately from the saved-file dialog. Create,
 rename, reparent or delete supported records; assign/unassign the current native
 selection or explicitly highlighted member rows. Moving a record appends it at its
 new parent while retained siblings keep their order. Save As/reopen and undo/redo
@@ -912,9 +913,10 @@ is transient and saves without changing native flags.
 Hidden unassigned supported members can be assigned through their explicit member
 rows, then targeted through a visgroup. This is metadata authoring, not permission
 to pick/edit hidden geometry. Ambiguous/opaque/unsupported rows refuse atomically;
-independent supported branches remain usable. RGB/color editing, wrapper/automatic
-flag authoring, automatic group classification, layers, linked instances and a
-reconstructed saved-Hammer checkbox are not implemented by this family.
+independent supported branches remain usable. For RGB editing, see A5.22 above.
+Wrapper/automatic flag authoring, automatic group classification, exclusive
+TrenchBroom layers, linked instances and a reconstructed saved-Hammer checkbox
+are not implemented by this family.
 
 **Quick owner check (pending):** in the whole A5.21 kit, use a copied editable map.
 Create a group/child, assign one ordinary object, Hide then Show, and undo/redo.

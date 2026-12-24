@@ -1,5 +1,31 @@
 # SourceBroom alpha roadmap
 
+## Skybox picker, surf presets and VMF checks — 2026-12-24
+
+[Browse mounted skyboxes](SOURCE_TOOLS.md#skybox-and-world-settings) by image
+or name. [Surf presets](SOURCE_TOOLS.md#surf-presets-and-trigger-overlays) create
+native teleport pairs, numbered stages, fall resets, named checkpoint points and
+boosters. Trigger outlines follow visible solids. The on-demand VMF check reports
+protected data, load warnings and literal teleport issues. Automated Linux tests
+passed; [manual editor and game checks](../../lextest.md) remain pending.
+
+## Common VMF triggers and destinations — 2026-12-24
+
+The bundled Source definitions now include `trigger_teleport` and `trigger_hurt`.
+The [compact inspector](SOURCE_TOOLS.md#entity-properties-and-ordered-outputs)
+shows common trigger settings and the skybox even when their keys are absent.
+VMF destination completion and keyvalue links recognize named custom entities.
+Linux synthetic checks passed; game-specific trigger behavior remains unverified.
+
+## VMF layers and world skybox — 2026-12-24
+
+The [Layers panel](SOURCE_TOOLS.md#layers-vmf-visgroups) creates named Hammer
+visgroups and assigns objects without converting the map.
+These are overlapping memberships, not exclusive TrenchBroom layers. Editing or
+removing worldspawn `skyname` no longer requires interpreting unrelated opaque
+blocks. Linux synthetic save/reopen and history checks passed; real-map and
+Hammer verification remain open.
+
 ## Placed VMF entities — 2026-12-22
 
 [Entity Report](SOURCE_TOOLS.md#entity-report-find-placed-entities) lists placed

@@ -687,6 +687,35 @@ TEST_CASE("FgdParser")
       CHECK(defaultValue(name, "_zero_percent_distance") == "0");
       CHECK(getPropertyDefinition(findDefinition(name), "TurnOn"));
     }
+    CHECK(defaultValue("info_teleport_destination", "angles") == "0 0 0");
+    for (const auto* name :
+         {"trigger_teleport",
+          "trigger_hurt",
+          "trigger_push",
+          "trigger_multiple",
+          "trigger_once"})
+    {
+      CAPTURE(name);
+      const auto& trigger = findDefinition(name);
+      CHECK(getType(trigger) == EntityDefinitionType::Brush);
+      CHECK(defaultValue(name, "spawnflags") == "1");
+      const auto* flags = getKeyValuePropertyDefinition(trigger, "spawnflags");
+      REQUIRE(flags);
+      const auto& bits = std::get<PropertyValueTypes::Flags>(flags->valueType);
+      REQUIRE(bits.flag(1));
+      CHECK(bits.flag(1)->shortDescription == "Players");
+    }
+    const auto& teleporter = findDefinition("trigger_teleport");
+    for (const auto* key : {"target", "landmark", "filtername"})
+    {
+      const auto* field = getKeyValuePropertyDefinition(teleporter, key);
+      REQUIRE(field);
+      CHECK(std::holds_alternative<PropertyValueTypes::LinkSource>(field->valueType));
+    }
+    CHECK(getPropertyDefinition(findDefinition("trigger_hurt"), "OnHurtPlayer"));
+    CHECK(getPropertyDefinition(findDefinition("trigger_once"), "OnTrigger"));
+    CHECK(getPropertyDefinition(findDefinition("trigger_multiple"), "OnTrigger"));
+    CHECK_FALSE(getPropertyDefinition(teleporter, "OnTrigger"));
     CHECK(defaultValue("light_spot", "pitch") == "-90");
     CHECK(defaultValue("light_spot", "_inner_cone") == "30");
     CHECK(defaultValue("light_spot", "_cone") == "45");

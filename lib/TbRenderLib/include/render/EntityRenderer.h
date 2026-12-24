@@ -21,6 +21,7 @@
 
 #include "base/Color.h"
 #include "gl/AttrString.h"
+#include "gl/VertexType.h"
 #include "render/EdgeRenderer.h"
 #include "render/EntityModelRenderer.h"
 #include "render/Renderable.h"
@@ -152,6 +153,9 @@ private:
   void renderAngles(RenderContext& renderContext, RenderBatch& renderBatch);
   std::vector<vm::vec3f> arrowHead(float length, float width) const;
 
+  void appendBrushEntityBounds(
+    const mdl::EntityNode& node,
+    std::vector<gl::VertexTypes::P3C4::Vertex>& vertices) const;
   void invalidateBounds();
   void validateBounds();
 

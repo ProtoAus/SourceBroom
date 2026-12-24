@@ -42,6 +42,9 @@
 #include "ui/NativeVisgroupEditor.h"
 #include "ui/QStyleUtils.h"
 #include "ui/QVecUtils.h"
+#include "ui/SourceCompatibility.h"
+#include "ui/SourceSurfPresets.h"
+#include "ui/SourceWorldEditor.h"
 #include "ui/TitledPanel.h"
 #include "ui/ViewConstants.h"
 #include "ui/WidgetState.h"
@@ -111,10 +114,13 @@ void MapInspector::createGui(MapDocument& document, NativeCameraCapture capture)
   sizer->setContentsMargins(0, 0, 0, 0);
   sizer->setSpacing(0);
 
-  sizer->addWidget(createLayerEditor(document), 1);
-  sizer->addWidget(new BorderLine{}, 0);
+  auto* layers = createLayerEditor(document);
+  auto* layerDivider = new BorderLine{};
+  sizer->addWidget(layers, 1);
+  sizer->addWidget(layerDivider, 0);
   sizer->addWidget(m_mapPropertiesEditor, 0);
-  // Keep optional Source metadata out of the everyday mapping workflow.
+  // VMF has visibility groups, not TrenchBroom layer nodes. Offer just the
+  // native editor in the Layers position and keep inspection lazy on large maps.
   const auto section = [&](const QString& title, QWidget* editor) {
     auto* panel = new CollapsibleTitledPanel{title, false, this};
     panel->setExpanded(false);
@@ -125,21 +131,34 @@ void MapInspector::createGui(MapDocument& document, NativeCameraCapture capture)
     sizer->addWidget(panel, 0);
     return panel;
   };
+  auto* visgroups =
+    section(tr("Layers (VMF visgroups)"), new NativeVisgroupEditor{document, this});
+  auto* world =
+    section(tr("Skybox and world settings"), new SourceWorldEditor{document, this});
+  world->setObjectName("sourceMapWorldSection");
+  auto* presets = section(tr("Surf presets"), new SourceSurfPresets{document, this});
+  presets->setObjectName("sourceMapPresetsSection");
+  auto* compatibility =
+    section(tr("VMF compatibility"), new SourceCompatibility{document, this});
+  compatibility->setObjectName("sourceMapCompatibilitySection");
   auto* cameras = section(
     tr("Camera bookmarks"), new NativeCameraEditor{document, this, std::move(capture)});
   auto* cordons =
     section(tr("Compile region (cordon)"), new NativeCordonEditor{document, this});
-  auto* visgroups =
-    section(tr("Visibility groups"), new NativeVisgroupEditor{document, this});
   cameras->setObjectName("sourceMapCamerasSection");
   cordons->setObjectName("sourceMapCordonsSection");
   visgroups->setObjectName("sourceMapVisgroupsSection");
-  const auto updateSourceSections = [this, &document, cameras, cordons, visgroups]() {
+  const auto updateSourceSections = [=, this, &document]() {
     const auto source =
       document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
+    layers->setVisible(!source);
+    layerDivider->setVisible(!source);
     cameras->setVisible(source);
     cordons->setVisible(source);
     visgroups->setVisible(source);
+    world->setVisible(source);
+    presets->setVisible(source);
+    compatibility->setVisible(source);
     // Quake mod directories are not Source content mounts. Source has its own
     // game/content browsers; do not offer controls that imply otherwise.
     m_modEditor->setVisible(!source);
@@ -150,6 +169,7 @@ void MapInspector::createGui(MapDocument& document, NativeCameraCapture capture)
   updateSourceSections();
   sizer->addWidget(new BorderLine{}, 0);
   sizer->addWidget(m_modEditor, 0);
+  sizer->addStretch();
   auto* content = new QWidget{};
   content->setLayout(sizer);
   auto* scroll = new QScrollArea{};

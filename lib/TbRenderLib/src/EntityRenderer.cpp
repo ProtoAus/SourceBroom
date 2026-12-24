@@ -22,6 +22,8 @@
 #include "gl/Camera.h"
 #include "gl/PrimType.h"
 #include "gl/VertexType.h"
+#include "mdl/Brush.h"
+#include "mdl/BrushNode.h"
 #include "mdl/EditorContext.h"
 #include "mdl/Entity.h"
 #include "mdl/EntityDefinition.h"
@@ -335,6 +337,17 @@ public:
   }
 };
 
+bool inSourceWorld(const mdl::EntityNode& node)
+{
+  const auto* root = static_cast<const mdl::Node*>(&node);
+  while (root->parent())
+  {
+    root = root->parent();
+  }
+  const auto* world = dynamic_cast<const mdl::WorldNode*>(root);
+  return world && world->mapFormat() == mdl::MapFormat::SourceVMF;
+}
+
 } // namespace
 
 std::optional<SourceLightSprite> sourceLightSprite(
@@ -349,13 +362,7 @@ std::optional<SourceLightSprite> sourceLightSprite(
   {
     return std::nullopt;
   }
-  const auto* root = static_cast<const mdl::Node*>(&node);
-  while (root->parent())
-  {
-    root = root->parent();
-  }
-  const auto* world = dynamic_cast<const mdl::WorldNode*>(root);
-  if (!world || world->mapFormat() != mdl::MapFormat::SourceVMF)
+  if (!inSourceWorld(node))
   {
     return std::nullopt;
   }
@@ -845,6 +852,52 @@ void EntityRenderer::invalidateBounds()
 namespace
 {
 
+std::optional<RgbaF> sourceTriggerColor(const mdl::EntityNode& node)
+{
+  const auto& name = node.entity().classname();
+  if (!kdl::ci::str_is_prefix(name, "trigger_") || !inSourceWorld(node))
+  {
+    return std::nullopt;
+  }
+  if (kdl::ci::str_is_equal(name, "trigger_teleport"))
+  {
+    return RgbaF{0.1f, 0.85f, 1.0f, 0.95f};
+  }
+  if (kdl::ci::str_is_equal(name, "trigger_hurt"))
+  {
+    return RgbaF{1.0f, 0.2f, 0.15f, 0.95f};
+  }
+  if (kdl::ci::str_is_equal(name, "trigger_push"))
+  {
+    return RgbaF{0.35f, 1.0f, 0.25f, 0.95f};
+  }
+  if (kdl::ci::str_is_equal(name, "trigger_multiple"))
+  {
+    return RgbaF{0.85f, 0.45f, 1.0f, 0.95f};
+  }
+  if (kdl::ci::str_is_equal(name, "trigger_once"))
+  {
+    return RgbaF{1.0f, 0.85f, 0.15f, 0.95f};
+  }
+  return RgbaF{1.0f, 0.55f, 0.15f, 0.95f};
+}
+
+void forEachTriggerEdge(
+  const mdl::EntityNode& node, const mdl::EditorContext& context, const auto& addEdge)
+{
+  for (const auto* child : node.children())
+  {
+    const auto* brush = dynamic_cast<const mdl::BrushNode*>(child);
+    if (brush && context.visible(*brush))
+    {
+      for (const auto* edge : brush->brush().edges())
+      {
+        addEdge(edge->firstVertex()->position(), edge->secondVertex()->position());
+      }
+    }
+  }
+}
+
 auto makeWireFrameBoundsVertexBuilder(std::vector<gl::VertexTypes::P3::Vertex>& vertices)
 {
   return [&](const vm::vec3d& v1, const vm::vec3d& v2) {
@@ -880,6 +933,23 @@ auto makeColoredSolidBoundsVertexBuilder(
 
 } // namespace
 
+void EntityRenderer::appendBrushEntityBounds(
+  const mdl::EntityNode& node, std::vector<gl::VertexTypes::P3C4::Vertex>& vertices) const
+{
+  // Use the cached brush-entity bounds pass, but trace each visible trigger solid
+  // instead of boxing empty space between solids or above slopes.
+  if (const auto color = sourceTriggerColor(node))
+  {
+    forEachTriggerEdge(
+      node, m_editorContext, makeColoredWireFrameBoundsVertexBuilder(vertices, *color));
+  }
+  else
+  {
+    node.logicalBounds().for_each_edge(
+      makeColoredWireFrameBoundsVertexBuilder(vertices, boundsColor(node)));
+  }
+}
+
 void EntityRenderer::validateBounds()
 {
   auto solidVertices = std::vector<gl::VertexTypes::P3NC4::Vertex>{};
@@ -914,8 +984,16 @@ void EntityRenderer::validateBounds()
         }
         else
         {
-          entityNode->logicalBounds().for_each_edge(
-            makeWireFrameBoundsVertexBuilder(brushEntityWireframeVertices));
+          const auto addEdge =
+            makeWireFrameBoundsVertexBuilder(brushEntityWireframeVertices);
+          if (sourceTriggerColor(*entityNode))
+          {
+            forEachTriggerEdge(*entityNode, m_editorContext, addEdge);
+          }
+          else
+          {
+            entityNode->logicalBounds().for_each_edge(addEdge);
+          }
         }
       }
     }
@@ -957,9 +1035,7 @@ void EntityRenderer::validateBounds()
         }
         else
         {
-          entityNode->logicalBounds().for_each_edge(
-            makeColoredWireFrameBoundsVertexBuilder(
-              brushEntityWireframeVertices, boundsColor(*entityNode)));
+          appendBrushEntityBounds(*entityNode, brushEntityWireframeVertices);
         }
       }
     }

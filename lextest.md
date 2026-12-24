@@ -1,5 +1,21 @@
 # Human acceptance — SourceBroom alpha candidates
 
+## 2026-12-24 — VMF skies and surf tools (pending)
+
+Use a disposable VMF and **Save As**. Check in Hammer and your target game.
+
+1. With a brush selected, open **Entity → Skybox…**, filter mounted skies and
+   compare the six images. Cancel once, then apply one and verify only the world
+   sky changes. Try **Map → Skybox and world settings** to remove or change it.
+2. In **Map → Surf presets**, convert a test brush into a teleport pair. Move
+   its selected exit to a safe landing, verify the link and cyan outline, then
+   check undo/redo. Test a stage, a checkpoint plus fall reset, and a booster.
+3. Run **Map → VMF compatibility** before and after breaking one target name.
+   Confirm the report clears on edits and identifies the unresolved target.
+4. Reopen the saved copy and check visgroup assignments, sky, brush materials,
+   trigger flags and destination names. Compile and play to verify sky rendering,
+   clearance and trigger behaviour. Report the game branch and any differences.
+
 ## Entity Report — 2026-12-22
 
 - [ ] On a VMF copy, open **View → Entity Report…** (Ctrl+Alt+E), then

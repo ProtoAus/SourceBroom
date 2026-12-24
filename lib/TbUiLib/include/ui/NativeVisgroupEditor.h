@@ -47,6 +47,7 @@ private:
   QLineEdit* m_memberFilter;
   QLabel* m_memberCount;
   QComboBox* m_parent;
+  QLineEdit* m_newName;
   QLineEdit* m_name;
   std::array<QSpinBox*, 3> m_color;
   QLabel* m_colorState;
@@ -72,7 +73,7 @@ protected:
 private:
   void deferRefresh(const QString& message);
   void requestRefresh();
-  void refresh();
+  void refresh(bool selectCreated = false);
   void rebindMembers(const std::function<void()>& update);
   void updateMemberActions();
   void showRows();

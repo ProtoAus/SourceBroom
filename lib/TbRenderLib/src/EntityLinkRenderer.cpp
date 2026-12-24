@@ -62,13 +62,16 @@ void addLink(
 {
   const auto anySelected = sourceNode.selected() || sourceNode.descendantSelected()
                            || targetNode.selected() || targetNode.descendantSelected();
-  const auto& sourceColor = anySelected ? selectedColor : defaultColor;
-  const auto& targetColor = anySelected ? selectedColor : defaultColor;
+  const auto source = vm::vec3f{sourceNode.linkSourceAnchor()};
+  const auto target = vm::vec3f{targetNode.linkTargetAnchor()};
+  if (source == target)
+  {
+    return; // There is no direction for an arrow between coincident anchors.
+  }
 
-  links.emplace_back(
-    vm::vec3f{sourceNode.linkSourceAnchor()}, sourceColor.to<RgbaF>().toVec());
-  links.emplace_back(
-    vm::vec3f{targetNode.linkTargetAnchor()}, targetColor.to<RgbaF>().toVec());
+  const auto color = (anySelected ? selectedColor : defaultColor).to<RgbaF>().toVec();
+  links.emplace_back(source, color);
+  links.emplace_back(target, color);
 }
 
 struct CollectAllLinksVisitor
@@ -168,10 +171,15 @@ struct CollectDirectSelectedLinksVisitor
   Color defaultColor;
   Color selectedColor;
 
+  // Multiple selected solids can lead back to the same brush entity.
+  std::unordered_set<const mdl::EntityNodeBase*> visitedNodes;
+
   void visit(
     const mdl::EntityNodeBase& node, std::vector<LinkRenderer::LineVertex>& linkVertices)
   {
-    if (node.selected() || node.descendantSelected())
+    if (
+      visitedNodes.insert(&node).second && editorContext.visible(node)
+      && (node.selected() || node.descendantSelected()))
     {
       addLinksFrom(node, entityLinkManager.linksFrom(node), linkVertices);
       addLinksTo(node, entityLinkManager.linksTo(node), linkVertices);
@@ -271,7 +279,7 @@ auto getDirectSelectedLinks(
   const mdl::Map& map, const Color& defaultColor, const Color& selectedColor)
 {
   auto visitor = CollectDirectSelectedLinksVisitor{
-    map.entityLinkManager(), map.editorContext(), defaultColor, selectedColor};
+    map.entityLinkManager(), map.editorContext(), defaultColor, selectedColor, {}};
   return collectSelectedLinks(map.selection(), visitor);
 }
 

@@ -14,17 +14,22 @@
 #include <QTableWidget>
 #include <QTest>
 
+#include "TestEnvironment.h"
 #include "fs/TestEnvironment.h"
 #include "gl/GlManager.h"
 #include "mdl/EntityDefinitionManager.h"
+#include "mdl/EntityLinkManager.h"
 #include "mdl/EntityNode.h"
 #include "mdl/EnvironmentConfig.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Brushes.h"
+#include "mdl/Map_Entities.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/PropertyDefinition.h"
+#include "mdl/Validator.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "ui/AppControllerFixture.h"
@@ -34,6 +39,7 @@
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -225,6 +231,171 @@ TEST_CASE(
   CHECK(table->item(0, 3)->text().isEmpty());
   CHECK(map.vmfScene()->serialize(map.worldNode()) == original);
   CHECK(map.modificationCount() == 0);
+}
+
+namespace
+{
+mdl::MapFixtureConfig sourceFallbackConfig()
+{
+  auto config = mdl::MapFixtureConfig{.mapFormat = mdl::MapFormat::SourceVMF};
+  config.gameInfo.gameConfig.entityConfig.defFilePaths = {
+    getFixtureRoot() / "games/Source-common/source.fgd"};
+  return config;
+}
+} // namespace
+
+TEST_CASE("Source inspector offers reversible sky edits without adding default keys")
+{
+  auto env = fs::TestEnvironment{};
+  const auto source =
+    std::string{"world { id 1 classname worldspawn future_block { skyname nested } }\n"};
+  env.createFile("sky.vmf", source);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "sky.vmf", sourceFallbackConfig());
+  auto& map = document.map();
+  auto model = EntityPropertyModel{document};
+  model.updateFromMap();
+  REQUIRE_FALSE(model.showDefaultRows());
+  const auto sky = model.rowIndexForPropertyKey("skyname");
+  REQUIRE(sky >= 0);
+  CHECK_FALSE(model.canRemove(sky));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+  REQUIRE(model.setData(
+    model.index(sky, EntityPropertyModel::ColumnValue), "surf_sky", Qt::EditRole));
+  model.updateFromMap();
+  CHECK(model.canRemove(model.rowIndexForPropertyKey("skyname")));
+  CHECK(map.worldNode().entity().hasProperty("skyname", "surf_sky"));
+  REQUIRE(mdl::removeEntityProperty(map, "skyname"));
+  model.updateFromMap();
+  CHECK(model.rowIndexForPropertyKey("skyname") >= 0);
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == source);
+}
+
+TEST_CASE("Source inspector wires a brush teleport with the shipped fallback FGD")
+{
+  auto env = fs::TestEnvironment{};
+  env.createFile(
+    "start.vmf",
+    "world { id 1 classname worldspawn }\n"
+    "entity { id 2 classname info_teleport_destination targetname stage2 "
+    "origin \"64 0 0\" }\n"
+    "entity { id 3 classname custom_point targetname custom_exit origin \"0 0 0\" }\n"
+    "entity { id 4 classname info_target targetname stage2 origin \"64 64 0\" }\n"
+    "entity { id 5 classname info_target targetname \"\" origin \"128 0 0\" }\n");
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "start.vmf", sourceFallbackConfig());
+  auto& map = document.map();
+  const auto* teleport = map.entityDefinitionManager().definition("trigger_teleport");
+  REQUIRE(teleport);
+  REQUIRE(mdl::getType(*teleport) == mdl::EntityDefinitionType::Brush);
+  const auto* dest = dynamic_cast<const mdl::EntityNode*>(
+    map.worldNode().defaultLayer()->children().front());
+  REQUIRE(dest);
+  REQUIRE(dest->entity().hasProperty("targetname", "stage2"));
+  const auto* custom = dynamic_cast<const mdl::EntityNode*>(
+    map.worldNode().defaultLayer()->children().at(1));
+  REQUIRE(custom);
+  REQUIRE_FALSE(custom->entity().definition());
+  REQUIRE(
+    mdl::createBrush(
+      map,
+      {{0, 0, 0},
+       {64, 0, 0},
+       {0, 64, 0},
+       {64, 64, 0},
+       {0, 0, 64},
+       {64, 0, 64},
+       {0, 64, 64},
+       {64, 64, 64}}));
+  auto* trigger = mdl::createBrushEntity(map, *teleport);
+  REQUIRE(trigger);
+  const auto unconfigured = map.vmfScene()->serialize(map.worldNode());
+  auto model = EntityPropertyModel{document};
+  model.updateFromMap();
+  for (const auto* key :
+       {"target", "landmark", "spawnflags", "filtername", "StartDisabled"})
+  {
+    REQUIRE(model.rowIndexForPropertyKey(key) >= 0);
+  }
+  CHECK(model.rowIndexForPropertyKey("OnStartTouch") == -1);
+  CHECK(model.rowIndexForPropertyKey("speed") == -1);
+  const auto target =
+    model.index(model.rowIndexForPropertyKey("target"), EntityPropertyModel::ColumnValue);
+  const auto choices = model.getCompletions(target);
+  CHECK(choices.count("stage2") == 1);
+  CHECK(choices.contains("custom_exit"));
+  CHECK_FALSE(choices.contains(""));
+  CHECK(map.vmfScene()->serialize(map.worldNode()) == unconfigured);
+  SECTION("unknown destination classes still resolve; empty names never link")
+  {
+    REQUIRE(model.setData(target, "custom_exit", Qt::EditRole));
+    CHECK(map.entityLinkManager().hasLink(*trigger, *custom, "target", "targetname"));
+    REQUIRE(mdl::setEntityProperty(map, "target", ""));
+    CHECK(map.entityLinkManager().linksFrom(*trigger, "target").empty());
+    CHECK_FALSE(map.entityLinkManager().hasMissingTarget(*trigger, "target"));
+    REQUIRE(mdl::setEntityProperty(map, "target", "missing_exit"));
+    CHECK(map.entityLinkManager().hasMissingTarget(*trigger, "target"));
+  }
+  SECTION("save, reopen and undo/redo a configured player trigger")
+  {
+    REQUIRE(model.setData(target, "stage2", Qt::EditRole));
+    CHECK(map.entityLinkManager().hasLink(*trigger, *dest, "target", "targetname"));
+    REQUIRE(mdl::updateEntitySpawnflag(map, "spawnflags", 0, true));
+    CHECK(trigger->entity().hasProperty("spawnflags", "1"));
+    const auto configured = map.vmfScene()->serialize(map.worldNode());
+    REQUIRE(map.saveAs(env.dir() / "saved.vmf").is_success());
+    auto reopenedFixture = MapDocumentFixture{};
+    auto& reopened =
+      reopenedFixture.load(env.dir() / "saved.vmf", sourceFallbackConfig()).map();
+    CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == configured);
+    map.undoCommand();
+    map.undoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == unconfigured);
+    map.redoCommand();
+    map.redoCommand();
+    CHECK(map.vmfScene()->serialize(map.worldNode()) == configured);
+  }
+  SECTION("compact fields follow the active brush class")
+  {
+    for (const auto& [name, key] :
+         {std::pair{"trigger_push", "speed"},
+          std::pair{"trigger_hurt", "damage"},
+          std::pair{"trigger_multiple", "wait"}})
+    {
+      CAPTURE(name, key);
+      REQUIRE(mdl::setEntityProperty(map, "classname", name));
+      model.updateFromMap();
+      CHECK(model.rowIndexForPropertyKey(key) >= 0);
+      CHECK(model.rowIndexForPropertyKey("landmark") == -1);
+      CHECK_FALSE(trigger->entity().hasProperty(key));
+    }
+  }
+}
+
+TEST_CASE("Source names used by outputs are not candidates for unused-link removal")
+{
+  auto env = fs::TestEnvironment{};
+  env.createFile(
+    "io.vmf",
+    "world { id 1 classname worldspawn }\n"
+    "entity { id 2 classname logic_auto "
+    "connections { OnMapSpawn \"go,Trigger,,0,1\" } }\n"
+    "entity { id 3 classname logic_relay targetname go }\n");
+  auto fixture = MapDocumentFixture{};
+  const auto& map = fixture.load(env.dir() / "io.vmf", sourceFallbackConfig()).map();
+  const auto validators = map.worldNode().registeredValidators();
+  CHECK(std::ranges::none_of(validators, [](const auto* validator) {
+    return validator->description() == "Missing entity link source";
+  }));
+  CHECK(std::ranges::any_of(validators, [](const auto* validator) {
+    return validator->description() == "Missing entity link target";
+  }));
+  auto quake = MapDocumentFixture{};
+  CHECK(
+    std::ranges::any_of(
+      quake.create().map().worldNode().registeredValidators(), [](const auto* validator) {
+        return validator->description() == "Missing entity link source";
+      }));
 }
 
 TEST_CASE("Source light basics remain editable FGD hints with default rows hidden")

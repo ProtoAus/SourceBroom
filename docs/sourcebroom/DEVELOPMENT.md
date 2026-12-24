@@ -1,5 +1,72 @@
 # SourceBroom development
 
+## Visual sky selection and surf authoring — 2026-12-24
+
+`SourceSkyboxPicker` enumerates mounted `materials/skybox` VMTs on demand,
+groups face suffixes case-insensitively and requests only the current faces and
+visible thumbnails. A single worker borrows the game filesystem; teardown and
+mount/document changes cancel discovery and drain work before replacement.
+VMT editor previews use the existing VTF loader (32 MiB decoded budget per
+image) and CPU colour samples for S3TC. Six materials are required to apply;
+image decoding, in-game HDR and availability to players are separate concerns.
+`SourceWorldEditor` targets worldspawn independently of selection. The direct
+scalar exception now covers chaptertitle, startdark, detailmaterial and
+detailvbsp in addition to skyname and the editor definition.
+
+`SourceSurfPresets` validates names against a serialized native snapshot on
+creation, not during selection changes. This includes hidden and repeated keys
+but may cost time on large maps. Brush conversion, tools material, entities and
+selection share one undo transaction. The renderer caches trigger edges in the
+brush-entity bounds pass; VMF teleport targets link even without definitions.
+The link actions change entity link mode rather than face rendering.
+`SourceCompatibility` combines load diagnostics with current protected nodes
+and literal teleport targets, clearing stale results on document edits.
+
+Linux Release: rebuilt TrenchBroom and four test targets. Offscreen CTest:
+model 500/500, renderer 31/31, app 83/83 and UI 216/216. Owned synthetic tests
+cover RGBA and DXT1/3/5 faces, incomplete sets, read-only/stale pickers, history,
+rollback on protected solids, trigger edge/arrow data and diagnostics. Not a
+real-game content, GPU appearance, Hammer, Windows or packaging check.
+
+## Common VMF triggers and destinations — 2026-12-24
+
+The fallback FGD declares teleport and damage brush entities, player/NPC/physics
+trigger bits, exit angles and `target_source` names. `OnTrigger` is offered for
+once/multiple rather than every trigger. The compact property model uses only
+keyvalue declarations in the active definition; hints do not materialize keys.
+
+VMF target completion and `EntityLinkManager` also recognize explicit
+`targetname` values on projected entities missing an FGD. Empty names never form
+links. VMF skips the generic missing-source removal suggestion: the keyvalue link
+index cannot account for scripts or ordered Source outputs. Missing-destination
+checks remain enabled. Other formats retain both validators.
+
+Linux Release rebuilt TrenchBroom and all three test targets. Offscreen CTest:
+model 498/498, app 83/83, UI 211/211. Fixtures exercised a newly tied teleport,
+duplicate and unknown-class destinations, settings on class change, saved player
+flags, undo/redo and reopening. Checked the staged FGD against the source file.
+No original maps, game runtime, Hammer or Windows validation in this audit.
+
+## Native layers and world skybox — 2026-12-24
+
+`MapInspector` shows the lazy native visgroup panel in place of the generic
+layer editor for VMFs. **Add layer** creates and selects one named visgroup via
+`NativeVisgroupRequest`; assignment remains explicit. No `LayerNode` is added
+and the single-default-layer save invariant is unchanged. Other formats keep
+TrenchBroom layers.
+
+`VmfScene::nodeEdits` accepts direct world `skyname` alongside `_tb_def`
+without traversing opaque descendants for those scalar edits. Token replacement,
+removal and append still require unambiguous native bindings. Same-named blocks,
+duplicate scalars, unrelated edits on opaque owners and read-only previews
+remain guarded.
+
+Linux Release rebuilt TrenchBroom, TbMdlLibTest and TbUiLibTest. Offscreen CTest:
+model 498/498, UI 208/208. Synthetic controls cover an empty visgroup tree,
+creation beside existing records, brush assignment, sky replacement/removal,
+byte preservation, Save As/reopen and undo/redo. No original maps or Hammer
+were used.
+
 ## Placed VMF entity report — 2026-12-22
 
 [Entity Report](SOURCE_TOOLS.md#entity-report-find-placed-entities) is a

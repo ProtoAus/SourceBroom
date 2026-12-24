@@ -68,6 +68,7 @@ struct VmfSceneDiagnostic
   // A labelled source-plane sample, never a proxy hull or an editable node.
   std::optional<vm::vec3d> planeSample = std::nullopt;
   bool unprojectedSolid = false;
+  bool informational = false;
 };
 
 /** Native-backed preview and restricted existing-object editing. No filesystem writes.
@@ -299,6 +300,12 @@ public:
   std::unique_ptr<WorldNode> takeWorld();
   const VmfDocument& document() const;
   const std::vector<VmfSceneDiagnostic>& diagnostics() const;
+  // Inspector observations only; absence of a problem is not edit permission.
+  const std::optional<std::string>& geometryReferenceProblem() const
+  {
+    return m_geometryReferenceProblem;
+  }
+  std::optional<std::string> attachmentProblem(const Node& node) const;
   std::string nativeId(const Node& node) const;
   std::optional<VmfEntryId> registeredBrushFaceEntry(
     const BrushNode& node, size_t faceIndex) const;

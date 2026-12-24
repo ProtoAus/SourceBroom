@@ -499,7 +499,7 @@ and keep the previous whole kit. See [lextest](../../lextest.md).
 
 ## Retained explicit native visgroup RGB — A5.22
 
-Select a supported record in **Map → LIVE native manual visgroups**. The RGB
+Select a supported record in **Map → Layers (VMF visgroups)**. The RGB
 column, three channels and state explanation are current UNSAVED metadata. Press
 **Set RGB on this visgroup only** to author its own native `color`. Name/reparent
 never applies drafted channels; there is no propagation or member `editor.color`,
@@ -518,10 +518,15 @@ Save As on a copy; compare actual record RGB in matching Hammer++. A5.22 Model29
 UI59 and its product/checker builds pass0new diagnostics; human acceptance is
 pending in [lextest](../../lextest.md).
 
-## LIVE native manual visgroups — retained A5.21 controls
+## Layers (VMF visgroups)
 
-In the **Map** inspector, scroll to **LIVE native manual visgroups**. Unlike the
-saved-file dialog, this is current UNSAVED native state. Supported loaded/new
+Open **Map → Layers (VMF visgroups)**, type a layer name and click **Add layer**
+or press Enter. The new layer is selected. Select objects in the map and
+click **Assign selection**. To nest a new layer, choose its **Parent** before
+creating it. VMF layers are Hammer visgroups: an object can belong to several,
+and selecting a layer does not automatically assign newly drawn objects.
+
+Unlike the saved-file dialog, this shows current unsaved state. Supported loaded/new
 records can be created, renamed, reparented and deleted; moved records append at
 the new parent, retaining other sibling order. Assign/unassign either the current
 native selection or explicitly highlighted member rows. The latter can recover
@@ -782,6 +787,58 @@ already in the VMF. Leave it open beside the map while you work.
   context. This action is unavailable in read-only previews. Editing still
   happens through the inspector, not the report.
 
+## Skybox and world settings
+
+Click **Skybox…** in the Entity inspector, or open **Map → Skybox and world
+settings → Browse skyboxes…**. Search by part of a name, select a tile to see
+all six faces, then double-click it or press **Use skybox**. This edits
+`worldspawn` even with other objects selected. Cancel leaves the map alone.
+
+Skies come from mounted `materials/skybox` VMTs. If the gallery is empty, check
+your game libraries in the Material Browser. Incomplete sets list the missing
+faces and cannot be applied from the picker. **No preview** means the editor
+could not display a particular material, not necessarily that the game cannot
+use it. These are material samples, not a simulation of HDR lighting. Custom
+skies must also be available to the game and players.
+
+The same Map section lets you type a sky name directly, set the chapter title,
+start dark, detail material or detail sprite file, and remove a property. You
+can still deselect everything and edit `skyname` in the Entity inspector.
+Unrelated unknown blocks are preserved; duplicate keys and same-named blocks
+remain protected.
+
+## Surf presets and trigger overlays
+
+Open **Map → Surf presets**. Select a single editable, ungrouped world brush
+without displacements. Trigger presets convert **that brush**, replacing its
+face materials with `tools/toolstrigger` and enabling Players. Undo restores the
+original. Check exit clearance yourself; the suggestion is not a collision test.
+
+- **Teleport pair:** Click **Create teleport pair** to link a trigger to an
+  automatically named exit. The exit is selected so you can move it. You can
+  also enter a name and absolute X Y Z before creating it.
+- **Stage teleport:** Same operation with a numbered `surf_stage_` exit.
+- **Checkpoint point:** Adds a named destination above the brush, without
+  converting it. With explicit X Y Z, no brush is needed.
+- **Fall reset:** Enter an existing, unique `info_teleport_destination` name
+  to send players there. Checkpoints and stages do not install timer logic or
+  track individual player progress.
+- **Booster:** Sets a player push trigger's speed and direction. For an upward
+  boost enter `-90 0 0` in **Push angles**.
+
+With **Show brush entity bounds** on, teleport edges are cyan, damage red,
+boosters green, multiple violet, once yellow and other triggers orange.
+Selection and lock colours take precedence. Select a teleport or its exit to
+see the link in direct-link mode. Hidden endpoints are not drawn.
+
+## VMF compatibility
+
+Open **Map → VMF compatibility → Run check** before editing unfamiliar maps.
+The report lists protected data, load warnings, read-only omissions and missing
+or ambiguous literal teleport destinations. It shows counts and up to 32 examples
+per category. Edits clear the report; run it again to refresh. The check does not
+change data, test scripts or dynamic targets, or guarantee a successful compile.
+
 ## Entity properties and ordered outputs
 
 Select an **existing** native entity and use the Entity inspector. FGD metadata
@@ -792,9 +849,23 @@ declarations are not fabricated as ordinary keyvalue rows; a genuine stored
 keyvalue with the same name is still retained.
 
 Source starts with **Show default properties** off. Existing keys stay visible.
-A shorter list of editable hints includes naming and direction properties plus
-brightness, local falloff and style, spotlight cones or sun ambient where the FGD
-defines them. Inspecting these hints doesn't write them. To author starter values,
+The compact inspector also shows `skyname`, names and directions, common trigger
+settings, brightness, local falloff, style, spotlight cones and sun ambient where
+the active FGD defines them. Inspecting these hints doesn't write them.
+
+**Make a teleport:** Place an `info_teleport_destination` and give it a unique
+`targetname` (for example `stage2`). Set its exit `angles`. Select the trigger
+brush, right-click **Create Brush Entity** and choose `trigger_teleport`. Set
+`target` to `stage2` and check **Players** under `spawnflags` for a player
+trigger. A gray default is only a hint. Leave `landmark` empty unless you want
+an offset relative to another entity. Name suggestions include projected
+entities even if their class is missing from the active FGD.
+
+The bundled definitions also include `trigger_hurt` (damage and damage type),
+`trigger_push` (speed and direction) and `trigger_multiple` (retrigger delay).
+Use your game's FGD for branch-specific settings and test in the game.
+
+To author starter light values,
 select one light and choose **Set default properties → Fill missing surf light
 settings**. This adds only absent fields in one undo step: white brightness 80,
 50% distance 800 and style 0 for local lights, or warm sun, cool ambient and a

@@ -100,6 +100,7 @@
 #include "ui/CrashReporter.h"
 #include "ui/FaceAttribsEditor.h"
 #include "ui/GlQt.h"
+#include "ui/LayerEditor.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 #include "ui/MapViewBase.h"
@@ -1068,6 +1069,10 @@ TEST_CASE(
   window.show();
   QApplication::processEvents();
   REQUIRE_FALSE(section->expanded());
+  auto* genericLayers = window.findChild<LayerEditor*>();
+  REQUIRE(genericLayers);
+  CHECK_FALSE(genericLayers->isVisible());
+  CHECK(section->isVisible());
   CHECK(tree->topLevelItemCount() == 0);
   CHECK_FALSE(create->isEnabled());
 
@@ -1076,7 +1081,22 @@ TEST_CASE(
   REQUIRE(editor->isVisible());
   REQUIRE(tree->topLevelItemCount() == 1);
   CHECK(tree->topLevelItem(0)->text(0) == "Loaded");
-  CHECK(create->isEnabled());
+  REQUIRE(create->isEnabled());
+  auto* name = editor->findChild<QLineEdit*>("visgroupNewName");
+  REQUIRE(name);
+  CHECK(name->visibleRegion().contains(name->rect().center()));
+  CHECK(create->visibleRegion().contains(create->rect().center()));
+  QTest::keyClicks(name, "Ramps");
+  QTest::mouseClick(create, Qt::LeftButton);
+  REQUIRE(tree->topLevelItemCount() == 2);
+  CHECK(tree->currentItem() == tree->topLevelItem(1));
+  CHECK(tree->currentItem()->text(0) == "Ramps");
+  CHECK(name->text().isEmpty());
+  auto& map = window.document().map();
+  CHECK(map.worldNode().customLayers().empty());
+  CHECK(mdl::nativeVisgroups(map).records.back().name == "Ramps");
+  map.undoCommand();
+  CHECK(mdl::nativeVisgroups(map).records.size() == 1);
 }
 
 TEST_CASE(
@@ -1127,7 +1147,12 @@ TEST_CASE(
   REQUIRE(section);
   CHECK_FALSE(section->expanded());
   section->setExpanded(true);
-  for (const auto* name : {"sourceMapCamerasSection", "sourceMapCordonsSection"})
+  for (const auto* name :
+       {"sourceMapCamerasSection",
+        "sourceMapCordonsSection",
+        "sourceMapWorldSection",
+        "sourceMapPresetsSection",
+        "sourceMapCompatibilitySection"})
   {
     auto* optional = window.findChild<CollapsibleTitledPanel*>(name);
     REQUIRE(optional);

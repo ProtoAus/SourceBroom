@@ -628,7 +628,8 @@ Map::Map(
   , m_worldNode{std::move(worldNode)}
   , m_worldBounds{worldBounds}
   , m_nodeIndex{std::make_unique<NodeIndex>()}
-  , m_entityLinkManager{std::make_unique<EntityLinkManager>(*m_nodeIndex)}
+  , m_entityLinkManager{std::make_unique<EntityLinkManager>(
+      *m_nodeIndex, m_worldNode->mapFormat())}
   , m_currentMaterialName{BrushFace::NoMaterialName}
   , m_repeatStack{std::make_unique<RepeatStack>()}
   , m_commandProcessor{std::make_unique<CommandProcessor>(*this)}
@@ -1591,8 +1592,13 @@ void Map::registerValidators()
   m_worldNode->registerValidator(std::make_unique<EmptyGroupValidator>());
   m_worldNode->registerValidator(std::make_unique<EmptyBrushEntityValidator>());
   m_worldNode->registerValidator(std::make_unique<PointEntityWithBrushesValidator>());
-  m_worldNode->registerValidator(
-    std::make_unique<LinkSourceValidator>(*m_entityLinkManager));
+  // Source outputs, scripts and runtime name patterns can all reference a
+  // targetname without an incoming FGD keyvalue link. Don't suggest deleting it.
+  if (m_worldNode->mapFormat() != MapFormat::SourceVMF)
+  {
+    m_worldNode->registerValidator(
+      std::make_unique<LinkSourceValidator>(*m_entityLinkManager));
+  }
   m_worldNode->registerValidator(
     std::make_unique<LinkTargetValidator>(*m_entityLinkManager));
   m_worldNode->registerValidator(std::make_unique<NonIntegerVerticesValidator>());

@@ -3,7 +3,7 @@
 // Entity > Browser > Settings for branch-specific classes and full coverage.
 // These common Source 1 interfaces intentionally do not imply engine support.
 @BaseClass = Named [
- targetname(string) : "Name"
+ targetname(target_source) : "Name"
  spawnflags(flags) = []
  input Kill(void) : "Remove this entity"
  input FireUser1(void) : "Fire the first user output"
@@ -28,10 +28,16 @@
 ]
 @SolidClass = worldspawn [
  skyname(string) : "Sky" : "sky_day01_01"
+ chaptertitle(string) : "Chapter title"
+ startdark(choices) : "Start dark" : 0 = [ 0 : "No" 1 : "Yes" ]
+ detailmaterial(string) : "Detail material"
+ detailvbsp(string) : "Detail sprite file"
 ]
 @PointClass base(Named) studio("models/editor/playerstart.mdl") color(0 180 0) size(-16 -16 0, 16 16 62) = info_player_start : "Player start" []
 @PointClass base(Named) studio("models/editor/playerstart.mdl") color(0 180 0) size(-16 -16 0, 16 16 62) = info_player_deathmatch : "Deathmatch player start" []
-@PointClass base(Named) studio("models/editor/info_teleport_destination.mdl") color(200 180 255) size(-16 -16 0, 16 16 62) = info_teleport_destination : "Teleport destination" []
+@PointClass base(Named) studio("models/editor/info_teleport_destination.mdl") color(200 180 255) size(-16 -16 0, 16 16 62) = info_teleport_destination : "Teleport destination" [
+ angles(string) : "Exit direction (pitch yaw roll)" : "0 0 0"
+]
 @PointClass base(Named) color(0 80 220) size(-16 -16 0, 16 16 72) = info_player_counterterrorist : "Counter-terrorist start" []
 @PointClass base(Named) color(220 80 0) size(-16 -16 0, 16 16 72) = info_player_terrorist : "Terrorist start" []
 @PointClass base(Named) color(200 180 255) size(-8 -8 -8, 8 8 8) = info_target : "Named target" []
@@ -64,15 +70,32 @@
  Solidity(choices) : "Solidity" : 0 = [ 0 : "Toggle" 1 : "Never solid" 2 : "Always solid" ]
 ]
 @BaseClass base(Named, EnableDisable) = Trigger [
+ spawnflags(flags) = [
+  1 : "Players" : 1
+  2 : "NPCs" : 0
+  8 : "Physics objects" : 0
+ ]
  filtername(target_destination) : "Filter entity"
  output OnStartTouch(void) : "An entity starts touching"
  output OnEndTouch(void) : "An entity stops touching"
- output OnTrigger(void) : "Trigger fires"
 ]
 @SolidClass base(Trigger) = trigger_multiple : "Multiple trigger" [
  wait(float) : "Retrigger delay" : 1
+ output OnTrigger(void) : "Trigger fires"
 ]
-@SolidClass base(Trigger) = trigger_once : "Once-only trigger" []
+@SolidClass base(Trigger) = trigger_once : "Once-only trigger" [
+ output OnTrigger(void) : "Trigger fires"
+]
+@SolidClass base(Trigger) = trigger_teleport : "Teleport trigger" [
+ target(target_destination) : "Destination" : : "Name of an info_teleport_destination or other destination entity."
+ landmark(target_destination) : "Local landmark" : : "Optional reference for preserving the offset on teleport."
+]
+@SolidClass base(Trigger) = trigger_hurt : "Damage trigger" [
+ damage(float) : "Damage per second" : 10
+ damagetype(integer) : "Damage type flags" : 0
+ output OnHurt(void) : "An entity took damage"
+ output OnHurtPlayer(void) : "A player took damage"
+]
 @SolidClass base(Trigger) = trigger_push : "Push trigger" [
  speed(float) : "Speed" : 100
  pushdir(string) : "Push direction" : "0 0 0"

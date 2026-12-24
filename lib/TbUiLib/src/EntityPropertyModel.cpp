@@ -63,6 +63,7 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -415,6 +416,34 @@ void addSourceBasicRows(
     add(key);
   }
   const auto& name = definition->name;
+  if (name == mdl::EntityPropertyValues::WorldspawnClassname)
+  {
+    add("skyname");
+  }
+  if (name.starts_with("trigger_"))
+  {
+    add("spawnflags");
+    add("StartDisabled");
+    add("filtername");
+    if (name == "trigger_teleport")
+    {
+      add("target");
+      add("landmark");
+    }
+    else if (name == "trigger_push")
+    {
+      add("speed");
+    }
+    else if (name == "trigger_multiple")
+    {
+      add("wait");
+    }
+    else if (name == "trigger_hurt")
+    {
+      add("damage");
+      add("damagetype");
+    }
+  }
   if (name == "light" || name == "light_spot")
   {
     add("_light");
@@ -526,6 +555,9 @@ template <typename... ValueType>
 std::vector<std::string> getAllValuesForPropertyValueTypes(const mdl::Map& map)
 {
   auto result = kdl::flat_set<std::string>();
+  const auto sourceTargets =
+    map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+    && (std::is_same_v<ValueType, mdl::PropertyValueTypes::LinkTarget> || ...);
   map.worldNode().accept(
     kdl::overload(
       [](auto&& thisLambda, const mdl::WorldNode& worldNode) {
@@ -538,6 +570,16 @@ std::vector<std::string> getAllValuesForPropertyValueTypes(const mdl::Map& map)
         groupNode.visitChildren(thisLambda);
       },
       [&](const mdl::EntityNode& entityNode) {
+        // A Source targetname can belong to a class absent from the active FGD.
+        if (sourceTargets)
+        {
+          if (
+            const auto* name =
+              entityNode.entity().property(mdl::EntityPropertyKeys::Targetname))
+          {
+            result.insert(*name);
+          }
+        }
         if (const auto* entityDefinition = entityNode.entity().definition())
         {
           auto propertyValues =

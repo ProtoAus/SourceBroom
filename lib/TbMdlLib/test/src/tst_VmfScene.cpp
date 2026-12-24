@@ -3,6 +3,7 @@
  SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "SourceDisplacementFixture.h"
+#include "fs/TestEnvironment.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
@@ -15,6 +16,7 @@
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
 #include "mdl/MapFormat.h"
+#include "mdl/Map_Entities.h"
 #include "mdl/Map_Geometry.h"
 #include "mdl/Map_NativeVisgroups.h"
 #include "mdl/Map_Nodes.h"
@@ -2452,8 +2454,55 @@ TEST_CASE("VmfScene read-only compatibility preview", "[vmf]")
   CHECK_THROWS_AS(scene.serialize(scene.world()), std::invalid_argument);
 }
 
+TEST_CASE("VmfScene world skyname edits preserve opaque attachments and history", "[vmf]")
+{
+  auto env = fs::TestEnvironment{};
+  auto source = fixture(false, "future_side { raw keep }", true);
+  const auto sky = std::string{"\"skyname\" \"sky_old\""};
+  const auto offset = source.find("hidden {");
+  source.insert(offset, sky + " // keep comment\r\nfuture_world { skyname nested }\r\n");
+  const auto path = env.dir() / "sky.vmf";
+  std::ofstream{path, std::ios::binary} << source;
+  auto mapFixture = MapFixture{};
+  const auto config = MapFixtureConfig{.mapFormat = MapFormat::SourceVMF};
+  auto& map = mapFixture.load(path, config);
+  const auto bytes = [&] { return map.vmfScene()->serialize(map.worldNode()); };
+  REQUIRE(bytes() == source);
+  auto expected = source;
+  const auto remove = GENERATE(false, true);
+  if (remove)
+  {
+    REQUIRE(removeEntityProperty(map, "skyname"));
+    expected.erase(offset, sky.size());
+  }
+  else
+  {
+    REQUIRE(setEntityProperty(map, "skyname", "sky_new"));
+    expected.replace(offset, sky.size(), "\"skyname\" \"sky_new\"");
+  }
+  CHECK(bytes() == expected);
+  const auto output = env.dir() / "edited.vmf";
+  REQUIRE(map.saveAs(output).is_success());
+  auto reopenedFixture = MapFixture{};
+  auto& reopened = reopenedFixture.load(output, config);
+  CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == expected);
+  CHECK(reopened.worldNode().entity().hasProperty("skyname") == !remove);
+  if (remove)
+  {
+    REQUIRE(setEntityProperty(reopened, "skyname", "sky_again"));
+    const auto restored = reopened.vmfScene()->serialize(reopened.worldNode());
+    CHECK(restored.find("\"skyname\" \"sky_again\"") != std::string::npos);
+    reopened.undoCommand();
+    CHECK(reopened.vmfScene()->serialize(reopened.worldNode()) == expected);
+  }
+  map.undoCommand();
+  CHECK(bytes() == source);
+  map.redoCommand();
+  CHECK(bytes() == expected);
+}
+
 TEST_CASE(
-  "VmfScene world FGD metadata preserves opaque bytes without granting content edits",
+  "VmfScene world scalar exceptions preserve opaque bytes without granting other edits",
   "[vmf]")
 {
   const auto bounds = vm::bbox3d{4096};
@@ -2487,9 +2536,12 @@ TEST_CASE(
   updated.removeProperty("_tb_def");
   reopened.world().setEntity(updated);
   CHECK(reopened.serialize(reopened.world()).find("_tb_def") == std::string::npos);
-  for (const auto* key : {"skyname", "_tb_def_extra"})
+  changed.addOrUpdateProperty("skyname", "sky_new");
+  scene.world().setEntity(changed);
+  CHECK(scene.serialize(scene.world()).find("sky_new") != std::string::npos);
+  for (const auto* key : {"skyname_extra", "_tb_def_extra", "classname"})
   {
-    auto refused = before;
+    auto refused = changed;
     refused.addOrUpdateProperty(key, "not editor authority");
     scene.world().setEntity(refused);
     CHECK_THROWS_AS(scene.serialize(scene.world()), std::invalid_argument);
@@ -2510,27 +2562,39 @@ TEST_CASE(
   auto* entity =
     dynamic_cast<EntityNode*>(entityScene.world().defaultLayer()->children().at(1));
   REQUIRE(entity);
-  auto properties = entity->entity();
-  properties.addOrUpdateProperty("_tb_def", "external:owned.fgd");
-  entity->setEntity(properties);
-  CHECK_THROWS_AS(entityScene.serialize(entityScene.world()), std::invalid_argument);
-  // A metadata-named block or duplicate scalar remains ambiguous, not writable.
-  for (const auto* native :
-       {"_tb_def { raw keep }", "\"_tb_def\" \"old\" \"_tb_def\" \"duplicate\""})
+  const auto originalEntity = entity->entity();
+  for (const auto* field :
+       {"_tb_def",
+        "skyname",
+        "chaptertitle",
+        "startdark",
+        "detailmaterial",
+        "detailvbsp"})
   {
-    CHECK_THROWS_AS(
-      ([&] {
-        auto ambiguous = source;
-        const auto header = std::string{"\"classname\" \"worldspawn\""};
-        ambiguous.insert(
-          ambiguous.find(header) + header.size(), std::string{" "} + native);
-        auto unsafe = VmfScene::read(ambiguous, bounds);
-        auto properties = unsafe.world().entity();
-        properties.addOrUpdateProperty("_tb_def", "external:owned.fgd");
-        unsafe.world().setEntity(properties);
-        return unsafe.serialize(unsafe.world());
-      }()),
-      std::invalid_argument);
+    const auto key = std::string{field};
+    auto properties = originalEntity;
+    properties.addOrUpdateProperty(key, "not worldspawn");
+    entity->setEntity(properties);
+    CHECK_THROWS_AS(entityScene.serialize(entityScene.world()), std::invalid_argument);
+    // A same-named block or duplicate scalar remains ambiguous, not writable.
+    for (const auto& native : {key + " { raw keep }", key + " old " + key + " duplicate"})
+    {
+      auto ambiguous = source;
+      const auto header = std::string{"\"classname\" \"worldspawn\""};
+      ambiguous.insert(ambiguous.find(header) + header.size(), " " + native);
+      auto unsafe = VmfScene::read(ambiguous, bounds);
+      const auto original = unsafe.world().entity();
+      auto edited = original;
+      edited.addOrUpdateProperty(key, "replacement");
+      unsafe.world().setEntity(edited);
+      CHECK_THROWS_AS(unsafe.serialize(unsafe.world()), std::invalid_argument);
+      if (original.hasProperty(key))
+      {
+        edited.removeProperty(key);
+        unsafe.world().setEntity(edited);
+        CHECK_THROWS_AS(unsafe.serialize(unsafe.world()), std::invalid_argument);
+      }
+    }
   }
 }
 

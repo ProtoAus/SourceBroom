@@ -57,6 +57,7 @@
 #include "ui/MapDocument.h"
 #include "ui/MapWindow.h"
 #include "ui/MiniToolBarLayout.h"
+#include "ui/SourceWorldEditor.h"
 #include "ui/ViewConstants.h"
 
 #include "kd/contracts.h"
@@ -577,15 +578,24 @@ void EntityPropertyGrid::createGui()
     m_removePropertiesButton,
     LayoutConstants::WideHMargin,
     m_setDefaultPropertiesButton);
+  auto* skyboxes = new QToolButton{this};
+  skyboxes->setObjectName("entityBrowseSkyboxes");
+  skyboxes->setText(tr("Skybox…"));
+  skyboxes->setToolTip(tr("Browse mounted skies for worldspawn"));
+  connect(skyboxes, &QToolButton::clicked, this, [this] {
+    browseSourceSkyboxes(m_document, this);
+  });
+  buttons->addWidget(skyboxes);
   toolBar->addLayout(buttons);
   toolBar->setAlignment(buttons, Qt::AlignLeft);
   toolBar->addLayout(
     createMiniToolBarLayout(m_showDefaultPropertiesCheckBox, showSourceOutputs));
-  const auto updateFormat = [this, toolBar, showSourceOutputs] {
+  const auto updateFormat = [this, toolBar, showSourceOutputs, skyboxes] {
     const auto source =
       m_document.map().worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
     toolBar->setDirection(source ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     showSourceOutputs->setVisible(source);
+    skyboxes->setVisible(source);
     showSourceOutputs->setChecked(false);
     m_model->setShowDefaultRows(!source);
   };

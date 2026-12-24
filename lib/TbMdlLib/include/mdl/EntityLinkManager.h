@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include "mdl/MapFormat.h"
+
 #include "kd/reflection_decl.h"
 
 #include <string>
@@ -49,12 +51,14 @@ public:
 
 private:
   const NodeIndex& m_nodeIndex;
+  const MapFormat m_mapFormat;
 
   LinksForEntityNode m_linkSources;
   LinksForEntityNode m_linkTargets;
 
 public:
-  explicit EntityLinkManager(const NodeIndex& nodeIndex);
+  explicit EntityLinkManager(
+    const NodeIndex& nodeIndex, MapFormat mapFormat = MapFormat::Unknown);
 
   const LinkEndsForPropertyKey& linksFrom(const EntityNodeBase& sourceNode) const;
   const LinkEnds& linksFrom(
@@ -92,6 +96,8 @@ public:
   void clear();
 
 private:
+  std::vector<std::string> getLinkSourcePropertyKeys(const EntityNodeBase& node) const;
+  std::vector<std::string> getLinkTargetPropertyKeys(const EntityNodeBase& node) const;
   void addLinksFrom(EntityNodeBase& sourceNode);
   void addLinksTo(EntityNodeBase& targetNode);
 

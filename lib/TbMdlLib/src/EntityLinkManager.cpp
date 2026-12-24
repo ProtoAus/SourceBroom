@@ -21,6 +21,7 @@
 
 #include "mdl/EntityDefinitionUtils.h"
 #include "mdl/EntityNodeBase.h"
+#include "mdl/EntityProperties.h"
 #include "mdl/NodeIndex.h"
 
 #include "kd/hash_utils.h"
@@ -89,22 +90,6 @@ auto getPropertyKeysWithMissingLinkEnd(
   return std::vector<std::string>{};
 }
 
-auto getLinkSourcePropertyKeys(const EntityNodeBase& sourceNode)
-{
-  return getLinkSourcePropertyDefinitions(sourceNode.entity().definition())
-         | std::views::transform(
-           [](const auto* propertyDefinition) { return propertyDefinition->key; })
-         | kdl::ranges::to<std::vector>();
-}
-
-auto getLinkTargetPropertyKeys(const EntityNodeBase& targetNode)
-{
-  return getLinkTargetPropertyDefinitions(targetNode.entity().definition())
-         | std::views::transform(
-           [](const auto* propertyDefinition) { return propertyDefinition->key; })
-         | kdl::ranges::to<std::vector>();
-}
-
 template <std::ranges::range R>
 auto getPropertiesForKeys(const EntityNodeBase& entityNode, R keys)
 {
@@ -168,9 +153,43 @@ void removeLinks(
 
 kdl_reflect_impl(LinkEnd);
 
-EntityLinkManager::EntityLinkManager(const NodeIndex& nodeIndex)
+EntityLinkManager::EntityLinkManager(
+  const NodeIndex& nodeIndex, const MapFormat mapFormat)
   : m_nodeIndex{nodeIndex}
+  , m_mapFormat{mapFormat}
 {
+}
+
+std::vector<std::string> EntityLinkManager::getLinkSourcePropertyKeys(
+  const EntityNodeBase& node) const
+{
+  auto keys = getLinkSourcePropertyDefinitions(node.entity().definition())
+              | std::views::transform([](const auto* p) { return p->key; })
+              | kdl::ranges::to<std::vector>();
+  if (
+    m_mapFormat == MapFormat::SourceVMF && node.entity().classname() == "trigger_teleport"
+    && !kdl::ranges::contains(keys, EntityPropertyKeys::Target))
+  {
+    keys.push_back(EntityPropertyKeys::Target);
+  }
+  return keys;
+}
+
+std::vector<std::string> EntityLinkManager::getLinkTargetPropertyKeys(
+  const EntityNodeBase& node) const
+{
+  auto keys = getLinkTargetPropertyDefinitions(node.entity().definition())
+              | std::views::transform([](const auto* p) { return p->key; })
+              | kdl::ranges::to<std::vector>();
+  // VMF names are valid destinations even if the class isn't in the active FGD.
+  if (
+    m_mapFormat == MapFormat::SourceVMF
+    && node.entity().hasProperty(EntityPropertyKeys::Targetname)
+    && !kdl::ranges::contains(keys, EntityPropertyKeys::Targetname))
+  {
+    keys.push_back(EntityPropertyKeys::Targetname);
+  }
+  return keys;
 }
 
 const EntityLinkManager::LinkEndsForPropertyKey& EntityLinkManager::linksFrom(
@@ -264,6 +283,10 @@ void EntityLinkManager::addLinksFrom(EntityNodeBase& sourceNode)
        getPropertiesForKeys(sourceNode, getLinkSourcePropertyKeys(sourceNode)))
   {
     const auto& sourcePropertyValue = sourceProperty.value();
+    if (m_mapFormat == MapFormat::SourceVMF && sourcePropertyValue.empty())
+    {
+      continue;
+    }
 
     // The node has some source property. We create an entry for the node and the property
     // even if we don't know if there are any target nodes. This way, we can detect link
@@ -297,6 +320,10 @@ void EntityLinkManager::addLinksTo(EntityNodeBase& targetNode)
        getPropertiesForKeys(targetNode, getLinkTargetPropertyKeys(targetNode)))
   {
     const auto& targetPropertyValue = targetProperty.value();
+    if (m_mapFormat == MapFormat::SourceVMF && targetPropertyValue.empty())
+    {
+      continue;
+    }
 
     // The node has some target property. We create an entry for the node and the property
     // even if we don't know if there are any source nodes. This way, we can detect link

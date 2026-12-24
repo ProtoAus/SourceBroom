@@ -65,6 +65,21 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   connect(m_refreshTimer, &QTimer::timeout, this, [this] { refresh(); });
   auto* outer = new QVBoxLayout{this};
   outer->setContentsMargins(0, 0, 0, 0);
+  // Keep creation reachable even when the member table needs horizontal scrolling.
+  auto* createRow = new QHBoxLayout{};
+  m_newName = new QLineEdit{};
+  m_newName->setObjectName("visgroupNewName");
+  m_newName->setPlaceholderText(tr("New layer name"));
+  m_newName->setAccessibleName(tr("New layer name"));
+  m_create = new QPushButton{tr("Add layer")};
+  m_create->setObjectName("visgroupCreate");
+  m_create->setToolTip(tr("Create a VMF visgroup under the chosen parent"));
+  createRow->addWidget(m_newName);
+  createRow->addWidget(m_create);
+  outer->addLayout(createRow);
+  connect(m_newName, &QLineEdit::returnPressed, m_create, &QPushButton::click);
+  connect(m_newName, &QLineEdit::textChanged, this, [this] { ++m_rowRevision; });
+
   auto* scroll = new QScrollArea{};
   scroll->setWidgetResizable(true);
   scroll->setMaximumHeight(400);
@@ -72,8 +87,9 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   scroll->setWidget(content);
   outer->addWidget(scroll);
   auto* layout = new QVBoxLayout{content};
-  auto* title =
-    new QLabel{tr("Visibility groups saved in this map (including unsaved edits)")};
+  auto* title = new QLabel{tr(
+    "VMF layers are Hammer visgroups. Use Assign selection to add objects. "
+    "An object can belong to multiple layers.")};
   title->setWordWrap(true);
   layout->addWidget(title);
   m_tree = new QTreeWidget{};
@@ -82,9 +98,10 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   m_tree->setMinimumHeight(100);
   layout->addWidget(m_tree);
   auto* form = new QFormLayout{};
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
   m_name = new QLineEdit{};
   m_name->setObjectName("visgroupName");
-  form->addRow(tr("Name (explicit edits only)"), m_name);
+  form->addRow(tr("Selected layer"), m_name);
   auto* rgb = new QWidget{};
   auto* channels = new QHBoxLayout{rgb};
   channels->setContentsMargins(0, 0, 0, 0);
@@ -107,7 +124,7 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   m_parent->setObjectName("visgroupParent");
   m_parent->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   m_parent->setMinimumContentsLength(20);
-  form->addRow(tr("Parent / new child destination"), m_parent);
+  form->addRow(tr("Parent (also for new layers)"), m_parent);
   layout->addLayout(form);
   const auto button = [&](const char* name, const QString& text) {
     auto* result = new QPushButton{text};
@@ -115,8 +132,13 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
     layout->addWidget(result);
     return result;
   };
-  m_create = button("visgroupCreate", tr("Create visgroup (under chosen parent)"));
   m_apply = button("visgroupApply", tr("Apply name / reparent"));
+  m_assignSelection = button("visgroupAssignSelection", tr("Assign selection"));
+  m_unassignSelection = button("visgroupUnassignSelection", tr("Unassign selection"));
+  for (auto* action : {m_assignSelection, m_unassignSelection})
+  {
+    action->setToolTip(tr("Applies to selected native objects and their descendants"));
+  }
   m_setColor = button("visgroupSetColor", tr("Set RGB on this visgroup only"));
   m_delete = button("visgroupDelete", tr("Delete subtree and its supported references"));
   m_show = button("visgroupShow", tr("Show members"));
@@ -163,20 +185,14 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
   m_members->setModel(m_memberModel);
   m_members->setMinimumHeight(100);
   layout->addWidget(m_members);
-  m_assignSelection = button(
-    "visgroupAssignSelection",
-    tr("Assign current selection (selected native roots + descendants)"));
-  m_unassignSelection = button(
-    "visgroupUnassignSelection",
-    tr("Unassign current selection (selected native roots + descendants)"));
-  m_assignMembers = button(
-    "visgroupAssignMembers", tr("Assign highlighted member handles (including hidden)"));
+  m_assignMembers = button("visgroupAssignMembers", tr("Assign highlighted members"));
   m_unassignMembers =
-    button("visgroupUnassignMembers", tr("Unassign highlighted member handles"));
+    button("visgroupUnassignMembers", tr("Unassign highlighted members"));
+  m_assignMembers->setToolTip(tr("Includes highlighted hidden members"));
   m_status = new QLabel{};
   m_status->setObjectName("visgroupStatus");
   m_status->setWordWrap(true);
-  layout->addWidget(m_status);
+  outer->addWidget(m_status);
   connect(m_tree, &QTreeWidget::currentItemChanged, this, [this] { showRows(); });
   connect(m_memberFilter, &QLineEdit::textChanged, this, [this](const auto& text) {
     rebindMembers([&] { m_memberModel->setFilter(text.toStdString()); });
@@ -193,7 +209,10 @@ NativeVisgroupEditor::NativeVisgroupEditor(MapDocument& document, QWidget* paren
       ++m_rowRevision;
       updateMemberActions();
     });
-  m_connections += m_document.documentWasLoadedNotifier.connect([this] { refresh(); });
+  m_connections += m_document.documentWasLoadedNotifier.connect([this] {
+    m_newName->clear();
+    refresh();
+  });
   m_connections +=
     m_document.documentDidChangeNotifier.connect([this] { requestRefresh(); });
   const auto refreshAfterTransaction = [this](const auto&, bool, bool) {
@@ -246,6 +265,7 @@ void NativeVisgroupEditor::deferRefresh(const QString& message)
     button->setDown(false);
     button->setEnabled(false);
   }
+  m_newName->setEnabled(false);
   m_name->setEnabled(false);
   m_parent->setEnabled(false);
   for (auto* channel : m_color)
@@ -275,7 +295,7 @@ void NativeVisgroupEditor::requestRefresh()
   }
 }
 
-void NativeVisgroupEditor::refresh()
+void NativeVisgroupEditor::refresh(const bool selectCreated)
 {
   // Long-running drag transactions publish each observable intermediate step.
   // Rebuilding/validating every native member there blocks every mouse move.
@@ -344,7 +364,12 @@ void NativeVisgroupEditor::refresh()
   }
   m_tree->expandAll();
   auto* current = items.empty() ? nullptr : items.front();
-  if (oldId)
+  if (selectCreated && !items.empty())
+  {
+    // Create appends one record to the request. Names need not be unique.
+    current = items.back();
+  }
+  else if (oldId)
   {
     for (size_t i = 0; i < items.size(); ++i)
     {
@@ -485,6 +510,7 @@ void NativeVisgroupEditor::showRows()
       ? tr("Stored RGB; only Set RGB authors these values.")
       : tr("RGB not stored. White is a draft only; Set RGB explicitly writes it."));
   m_parent->setEnabled(available);
+  m_newName->setEnabled(available);
   m_create->setEnabled(available);
   for (auto* button :
        {m_apply,
@@ -681,8 +707,12 @@ void NativeVisgroupEditor::showRows()
              ? std::optional<mdl::NativeVisgroupTarget>{state->records[size_t(i)].id}
              : std::nullopt;
   };
-  bind(m_create, [parent](auto& request) {
-    request.records.push_back({mdl::NativeVisgroupDraftKey{1}, parent(), "New visgroup"});
+  bind(m_create, [this, parent](auto& request) {
+    const auto name = m_newName->text().trimmed();
+    request.records.push_back(
+      {mdl::NativeVisgroupDraftKey{1},
+       parent(),
+       name.isEmpty() ? "New visgroup" : name.toStdString()});
     return true;
   });
   bind(m_apply, [this, index, valid, parent](auto& request) {
@@ -809,7 +839,13 @@ void NativeVisgroupEditor::dispatch(const mdl::NativeVisgroupRequest& request)
   }
   else
   {
-    refresh();
+    const auto created = result.status == mdl::NativeVisgroupApplyStatus::Changed
+                         && request.records.size() > request.expected.records.size();
+    if (created)
+    {
+      m_newName->clear();
+    }
+    refresh(created);
   }
 }
 } // namespace tb::ui

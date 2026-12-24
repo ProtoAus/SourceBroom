@@ -28,8 +28,11 @@
 #include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
+#include "ui/CollapsibleTitledPanel.h"
+#include "ui/LayerEditor.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
+#include "ui/MapInspector.h"
 #include "ui/NativeVisgroupEditor.h"
 #include "ui/NativeVisgroupMemberModel.h"
 
@@ -366,6 +369,70 @@ void waitForInspection(QWidget& editor)
   REQUIRE(QTest::qWaitFor([&] { return create->isEnabled(); }, 1000));
 }
 } // namespace
+
+TEST_CASE(
+  "NativeVisgroup layers create and assign in a VMF without visgroups",
+  "[vmf][visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  const auto original = "world { id 1 classname worldspawn\n" + cube(2) + "}\n";
+  write(env.dir() / "plain.vmf", original);
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "plain.vmf", config);
+  auto& map = document.map();
+  auto editor = NativeVisgroupEditor{document};
+  auto* name = child<QLineEdit>(editor, "visgroupNewName");
+  auto* create = child<QPushButton>(editor, "visgroupCreate");
+  REQUIRE(name->isEnabled());
+  REQUIRE(create->isEnabled());
+  mdl::selectNodes(map, {node(map, "2")});
+  const auto count = map.modificationCount();
+  name->setText("Stale");
+  create->pressed();
+  name->setText("Surf ramps");
+  create->clicked();
+  CHECK(serialize(map) == original);
+  QTest::keyClick(name, Qt::Key_Return);
+  const auto added = mdl::nativeVisgroups(map);
+  REQUIRE(added.records.size() == 1);
+  CHECK(added.records.front().name == "Surf ramps");
+  CHECK(map.modificationCount() == count + 1);
+  const auto created = serialize(map);
+  click(editor, "visgroupAssignSelection");
+  CHECK(member(map, "2").memberships == std::vector{added.records.front().nativeId});
+  const auto assigned = serialize(map);
+  REQUIRE(map.saveAs(env.dir() / "saved.vmf").is_success());
+  auto reopenedFixture = MapDocumentFixture{};
+  auto& reopened = reopenedFixture.load(env.dir() / "saved.vmf", config).map();
+  CHECK(serialize(reopened) == assigned);
+  const auto saved = mdl::nativeVisgroups(reopened);
+  REQUIRE(saved.records.size() == 1);
+  CHECK(saved.records.front().name == "Surf ramps");
+  CHECK(member(reopened, "2").memberships == member(map, "2").memberships);
+  map.undoCommand();
+  CHECK(serialize(map) == created);
+  map.undoCommand();
+  CHECK(serialize(map) == original);
+  map.redoCommand();
+  map.redoCommand();
+  CHECK(serialize(map) == assigned);
+}
+
+TEST_CASE(
+  "NativeVisgroup layers keep the ordinary layer editor for non-VMF maps", "[visgroups]")
+{
+  auto env = fs::TestEnvironment{};
+  auto settings = VisgroupSettingsScope{env.dir()};
+  auto fixture = MapDocumentFixture{};
+  auto inspector = MapInspector{fixture.create()};
+  inspector.show();
+  auto* layers = inspector.findChild<LayerEditor*>();
+  REQUIRE(layers);
+  CHECK(layers->isVisible());
+  CHECK_FALSE(
+    child<CollapsibleTitledPanel>(inspector, "sourceMapVisgroupsSection")->isVisible());
+}
 
 TEST_CASE(
   "NativeVisgroup visible notifications coalesce and immediately freeze stale intent",
@@ -930,7 +997,9 @@ TEST_CASE(
   }
   SECTION("row switch")
   {
-    choose(editor, "New visgroup");
+    auto* tree = child<QTreeWidget>(editor, "visgroupTree");
+    REQUIRE(tree->currentItem() == row(editor, "New visgroup"));
+    tree->setCurrentItem(tree->topLevelItem(0));
   }
   const auto before = serialize(document.map());
   const auto count = document.map().modificationCount();
@@ -1522,6 +1591,7 @@ TEST_CASE(
   auto& preview = previewFixture.load(env.dir() / "view.vmf", previewConfig);
   auto previewEditor = NativeVisgroupEditor{preview};
   CHECK_FALSE(child<QPushButton>(previewEditor, "visgroupCreate")->isEnabled());
+  CHECK_FALSE(child<QLineEdit>(previewEditor, "visgroupNewName")->isEnabled());
   CHECK_FALSE(child<QPushButton>(previewEditor, "visgroupShow")->isEnabled());
   auto nonNativeFixture = MapDocumentFixture{};
   auto& nonNative = nonNativeFixture.create();
