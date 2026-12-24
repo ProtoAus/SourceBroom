@@ -2,7 +2,32 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.3
+## What's new in 0.2.4
+
+- **Choose your skybox by sight.** Click **Skybox…** in the Entity inspector,
+  search your mounted game materials and preview all six faces. Double-click a
+  complete sky to apply it. To enter a name manually, remove it or change other
+  world properties, open **Map → Skybox and world settings**. Unrelated unknown
+  blocks no longer prevent changing or deleting `skyname`.
+- **Add layers to existing VMFs.** Open **Map → Layers (VMF visgroups)**, name
+  a layer and click **Add layer**. Use **Assign selection** to add objects.
+  These are Hammer visgroups, so objects can belong to more than one layer.
+- **Build a teleport in one step.** Select an ungrouped world brush and open
+  **Map → Surf presets**. Create a linked teleport pair, numbered stage, fall
+  reset or booster. Trigger presets convert the selected brush and replace its
+  materials. Undo reverses the whole operation. Check exit clearance in-game.
+  Checkpoint points are named destinations, not per-player progress tracking.
+- **See where triggers lead.** Trigger outlines are colour-coded with brush
+  entity bounds enabled. Teleport links work even without an FGD. The bundled
+  definitions now include teleport and damage triggers, and the inspector
+  suggests named destinations even for custom classes.
+- **Check unfamiliar maps before editing.** **Map → VMF compatibility** reports
+  protected data, omitted content and unresolved or ambiguous teleport names.
+  It doesn't modify the map or guarantee that it will compile.
+
+[Skybox, preset and compatibility guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.4/docs/sourcebroom/SOURCE_TOOLS.md#skybox-and-world-settings).
+
+## Also included from 0.2.3
 
 - **Find entities in your map.** Open **View → Entity Report** (Ctrl+Alt+E)
   or click **Report** in the Entity browser. Search classes, names, models,
@@ -59,8 +84,8 @@ work on copies of your maps and keep backups.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.3-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.3-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.4-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.4-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
@@ -131,6 +156,8 @@ Mesa and generic Source 1 are included but have had much less testing.
   clipping or changing the power of terrain, or brushes with unknown cached data).
 - On Linux, compiling has only been checked with Momentum's native Linux tools;
   CS:S ships Windows-only compilers.
+- Sky previews show material images, not in-game HDR lighting. Some game materials
+  cannot be previewed. Check custom skies and trigger behaviour in your target game.
 - Large-map performance and broad manual testing on other PCs are still in progress.
 - No macOS build.
 
