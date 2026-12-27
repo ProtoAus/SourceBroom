@@ -5,9 +5,12 @@
 #include "mdl/SurfaceAttributes.h"
 #include "mdl/UvAttributes.h"
 
+#include "kd/reflection_decl.h"
+
 #include "vm/bbox.h"
 #include "vm/vec.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -15,66 +18,121 @@ namespace tb::mdl
 {
 enum class MapFormat;
 
-struct SurfRampSection
+/**
+ * One piece of a surf ramp. Pieces are chosen from a few shapes instead of measured, so
+ * that every one of them ends on the grid if the ramp began there.
+ */
+struct SurfRampPiece
 {
-  double length = 512.0;
-  double yaw = 0.0;
-  double pitch = 0.0;
-  double bank = 0.0;
+  static constexpr int maxTurn = 2;
+  static constexpr int maxSlope = 4;
+  static constexpr int maxBank = 3;
+
+  // The length of a straight piece, or the radius of a turn: 256 to 4096, doubling.
+  int size = 1024;
+  // Steps of 45 degrees. Positive turns left.
+  int turn = 0;
+  // The slope and bank reached at the end of the piece, as levels. They are absolute:
+  // zero is level, and as upright as the face the ramp began at. Positive climbs and
+  // leans right.
+  int slope = 0;
+  int bank = 0;
+
+  kdl_reflect_decl(SurfRampPiece, size, turn, slope, bank);
 };
+
+// Rise over run of a slope level: 1/8, 1/4, 1/2 and 1.
+double surfRampSlope(int level);
+int nearestSurfRampSlopeLevel(double slope);
+// 15, 30 and 45 degrees.
+double surfRampBank(int level);
 
 struct SurfRampOptions
 {
   static constexpr size_t maxProfileVertices = 32;
-  static constexpr size_t maxSections = 64;
-  static constexpr size_t hardMaxBrushes = 1024;
+  static constexpr size_t maxPieces = 64;
+  static constexpr size_t maxBrushes = 1024;
   // Cap correspondence and overlap refusal use the same world-unit tolerance.
   static constexpr double geometryEpsilon = 0.0001;
 
-  // Off by default: independent rounding makes neighbouring cells meet at uneven
-  // angles, which snags Source player collision at the seams of curved ramps.
-  bool snapToIntegers = false;
-  // Long enough that curves are normally sampled by maxAngle; extra cells only add
-  // seams. Straight sections are always a single cell.
-  double maxSegmentLength = 256.0;
-  double maxAngle = 5.0;
-  size_t maxBrushes = 512;
   // Used when dressing the validated geometry for the native builder preview.
   bool keepProfileMaterials = true;
   bool pinstripe = false;
+  // Gives the last piece brushes of its own, so that a preview can highlight it. This can
+  // add a seam that the ramp does not need; leave it off for the brushes to be built.
+  bool separateLastPiece = false;
+  // Whether to call overlapSurfRampSeams for the brushes to be built.
+  bool overlapSeams = true;
+
+  kdl_reflect_decl(
+    SurfRampOptions, keepProfileMaterials, pinstripe, separateLastPiece, overlapSeams);
 };
+
+/** Where a ramp continues from: the end face of an existing brush. */
+struct SurfRampSeed
+{
+  std::vector<vm::vec3d> profile;
+  vm::vec3d normal;
+  // Rise over run of the brush where it meets the end face.
+  double slope = 0.0;
+};
+
+// Refuses faces that are no end of a ramp, such as its top.
+Result<SurfRampSeed> surfRampSeed(const Brush& brush, size_t faceIndex);
 
 struct SurfRampGeometry
 {
   std::vector<Brush> brushes;
+  // The cross-sections between the brushes, beginning with the profile of the seed.
   std::vector<std::vector<vm::vec3d>> stations;
-  std::vector<vm::vec3d> tangents;
-  // Adjacent straight sections share the end of their coalesced run.
-  std::vector<size_t> sectionEndStations;
+  // The first brush of the last piece. Exact only with separateLastPiece.
+  size_t lastPiece = 0;
+  // Whether a turn was too tight for the profile and got a larger radius.
+  bool widened = false;
 };
 
 /**
- * Detached, faceted convex brush approximation of an ordered convex planar end face.
- * Angles are relative degrees; length is centerline arc length. Positive yaw is about
- * world Z; positive pitch is about cross(travel, world Z), falling back to a profile
- * edge at a pole. Combined steering uses the sum of these rotation vectors, held
- * constant within each section (a circular arc or helix). Profiles are parallel
- * transported, with independent smoothstep bank about travel. Sections accumulate.
- * Station zero is copied exactly, including in integer mode; subsequent vertices
- * are rounded once. A run without yaw, pitch or bank is a single cell. A curved
- * section whose cells would contain a plane inside VBSP's axis-snap window is
- * resampled with up to 16 more cells. Unsafe folds, altered hull caps, overlap and
- * rounding damage refuse the entire result. No nodes, native IDs or document state
- * are borrowed.
+ * Continues an end face as a chain of convex brushes that share their full
+ * cross-sections.
+ *
+ * The cross-sections stand upright on the sides of one fixed 64-sided polygon. Its
+ * corners are fractions of 1024, so turns of 45 and 90 degrees end on the grid, and the
+ * sides of neighbouring cells meet at even angles: Source snags players at creases of
+ * almost, but not quite, zero degrees. Slopes shear the cross-section upwards instead of
+ * tilting it. Changes of slope and bank are spread evenly over a piece, and straight runs
+ * become one brush, across pieces too.
+ *
+ * An end face that does not stand at a multiple of 45 degrees keeps its direction. The
+ * ramp is then as smooth, but cannot follow the grid.
+ *
+ * The sides of a climbing turn are folded along a diagonal. Within the turn, heights give
+ * way by up to half a unit where a fold would be too flat to survive saving the brush
+ * as planes.
+ *
+ * Folds, overlaps and brushes outside of the world bounds refuse the entire result. No
+ * nodes, native IDs or document state are borrowed.
  */
 Result<SurfRampGeometry> generateSurfRamp(
-  const std::vector<vm::vec3d>& profile,
-  const vm::vec3d& outwardNormal,
-  const std::vector<SurfRampSection>& sections,
+  const SurfRampSeed& seed,
+  const std::vector<SurfRampPiece>& pieces,
   const SurfRampOptions& options,
   MapFormat mapFormat,
   const vm::bbox3d& worldBounds,
   const std::string& materialName,
   const UvAttributes& uvAttributes = {},
   const SurfaceAttributes& surfaceAttributes = {});
+
+/**
+ * Extends brushes back into the one before them, by a few units and below its surface,
+ * wherever the ramp bends towards the player. The seed is the brush before the first.
+ *
+ * Source keeps players 1/32 of a unit away from what they slide on, but not always: a
+ * move that ends closer than that is not corrected. The next brush then stops the player
+ * at its end, which is only hidden, not absent. With an overlap that end is passed before
+ * the surfaces meet. A compiler cuts the overlap away again for everything but collision.
+ *
+ * Call this last, on textured brushes: neighbours no longer share their cross-sections.
+ */
+void overlapSurfRampSeams(
+  SurfRampGeometry& geometry, const Brush& seed, const vm::bbox3d& worldBounds);
 } // namespace tb::mdl

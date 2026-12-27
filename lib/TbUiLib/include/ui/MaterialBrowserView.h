@@ -26,6 +26,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -103,6 +104,7 @@ private:
   // applies while only used materials are listed: what a map uses is always relevant.
   mdl::SourceMaterialCategoryMask m_hiddenCategories = 0;
   bool m_hideUnavailable = false;
+  std::function<bool(const gl::Material&)> m_materialFilter;
   bool m_unavailableRelayoutQueued = false;
   std::size_t m_listedMaterialCount = 0;
   std::size_t m_listedGroupCount = 0;
@@ -134,6 +136,8 @@ public:
     return m_hiddenCategories;
   }
   void setHideUnavailable(bool hideUnavailable);
+  // Lists only what the filter accepts, whether or not it is in use.
+  void setMaterialFilter(std::function<bool(const gl::Material&)> filter);
   bool hidesUnavailable() const { return m_hideUnavailable; }
   // The category that keeps this material name out of the list, if one does.
   std::optional<mdl::SourceMaterialCategory> hidingCategory(

@@ -302,6 +302,11 @@ MaterialBlendFunc Material::effectiveBlendFunc() const
   return m_blendFunc;
 }
 
+void Material::requestLoading() const
+{
+  m_textureResource->requestLoading();
+}
+
 size_t Material::usageCount() const
 {
   return static_cast<size_t>(m_usageCount);

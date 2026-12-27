@@ -65,6 +65,16 @@
  _lightHDR(color255) : "HDR sun (-1 inherits LDR)" : "-1 -1 -1 1"
  _ambientHDR(color255) : "HDR ambient (-1 inherits LDR)" : "-1 -1 -1 1"
 ]
+@PointClass base(Named) decal() color(200 180 255) size(-4 -4 -4, 4 4 4) = infodecal : "Prints a decal on the world surfaces next to it" [
+	texture(decal) : "Texture"
+]
+@PointClass base(Named) color(200 180 255) size(-4 -4 -4, 4 4 4) = info_overlay : "Shows an image on the brush sides under it that can be moved, turned and resized" [
+	material(material) : "Material"
+	sides(sidelist) : "Brush sides"
+	RenderOrder(integer) : "Render order" : 0 : "Higher numbers are drawn on top, up to 3"
+	fademindist(float) : "Start fade distance" : -1
+	fademaxdist(float) : "End fade distance" : 0
+]
 @SolidClass = func_detail : "Detail brush" []
 @SolidClass base(Named, EnableDisable) = func_brush : "Brush entity" [
  Solidity(choices) : "Solidity" : 0 = [ 0 : "Toggle" 1 : "Never solid" 2 : "Always solid" ]

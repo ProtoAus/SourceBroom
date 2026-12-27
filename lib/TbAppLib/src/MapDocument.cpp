@@ -28,6 +28,7 @@
 #include "mdl/CommandProcessor.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityModelManager.h"
+#include "mdl/EntityNodeBase.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Grid.h"
 #include "mdl/LinkedGroupUtils.h"
@@ -37,6 +38,8 @@
 #include "mdl/NodeWriter.h"
 #include "mdl/PortalFile.h"
 #include "mdl/PushSelection.h"
+#include "mdl/Selection.h"
+#include "mdl/SourceEntityDirection.h"
 #include "mdl/Transaction.h"
 #include "mdl/UpdateLinkedGroupsHelper.h"
 #include "mdl/WorldReader.h"
@@ -267,7 +270,11 @@ void MapDocument::setLightmapPainterActive(const bool active)
 
 void MapDocument::setEntityDirectionProperty(std::string key)
 {
-  if (key != "angle" && key != "angles" && key != "pushdir" && key != "movedir")
+  // Any other key needs a definition that declares it as an angle, e.g. the
+  // HorizontalSpeedAngle of a trigger_setspeed.
+  const auto entities =
+    key.empty() ? std::vector<mdl::EntityNodeBase*>{} : map().selection().allEntities();
+  if (!mdl::sourceEntityDirectionKind(key, mdl::selectEntityDefinition(entities)))
   {
     key.clear();
   }

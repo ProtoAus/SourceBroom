@@ -26,6 +26,7 @@ class Map;
 class NodeContents;
 class Brush;
 class SourceDisplacement;
+class BrushFace;
 class BrushNode;
 class GroupNode;
 struct NativeVisgroupView;
@@ -307,6 +308,8 @@ public:
   }
   std::optional<std::string> attachmentProblem(const Node& node) const;
   std::string nativeId(const Node& node) const;
+  /** The native ID of a side, or an empty string if the face has none yet. */
+  std::string nativeSideId(const BrushFace& face) const;
   std::optional<VmfEntryId> registeredBrushFaceEntry(
     const BrushNode& node, size_t faceIndex) const;
 

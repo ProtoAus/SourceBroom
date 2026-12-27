@@ -32,6 +32,7 @@
 #include "ui/SmartColorEditor.h"
 #include "ui/SmartDefaultPropertyEditor.h"
 #include "ui/SmartFlagsEditor.h"
+#include "ui/SmartMaterialEditor.h"
 #include "ui/SmartPropertyEditor.h"
 #include "ui/SmartWadEditor.h"
 
@@ -142,6 +143,9 @@ void SmartPropertyEditorManager::createEditors()
       makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Color<RgbB>>(),
       makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Color<Rgb>>()),
     new SmartColorEditor{m_document, this});
+  registerEditor(
+    makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Material>(),
+    new SmartMaterialEditor{m_document, this});
   registerEditor(
     [](const auto&, const auto&) { return true; },
     new SmartDefaultPropertyEditor{m_document, this});

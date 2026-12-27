@@ -1,11 +1,13 @@
+#include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
-#include <QDoubleSpinBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
-#include <QPushButton>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTest>
 #include <QtCore/qscopeguard.h>
 
@@ -33,12 +35,13 @@
 #include "ui/SurfRampTool.h"
 
 #include <cstdlib>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::ui
 {
-TEST_CASE("SurfRampDialog native profile route preview back build and reload")
+TEST_CASE("SurfRampDialog pieces preview resume build and reload")
 {
   auto env = fs::TestEnvironment{};
   const auto original = mdl::test::displacementCreationFixture();
@@ -119,45 +122,91 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
   CHECK(window.toolBox().surfRampToolActive());
   CHECK(window.toolBox().anyModalToolActive());
   REQUIRE(QTest::qWaitFor([&] { return !noTool->isChecked(); }));
-  const auto spin = [&](const char* name) {
-    auto* p = dialog->findChild<QDoubleSpinBox*>(name);
-    REQUIRE(p);
-    return p;
-  };
   const auto button = [&](const char* name) {
-    auto* p = dialog->findChild<QPushButton*>(name);
+    auto* p = dialog->findChild<QAbstractButton*>(name);
     REQUIRE(p);
     return p;
   };
+  const auto slider = [&](const char* name) {
+    auto* p = dialog->findChild<QSlider*>(name);
+    REQUIRE(p);
+    return p;
+  };
+  const auto& tool = window.toolBox().surfRampTool();
+  const auto settle = [] { QCoreApplication::processEvents(); };
+  // There is nothing to type.
+  CHECK(dialog->findChildren<QAbstractSpinBox*>().empty());
+  CHECK(dialog->findChildren<QLineEdit*>().empty());
   auto* build = button("surfRampBuild");
-  auto* next = button("surfRampNext");
-  auto* back = button("surfRampBack");
-  auto* integer = dialog->findChild<QCheckBox*>("surfRampInteger");
-  REQUIRE(integer);
-  integer->setChecked(true);
-  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));
-  CHECK_FALSE(next->visibleRegion().isEmpty());
-  CHECK_FALSE(back->visibleRegion().isEmpty());
-  integer->setChecked(false);
-  spin("surfRampAngleStep")->setValue(22.5);
-  button("surfRampLeft")->click();
-  button("surfRampBankRight")->click();
-  CHECK(spin("surfRampYaw")->value() == 22.5);
-  CHECK(spin("surfRampBank")->value() == 22.5);
-  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));
+  auto* add = button("surfRampNext");
+  auto* remove = button("surfRampBack");
+  CHECK(build->isEnabled());
+  CHECK_FALSE(remove->isEnabled());
+  CHECK(button("surfRampTurn0")->isChecked());
+  CHECK(button("surfRampSize1024")->isChecked());
+
+  // Every button does what it shows, and no text moves the window.
+  const auto size = dialog->size();
+  for (const auto turn : {2, 1, 0, -1, -2})
+  {
+    CAPTURE(turn);
+    auto* choice = button(("surfRampTurn" + std::to_string(turn)).c_str());
+    choice->click();
+    settle();
+    CHECK(tool.plan().pieces.back().turn == turn);
+    CHECK(choice->isChecked());
+    CHECK(dialog->size() == size);
+  }
+  for (const auto length : {256, 512, 1024, 2048, 4096})
+  {
+    CAPTURE(length);
+    auto* choice = button(("surfRampSize" + std::to_string(length)).c_str());
+    choice->click();
+    settle();
+    CHECK(tool.plan().pieces.back().size == length);
+    CHECK(choice->isChecked());
+    CHECK(dialog->size() == size);
+  }
+  for (const auto* name : {"surfRampSlope", "surfRampBank"})
+  {
+    auto* levels = slider(name);
+    for (int level = levels->minimum(); level <= levels->maximum(); ++level)
+    {
+      CAPTURE(name, level, tool.error());
+      levels->setValue(level);
+      settle();
+      CHECK(dialog->size() == size);
+    }
+    levels->setValue(0);
+  }
+
+  button("surfRampTurn1")->click();
+  button("surfRampSize512")->click();
+  slider("surfRampSlope")->setValue(-2);
+  slider("surfRampBank")->setValue(1);
+  settle();
+  CHECK(tool.plan().pieces == std::vector<mdl::SurfRampPiece>{{512, 1, -2, 1}});
+  CHECK(dialog->findChild<QLabel*>("surfRampSlopeText")->text() == "Down 14°");
+  CHECK(dialog->findChild<QLabel*>("surfRampBankText")->text() == "Right 15°");
+  CHECK(build->isEnabled());
   CHECK(bytes() == original);
   CHECK_FALSE(map.commandProcessor().isTransactionActive());
-  next->click();
-  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled() && back->isEnabled(); }));
+
+  // The next piece goes on like the last, but straight ahead.
+  add->click();
+  settle();
+  CHECK(
+    tool.plan().pieces
+    == std::vector<mdl::SurfRampPiece>{{512, 1, -2, 1}, {512, 0, -2, 1}});
+  CHECK(button("surfRampTurn0")->isChecked());
+  CHECK(remove->isEnabled());
+  remove->click();
+  settle();
+  CHECK(tool.plan().pieces == std::vector<mdl::SurfRampPiece>{{512, 1, -2, 1}});
+  CHECK(button("surfRampTurn1")->isChecked());
+  CHECK_FALSE(remove->isEnabled());
   CHECK(bytes() == original);
-  back->click();
-  CHECK(spin("surfRampYaw")->value() == 22.5);
-  CHECK(spin("surfRampBank")->value() == 22.5);
-  spin("surfRampYaw")->setValue(135);
-  spin("surfRampLength")->setValue(1024);
-  spin("surfRampBank")->setValue(0);
-  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));
-  CHECK(bytes() == original);
+
   auto* view = window.findChild<MapView3D*>();
   REQUIRE(view);
   CHECK((view->actionContext() & ActionContext::SurfRampTool) != 0);
@@ -166,16 +215,19 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
     view->actionContext(),
     ActionContext::View3D | ActionContext::NoTool | ActionContext::SelectionOwnedByTool));
   // Keep the retiring QObject alive to model delayed DeferredDelete delivery.
-  // Neither its queued rebuild nor its queued rejection may affect a new popup.
+  // Neither its queued updates nor its queued rejection may affect a new popup.
   dialog->setAttribute(Qt::WA_DeleteOnClose, false);
   auto* wire = dialog->findChild<QCheckBox*>("surfRampWireframe");
   REQUIRE(wire);
   wire->setChecked(false);
-  CHECK_FALSE(window.toolBox().surfRampTool().wireframe());
-  spin("surfRampYaw")->setValue(-90); // Leave the old preview timer pending.
+  CHECK_FALSE(tool.wireframe());
+  const auto left = tool.plan();
   auto* retired = dialog;
   dialog->reject();
   REQUIRE_FALSE(window.toolBox().surfRampToolActive());
+  // Go on although the end face is not selected anymore.
+  mdl::deselectAll(map);
+  REQUIRE(window.canBuildSurfRamp());
   window.showSurfRampBuilder(); // Reopen before the old QObject is destroyed.
   REQUIRE(window.toolBox().surfRampToolActive());
   QTest::qWait(110);
@@ -183,25 +235,52 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
   delete retired;
   dialog = window.findChild<SurfRampDialog*>();
   REQUIRE(dialog);
-  CHECK(spin("surfRampYaw")->value() == 0);
+  CHECK(tool.plan() == left);
+  CHECK(button("surfRampTurn1")->isChecked());
+  CHECK(button("surfRampSize512")->isChecked());
+  CHECK(slider("surfRampSlope")->value() == -2);
+  CHECK(slider("surfRampBank")->value() == 1);
   wire = dialog->findChild<QCheckBox*>("surfRampWireframe");
   REQUIRE(wire);
   CHECK_FALSE(wire->isChecked());
-  CHECK_FALSE(window.toolBox().surfRampTool().wireframe());
   wire->setChecked(true);
+  CHECK(tool.wireframe());
   CHECK(window.findChildren<SurfRampDialog*>().size() == 1);
   CHECK(bytes() == original);
+
+  // Something else changes the map while the builder is open.
   build = button("surfRampBuild");
+  auto* resume = button("surfRampContinue");
+  CHECK_FALSE(resume->isVisible());
+  mdl::deselectAll(map);
+  REQUIRE(QTest::qWaitFor([&] { return resume->isVisible(); }));
+  CHECK_FALSE(build->isEnabled());
+  settle();
+  CHECK(dialog->size() == size);
+  resume->click();
+  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));
+  CHECK_FALSE(resume->isVisible());
+  CHECK(tool.plan() == left);
+
+  button("surfRampStartOver")->click();
+  settle();
+  CHECK(tool.plan().pieces == std::vector<mdl::SurfRampPiece>{{}});
+  CHECK(slider("surfRampSlope")->value() == 0);
+
   auto* keep = dialog->findChild<QCheckBox*>("surfRampKeepMaterials");
   auto* follow = dialog->findChild<QCheckBox*>("surfRampPinstripe");
   REQUIRE(keep);
   REQUIRE(follow);
   CHECK(keep->isChecked());
+  CHECK_FALSE(button("surfRampMaterial")->isEnabled());
   CHECK_FALSE(follow->isChecked());
   follow->click();
-  spin("surfRampYaw")->setValue(90);
-  spin("surfRampLength")->setValue(1024);
-  REQUIRE(QTest::qWaitFor([&] { return build->isEnabled(); }));
+  CHECK(tool.plan().options.pinstripe);
+  button("surfRampTurn-1")->click();
+  button("surfRampNext")->click();
+  slider("surfRampSlope")->setValue(1);
+  settle();
+  REQUIRE(build->isEnabled());
   if (const auto* capture = std::getenv("SOURCEBROOM_SURF_RAMP_DIALOG_CAPTURE"))
   {
     // Pure QWidget capture also works offscreen, without opening a GPU window.
@@ -234,7 +313,8 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
   window.showSurfRampBuilder();
   dialog = window.findChild<SurfRampDialog*>();
   REQUIRE(dialog);
-  spin("surfRampYaw")->setValue(45); // Leave a queued rebuild across retirement.
+  CHECK(tool.plan().pieces.size() == 2); // Building was undone, so go on with it.
+  button("surfRampTurn2")->click();      // Leave a queued update across retirement.
   REQUIRE(document
             ->load(
               app.environmentConfig(),
@@ -245,6 +325,7 @@ TEST_CASE("SurfRampDialog native profile route preview back build and reload")
             .is_success());
   QApplication::processEvents();
   CHECK_FALSE(window.toolBox().surfRampToolActive());
+  CHECK_FALSE(window.canBuildSurfRamp()); // The pieces belonged to the old document.
   CHECK(bytes() == original);
 }
 } // namespace tb::ui

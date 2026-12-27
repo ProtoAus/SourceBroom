@@ -29,6 +29,7 @@
 
 #include "kd/flat_set.h"
 
+#include <functional>
 #include <vector>
 
 namespace tb
@@ -60,6 +61,7 @@ private:
   DirectEdgeRenderer m_brushEntityWireframeBoundsRenderer;
 
   TriangleRenderer m_solidBoundsRenderer;
+  TriangleRenderer m_solidBounds2DRenderer;
   EntityModelRenderer m_modelRenderer;
   bool m_boundsValid = false;
 
@@ -137,6 +139,11 @@ public:
 
   void setShowHiddenEntities(bool showHiddenEntities);
 
+  // Entities of which 3D views only draw the outline, not a model or a solid box.
+  // Invalidate the bounds when the answer changes.
+  void setHideModel(std::function<bool(const mdl::EntityNode&)> hideModel);
+  void invalidateBounds();
+
 public: // rendering
   void renderOpaque(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderTransparent(RenderContext& renderContext, RenderBatch& renderBatch);
@@ -146,7 +153,7 @@ private:
   void renderBounds(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderPointEntityWireframeBounds(RenderBatch& renderBatch);
   void renderBrushEntityWireframeBounds(RenderBatch& renderBatch);
-  void renderSolidBounds(RenderBatch& renderBatch);
+  void renderSolidBounds(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderModels(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderTransparentModels(RenderContext& renderContext, RenderBatch& renderBatch);
   void renderClassnames(RenderContext& renderContext, RenderBatch& renderBatch);
@@ -156,7 +163,6 @@ private:
   void appendBrushEntityBounds(
     const mdl::EntityNode& node,
     std::vector<gl::VertexTypes::P3C4::Vertex>& vertices) const;
-  void invalidateBounds();
   void validateBounds();
 
   gl::AttrString entityString(const mdl::EntityNode& entityNode) const;

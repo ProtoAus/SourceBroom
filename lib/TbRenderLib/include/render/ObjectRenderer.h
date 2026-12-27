@@ -26,6 +26,7 @@
 #include "render/GroupRenderer.h"
 #include "render/PatchRenderer.h"
 
+#include <functional>
 #include <vector>
 
 namespace tb
@@ -85,6 +86,7 @@ public: // object management
   void invalidate();
   void clear();
   void reloadModels();
+  void invalidateEntityBounds();
 
 public: // configuration
   void setShowOverlays(bool showOverlays);
@@ -116,6 +118,7 @@ public: // configuration
   void setBrushEdgeColor(const Color& brushEdgeColor);
 
   void setShowHiddenObjects(bool showHiddenObjects);
+  void setHideEntityModel(std::function<bool(const mdl::EntityNode&)> hideModel);
 
 public: // rendering
   void renderOpaque(RenderContext& renderContext, RenderBatch& renderBatch);

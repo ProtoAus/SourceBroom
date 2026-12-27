@@ -1,5 +1,23 @@
 # SourceBroom alpha roadmap
 
+## Decals, direction keys and a simpler ramp builder — 2026-12-27
+
+- `infodecal` shows its image on the surfaces it touches, and its texture is
+  [chosen by sight](SOURCE_TOOLS.md#decals). Brushes only, not displacements or models.
+- `info_overlay` can be [placed, seen, moved, rotated and resized](SOURCE_TOOLS.md#overlays).
+  Maps with overlays no longer refuse brush edits. Transitions between overlays and
+  dragging single corners are still open.
+- Every key that the FGD declares as an `angle`, such as `trigger_setspeed`'s, gets the
+  3D direction arrows. Written angles are clean decimals.
+- Searching for an entity class finds any part of its name.
+- The [Surf Ramp Builder](SURF_RAMP_BUILDER.md) was rebuilt around pieces, sizes and
+  levels, resumes where you left off, and uses a new generator. This replaces the
+  segment length, resampling and rounding options described further down.
+
+Automated Linux tests passed (**1054/1054**). Decals, overlays, the decal picker and the ramp
+preview were also inspected in a real 3D view with installed game content. Seam quality
+is **simulated** only. [Checks in the editor and in game](../../lextest.md) are pending.
+
 ## Skybox picker, surf presets and VMF checks — 2026-12-24
 
 [Browse mounted skyboxes](SOURCE_TOOLS.md#skybox-and-world-settings) by image
@@ -2091,7 +2109,7 @@ pending. The remaining feature/exit requirements below still apply.
 
 - Displacements: correct topology, normals, offsets, alpha blending, sculpting,
   sewing, transforms, undo, and serialization.
-- Overlays and face-reference maintenance.
+- Overlay corner editing, overlay transitions, and overlays that follow their brush.
 - Instances and their fixups, with explicit flattening/export semantics if used.
 - Branch extensions, prop scaling, and other supported target-specific data.
 

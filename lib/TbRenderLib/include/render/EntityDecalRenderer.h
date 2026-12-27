@@ -27,6 +27,8 @@
 #include "render/FaceRenderer.h"
 #include "render/Renderable.h"
 
+#include "vm/bbox.h"
+
 #include <unordered_map>
 #include <vector>
 
@@ -61,7 +63,13 @@ private:
      * and the decal geometry is stored in the VBO */
     bool validated = false;
 
-    gl::Material* material = nullptr;
+    /* whether the decal was on any surface when it was last validated */
+    bool shown = false;
+
+    const gl::Material* material = nullptr;
+
+    /* a brush that enters or leaves these bounds changes the decal geometry */
+    vm::bbox3d bounds;
 
     AllocationTracker::Block* vertexHolderKey = nullptr;
     AllocationTracker::Block* faceIndicesKey = nullptr;
@@ -122,6 +130,17 @@ private:
   void validateDecalData(const mdl::EntityNode& entityNode, EntityDecalData& data) const;
 
 public: // rendering
+  /**
+   * Updates the decals that have changed. Returns whether any of them has appeared or
+   * disappeared.
+   */
+  bool validate();
+
+  /**
+   * Whether the decal of the given entity is visible on a surface.
+   */
+  bool showsDecal(const mdl::EntityNode& entityNode) const;
+
   void render(RenderContext& renderContext, RenderBatch& renderBatch);
 
   deleteCopy(EntityDecalRenderer);

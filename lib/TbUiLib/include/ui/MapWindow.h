@@ -78,6 +78,7 @@ class InfoPanel;
 class Inspector;
 enum class InspectorPage;
 class MapDocument;
+class SourceDecalScan;
 class SurfRampDialog;
 class MapViewBase;
 class MapViewToolBox;
@@ -117,6 +118,7 @@ private:
   QPointer<CompilationDialog> m_compilationDialog;
   QPointer<ObjExportDialog> m_objExportDialog;
   QPointer<SurfRampDialog> m_surfRampDialog;
+  SourceDecalScan* m_decalScan = nullptr;
 
   std::optional<std::string> m_lastCompilationProfileName;
 
@@ -373,6 +375,8 @@ public:
   bool canBrowseSourceMaterials() const;
   void browseSourceMaterials();
   void browseSourceProps();
+  // Shows a picture browser and returns the chosen material name, if any.
+  std::optional<std::string> chooseEntityMaterial(const std::string& current, bool decal);
   void showEntityReport();
   bool canInspectSourceTools() const;
   void showSourceToolsDialog();

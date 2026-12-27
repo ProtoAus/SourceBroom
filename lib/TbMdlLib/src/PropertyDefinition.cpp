@@ -46,6 +46,8 @@ kdl_reflect_impl(Flags);
 kdl_reflect_impl(Origin);
 kdl_reflect_impl(Input);
 kdl_reflect_impl(Output);
+kdl_reflect_impl(Angles);
+kdl_reflect_impl(Material);
 kdl_reflect_impl(Unknown);
 
 const Flag* Flags::flag(const int flagValue) const
@@ -160,6 +162,8 @@ std::optional<std::string> PropertyDefinition::defaultValue(
       []<typename T>(const PropertyValueTypes::Color<T>& value) {
         return value.defaultValue;
       },
+      [](const PropertyValueTypes::Angles& value) { return value.defaultValue; },
+      [](const PropertyValueTypes::Material& value) { return value.defaultValue; },
       [](const PropertyValueTypes::Unknown& value) { return value.defaultValue; }),
     definition.valueType);
 }

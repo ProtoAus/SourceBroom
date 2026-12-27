@@ -30,9 +30,11 @@
 #include "mdl/HitAdapter.h"
 #include "mdl/HitFilter.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Geometry.h"
 #include "mdl/PickResult.h"
+#include "mdl/SourceDecal.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/WorldNode.h"
 #include "ui/MapDocument.h"
@@ -123,8 +125,16 @@ void CreateEntityTool::updateEntityPosition3D(
   if (const auto faceHandle = mdl::hitToFaceHandle(hit))
   {
     const auto& face = faceHandle->face();
-    delta = grid.moveDeltaForBounds(
-      face.boundary(), m_entity->logicalBounds(), map.worldBounds(), pickRay);
+    const auto* definition = m_entity->entity().definition();
+    const auto decalOrigin = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+                                 && definition
+                                 && mdl::isPlacedOnSourceSurface(*definition)
+                               ? mdl::sourceDecalOrigin(grid, face.boundary(), pickRay)
+                               : std::nullopt;
+    delta = decalOrigin
+              ? *decalOrigin - m_entity->entity().origin()
+              : grid.moveDeltaForBounds(
+                  face.boundary(), m_entity->logicalBounds(), map.worldBounds(), pickRay);
   }
   else
   {

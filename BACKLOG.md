@@ -512,3 +512,9 @@ These are observed limitations/follow-ups, not a claim that all have a product f
   because their group structure is outside the supported ownership shapes.
   Falsifier: identify the group shapes in those maps and admit them with ownership
   tests, without weakening the closed cached-group guards.
+- **Overlay corners, transitions and following — rest of a request of 2026-12-27.**
+  `info_overlay` can be placed, previewed and transformed. Still missing: dragging single
+  corners (Hammer writes them to `uv0` to `uv3`), `info_overlay_transition`, and overlays
+  that move along when only their brush moves. A brush split gives new side IDs, so half
+  of the image disappears until **Cover Surface**. Falsifier: an overlay across a wall
+  looks the same in Hammer and in game before and after that wall is moved and clipped.

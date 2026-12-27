@@ -360,6 +360,17 @@ EntityProperty setEntityRotationAngle(
   const auto angle = getEntityRotationAngle(direction);
   return {propertyKey, kdl::str_to_string(vm::round(angle))};
 }
+
+// Rounds to whole degrees without writing a negative zero.
+std::string anglesToString(const vm::vec3d& angles)
+{
+  auto rounded = vm::round(angles);
+  for (size_t i = 0; i < 3; ++i)
+  {
+    rounded[i] = rounded[i] == 0.0 ? 0.0 : rounded[i];
+  }
+  return kdl::str_to_string(rounded);
+}
 } // namespace
 
 std::optional<EntityProperty> applyEntityRotation(
@@ -395,19 +406,19 @@ std::optional<EntityProperty> applyEntityRotation(
     const auto yawPitchRoll = entityYawPitchRoll(transformation, rotation);
     const auto nPitchYawRoll =
       vm::vec3d(-yawPitchRoll.y(), yawPitchRoll.x(), yawPitchRoll.z());
-    return {{info.propertyKey, kdl::str_to_string(vm::round(nPitchYawRoll))}};
+    return {{info.propertyKey, anglesToString(nPitchYawRoll)}};
   }
   case EntityRotationType::Euler_PositivePitchDown: {
     const auto yawPitchRoll = entityYawPitchRoll(transformation, rotation);
     const auto nPitchYawRoll =
       vm::vec3d(yawPitchRoll.y(), yawPitchRoll.x(), yawPitchRoll.z());
-    return {{info.propertyKey, kdl::str_to_string(vm::round(nPitchYawRoll))}};
+    return {{info.propertyKey, anglesToString(nPitchYawRoll)}};
   }
   case EntityRotationType::Mangle: {
     const auto yawPitchRoll = entityYawPitchRoll(transformation, rotation);
     const auto yawNPitchRoll =
       vm::vec3d(yawPitchRoll.x(), -yawPitchRoll.y(), yawPitchRoll.z());
-    return {{info.propertyKey, kdl::str_to_string(vm::round(yawNPitchRoll))}};
+    return {{info.propertyKey, anglesToString(yawNPitchRoll)}};
   }
   case EntityRotationType::None:
     return std::nullopt;

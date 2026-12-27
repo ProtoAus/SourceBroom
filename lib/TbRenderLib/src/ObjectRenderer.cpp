@@ -23,6 +23,8 @@
 
 #include "kd/overload.h"
 
+#include <utility>
+
 namespace tb::render
 {
 
@@ -91,6 +93,17 @@ void ObjectRenderer::clear()
 void ObjectRenderer::reloadModels()
 {
   m_entityRenderer.reloadModels();
+}
+
+void ObjectRenderer::invalidateEntityBounds()
+{
+  m_entityRenderer.invalidateBounds();
+}
+
+void ObjectRenderer::setHideEntityModel(
+  std::function<bool(const mdl::EntityNode&)> hideModel)
+{
+  m_entityRenderer.setHideModel(std::move(hideModel));
 }
 
 void ObjectRenderer::setShowOverlays(const bool showOverlays)

@@ -1,5 +1,30 @@
 # Human acceptance — SourceBroom alpha candidates
 
+## 2026-12-27 — Ramp builder, decals, overlays and angles (pending)
+
+Use a copy of a map. Ramp seams were only tested in a simulation, so the ride matters most.
+
+- [ ] **Ride a built ramp.** From the end of a ramp, build a straight, a 90° turn, a
+  climbing 45° turn, a drop and a bank, in one go. Compile and ride both sides, low and
+  high, slow and fast. Note where anything stops or slows you: which piece, and whether
+  the ramp was climbing, dropping or banked there. Look for flickering at the seams too.
+- [ ] **Is it easy now?** Build a ramp without reading the guide. Does the glowing piece
+  help or distract? Are the five sizes and the slope and bank notches the right ones?
+- [ ] **Resume.** Close the builder halfway, click around, open it again. Then change
+  something in the map while it is open and use **Continue Ramp**. Build, undo, select
+  the same end and open it once more.
+- [ ] **Decals.** Place an `infodecal` on a wall, a floor and a ceiling. Compile and
+  compare position, size and orientation with the editor. Move one 3, 4 and 5 units away
+  from the wall: the editor stops showing it beyond 4. Does the game agree?
+- [ ] **Overlays.** Place an `info_overlay` on a wall, a floor, a ceiling and a surf ramp.
+  Rotate one, stretch one, flip one, and put one across two brushes. Save, open the map
+  in Hammer and compile it. Is each one in the same place, the same way up and just as
+  large in all three? Then move and clip the wall under one and compile again.
+- [ ] **Decal window.** Choose a decal for one of them, with and without **Decals only**.
+- [ ] **Angles.** Select a `trigger_setspeed`, click its direction key and aim it in the
+  3D view. Check that the written numbers are clean, and the direction in game.
+- [ ] **Entity search.** Type `deca` in a `classname` field: `infodecal` should appear.
+
 ## 2026-12-24 — VMF skies and surf tools (pending)
 
 Use a disposable VMF and **Save As**. Check in Hammer and your target game.
@@ -59,11 +84,12 @@ changes are backed by a collision simulation, not by a compile or play test.
   brushes selected the entity disappears. Undo/redo, save, reopen in Hammer++.
 - [ ] Select a few off-grid brushes and use **Edit → Snap Vertices to Integer** and
   **to Grid**. Vertices should move; undo/redo; save and reopen.
-- [ ] Rebuild an existing problem ramp with the Surf Ramp Builder using the new
+- [ ] *(Replaced by "Ride a built ramp" above; the builder no longer has these options.)*
+  Rebuild an existing problem ramp with the Surf Ramp Builder using the new
   defaults (segment length 256, rounding OFF). Compile and ride every seam in game
   at speed, low and high on the face. Note any seam that still stops you, with its
   approximate heading and incline.
-- [ ] Optional comparison: the same ramp with **Round generated vertices** ON; the
+- [ ] *(No longer possible.)* The same ramp with **Round generated vertices** ON; the
   simulation predicts more stops on curves.
 
 ## Linux local AppImage — 2026-11-19

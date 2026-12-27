@@ -1,5 +1,59 @@
 # SourceBroom development
 
+## Decals, FGD angle keys and the piece-based ramp builder — 2026-12-27
+
+- **Decals:** `mdl/SourceDecal` computes the polygon an `infodecal` prints on a face:
+  image size times `$decalscale`, upright on walls, top towards +Y on floors, and never
+  affected by the entity's angles. The reach of 4 units (`SourceDecalDistance`) is from
+  memory of the engine and was not measured. `EntityDecalRenderer` uses it for Source
+  maps, requests the texture, and draws after opaque geometry because blended decals
+  don't write depth. `MapRenderer` revisits entities when definitions change: only the
+  definition says whether an entity has a decal. While a decal is visible, its entity
+  draws an outline instead of a model or box, which would cover small decals.
+- **Overlays:** `mdl/SourceOverlay` reads, writes, transforms and projects an
+  `info_overlay`; `Map_SourceOverlays` finds its sides in a map. The reader is strict:
+  only an overlay with every basis, corner and texture range key, each once, and a side
+  list that is numeric or missing counts as understood. `VmfScene` admits those (`unsafeEntity`) and still refuses brush
+  edits next to all others. The writer changes only values that differ. Side IDs that an
+  overlay lists are reserved, so a new brush never slips under a stale entry. Stale IDs
+  stay in the text: 9 of them exist in the 3,535 overlays of Valve's SDK maps, whose
+  conventions for corners, axes and texture ranges this follows.
+  `transformSelection` fixes overlays after everything else has moved. An overlay moves
+  with a side it lists; otherwise it attaches to the nearest surface within 64 units,
+  sliding along slopes, and keeps a side list that didn't cover the whole surface.
+  `EntityNode::sourceOverlay()` caches the result for bounds, picking and drawing. The
+  preview clips each half of the quad against listed sides within 128 units.
+- **Material keys:** the FGD types `material`, `decal` and `*decal` become
+  `PropertyValueTypes::Material`. `SmartMaterialEditor` previews the value and opens
+  `EntityMaterialDialog`. **Decals only** matches names first, then reads VMTs in the
+  background for `$decal` or `DecalModulate`, since games also keep decals next to
+  world materials.
+- **Angle keys:** the FGD type `angle` becomes `PropertyValueTypes::Angles`, and
+  `sourceEntityDirectionKind()` accepts such keys. The key names with fixed meanings
+  keep them. `rotateSourceEntityDirection()` writes at most three decimals, wraps yaw to
+  [0, 360), and returns the original text if a rotation is below that precision.
+- **Ramps:** `generateSurfRamp` places upright cross-sections on one fixed 64-sided
+  polygon whose corners are fractions of 1024, and shears for slope. Each brush has to
+  survive being rebuilt from its planes; a small backtracking search lifts inner
+  stations of climbing turns by up to half a unit until it does. Of 68,992 sampled
+  combinations, 21 were refused. `overlapSurfRampSeams` comes last, on textured brushes.
+- **Ramp plans:** `SurfRampTool` keeps a draft per end face, by native solid ID and face
+  index, until the document closes. The preview gives the last piece brushes of its own
+  for the pulse; the build doesn't. TbAppLib has no Qt, so the dialog owns the timer.
+
+Linux Release: all targets rebuilt; full offscreen CTest **1054/1054**. A scratch driver
+drew the real 3D view on a headless display with installed Counter-Strike: Source
+content and both that game's and Momentum's FGD (overlays with the former only). It
+placed overlays by click and by drag on a wall, a floor and a ramp. In four of Valve's
+SDK maps all 114 overlays were readable, and 175 of their 178 listed sides got a part of
+the image; the other three stand at a right angle to their overlay. The seam figures in
+`SURF_RAMP_BUILDER.md` come from a scratch simulation. That VBSP cuts overlapping
+brushes for drawing and keeps their planes for collision is assumed, not verified. Not
+compiled, not ridden in game, not tested on Windows or in Hammer.
+
+The ramp notes from 2026-11-22, 2026-11-25 and 2026-12-14 below describe the previous
+generator.
+
 ## Visual sky selection and surf authoring — 2026-12-24
 
 `SourceSkyboxPicker` enumerates mounted `materials/skybox` VMTs on demand,

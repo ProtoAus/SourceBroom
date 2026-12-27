@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,6 +68,7 @@ private:
   QScrollBar* m_scrollBar = nullptr;
   MaterialBrowserView* m_view = nullptr;
   bool m_followCurrentMaterial = true;
+  bool m_picksAnyMaterial = false;
 
   NotifierConnection m_notifierConnection;
 
@@ -92,6 +94,9 @@ public:
   uint32_t hiddenSourceCategories() const;
   void setMatchAllTerms(bool matchAll);
   void setFollowCurrentMaterial(bool follow);
+  // For choosing a material for something other than a brush face: every kind is listed
+  // unless the filter rejects it, and the Show menu and its stored choices don't apply.
+  void pickAnyMaterial(std::function<bool(const gl::Material&)> filter);
   void focusSearch();
   // Only embedded inspectors offer the standalone Source browser, not the browser itself.
   void setShowBrowseButton(bool show);

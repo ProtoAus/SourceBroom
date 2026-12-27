@@ -69,6 +69,9 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceCapabilities.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDependencyPack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEditorMetadata.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceDecal.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceOverlay.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_SourceOverlays.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityDirection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceSurfPresets.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_SourceEntityCategory.cpp

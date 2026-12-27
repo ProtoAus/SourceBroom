@@ -145,6 +145,9 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceCapabilities.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDependencyPack.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEditorMetadata.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceDecal.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceOverlay.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_SourceOverlays.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityDirection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceSurfPresets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SourceEntityCategory.cpp

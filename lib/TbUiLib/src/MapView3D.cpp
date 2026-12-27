@@ -40,6 +40,7 @@
 #include "mdl/PatchNode.h"
 #include "mdl/PickResult.h"
 #include "mdl/PointTrace.h"
+#include "mdl/SourceDecal.h"
 #include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
 #include "render/BoundsGuideRenderer.h"
@@ -63,11 +64,10 @@
 #include "ui/FaceTool.h" // IWYU pragma: keep
 #include "ui/FaceToolController.h"
 #include "ui/FlyModeHelper.h"
+#include "ui/InputState.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewToolBox.h"
 #include "ui/MapWindow.h"
-#include "ui/InputState.h"
-#include "ui/ToolController.h"
 #include "ui/MoveObjectsToolController.h"
 #include "ui/RotateToolController.h"
 #include "ui/ScaleToolController.h"
@@ -75,11 +75,12 @@
 #include "ui/SetBrushFaceAttributesTool.h"
 #include "ui/ShearToolController.h"
 #include "ui/SourceDisplacementBrushTool.h"
-#include "ui/SourceLightmapBrushTool.h"
 #include "ui/SourceEntityDirectionTool.h"
+#include "ui/SourceLightmapBrushTool.h"
 #include "ui/SourcePropBrowser.h"
 #include "ui/SurfRampTool.h"
 #include "ui/SweepToolController.h"
+#include "ui/ToolController.h"
 #include "ui/VertexTool.h"
 #include "ui/VertexToolController.h"
 
@@ -713,6 +714,17 @@ vm::vec3d MapView3D::computePointEntityPosition(const vm::bbox3d& bounds) const
     const auto defCenter = bounds.center();
     return grid.moveDeltaForPoint(defCenter, newPosition - defCenter);
   }
+}
+
+std::optional<vm::vec3d> MapView3D::computeSourceDecalOrigin() const
+{
+  using namespace mdl::HitFilters;
+
+  const auto& hit = pickResult().first(type(mdl::BrushNode::BrushHitType));
+  const auto faceHandle = mdl::hitToFaceHandle(hit);
+  return faceHandle ? mdl::sourceDecalOrigin(
+                        m_document.map().grid(), faceHandle->face().boundary(), pickRay())
+                    : std::nullopt;
 }
 
 ActionContext::Type MapView3D::viewActionContext() const

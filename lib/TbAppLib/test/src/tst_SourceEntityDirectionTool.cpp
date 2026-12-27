@@ -464,4 +464,46 @@ TEST_CASE("Source direction definition defaults preserve absent fields until cha
     CHECK(bytes(map) == original);
   }
 }
+
+TEST_CASE("Source direction rings edit any key that its definition declares as an angle")
+{
+  auto env = fs::TestEnvironment{};
+  writeMap(
+    env.dir() / "speed.vmf",
+    "world { id 1 classname worldspawn }\nentity { id 20 classname trigger_setspeed "
+    "origin \"12 34 56\"\n\"HorizontalSpeedAngle\" \"0 0 0\"\n\"speed\" \"0 0 0\"\n}\n");
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.load(env.dir() / "speed.vmf", config);
+  auto& map = document.map();
+  auto& node = entity(map);
+  mdl::selectNodes(map, {&node});
+  auto tool = SourceEntityDirectionTool{document};
+
+  // Without a definition the key could mean anything.
+  document.setEntityDirectionProperty("HorizontalSpeedAngle");
+  CHECK_FALSE(tool.canEdit());
+
+  auto definition = mdl::EntityDefinition{};
+  definition.name = "trigger_setspeed";
+  definition.propertyDefinitions = {
+    {"HorizontalSpeedAngle", mdl::PropertyValueTypes::Angles{}, "Direction", "", false},
+    {"speed", mdl::PropertyValueTypes::String{}, "Speed", "", false}};
+  map.entityDefinitionsWillChangeNotifier();
+  map.entityDefinitionManager().setDefinitions({std::move(definition)});
+  node.setDefinition(map.entityDefinitionManager().definition(node));
+
+  document.setEntityDirectionProperty("speed");
+  CHECK_FALSE(tool.canEdit());
+  document.setEntityDirectionProperty("HorizontalSpeedAngle");
+  REQUIRE(tool.canEdit());
+  REQUIRE(tool.activate());
+  REQUIRE(tool.target());
+  CHECK(tool.target()->key == "HorizontalSpeedAngle");
+
+  auto drag = tool.beginRingDrag();
+  drag->apply(node.logicalBounds().center(), vm::vec3d{0, 0, 1}, vm::to_radians(-90.0));
+  drag->end();
+  CHECK(*node.entity().property("HorizontalSpeedAngle") == "0 270 0");
+  CHECK(*node.entity().property("speed") == "0 0 0");
+}
 } // namespace tb::ui

@@ -389,8 +389,8 @@ SourceCapabilityAssessment assessSourceCapabilities(
             Severity::Warning,
             Feature::Overlay,
             "Overlay face references/projection require target compiler verification. "
-            "Unchanged native overlays may compile; editor preview/reference editing "
-            "is not established by this assessment.");
+            "Unchanged native overlays may compile; the editor preview is no proof of "
+            "how the compiled map looks.");
         }
         else if (
           oneOf(

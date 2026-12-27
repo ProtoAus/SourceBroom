@@ -162,6 +162,10 @@ private:
   PropertyDefinition parseOutputPropertyDefinition(ParserStatus& status);
   PropertyDefinition parseColorPropertyDefinition(
     ParserStatus& status, ColorType colorType, std::string propertyKey);
+  PropertyDefinition parseAnglesPropertyDefinition(
+    ParserStatus& status, std::string propertyKey);
+  PropertyDefinition parseMaterialPropertyDefinition(
+    ParserStatus& status, std::string propertyKey, bool decal);
   PropertyDefinition parseUnknownPropertyDefinition(
     ParserStatus& status, std::string propertyKey);
 

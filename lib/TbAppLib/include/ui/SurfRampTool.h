@@ -5,7 +5,12 @@
 #include "mdl/SurfRamp.h"
 #include "ui/Tool.h"
 
+#include "kd/reflection_decl.h"
+
+#include "vm/vec.h"
+
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,8 +18,9 @@ namespace tb
 {
 namespace mdl
 {
+class BrushFaceHandle;
 class BrushNode;
-}
+} // namespace mdl
 namespace render
 {
 class BrushRenderer;
@@ -26,38 +32,82 @@ namespace ui
 class MapDocument;
 class ToolController;
 
-/** Detached native-brush preview. Only build() changes the document. */
+/**
+ * Continues a ramp from its end face, piece by piece.
+ *
+ * Everything shown is a detached preview. Only build() changes the document. The pieces
+ * of every ramp are kept until the document is closed, so that building can go on after
+ * the tool was closed or interrupted.
+ */
 class SurfRampTool : public Tool
 {
+public:
+  struct Plan
+  {
+    std::vector<mdl::SurfRampPiece> pieces;
+    mdl::SurfRampOptions options;
+    std::string material;
+
+    kdl_reflect_decl(Plan, pieces, options, material);
+  };
+
+private:
   struct Seed;
+  // Refers to the end face by the ID of its solid: nodes come and go with undo.
+  struct Draft
+  {
+    std::string nativeId;
+    size_t faceIndex = 0;
+    vm::vec3d normal;
+    Plan plan;
+    // Then only go on with it if its end face is selected again, such as after an undo.
+    bool built = false;
+  };
+
   MapDocument& m_document;
   std::unique_ptr<Seed> m_seed;
   std::unique_ptr<render::BrushRenderer> m_renderer;
+  std::unique_ptr<render::BrushRenderer> m_lastPieceRenderer;
   std::vector<std::unique_ptr<mdl::BrushNode>> m_brushes;
-  std::vector<mdl::SurfRampSection> m_sections;
-  mdl::SurfRampOptions m_options;
-  std::string m_material;
+  Draft m_current;
+  Plan m_newPlan;
+  std::vector<Draft> m_drafts; // The latest is the last.
   std::string m_error;
+  bool m_widened = false;
+  bool m_resumed = false;
   bool m_building = false;
   bool m_wireframe = true;
+  float m_glow = 0.5f;
   NotifierConnection m_connection;
 
 public:
   Notifier<> previewDidChangeNotifier;
   explicit SurfRampTool(MapDocument& document);
   ~SurfRampTool() override;
+
+  /** Whether an end face is selected, or there is a ramp to go on with. */
   bool canStart() const;
   bool fresh() const;
   bool canBuild() const;
   size_t brushCount() const;
   std::string error() const;
-  const std::string& material() const;
-  bool setPlan(
-    std::vector<mdl::SurfRampSection> sections,
-    const mdl::SurfRampOptions& options,
-    std::string material);
+
+  const Plan& plan() const;
+  bool setPlan(Plan plan);
+  /** Whether the tool went on with an earlier plan when it was activated. */
+  bool resumed() const;
+  /** Selects the end face again after the preview was lost, and goes on from there. */
+  bool resume();
+  bool startOver();
+
+  /** Whether a turn did not fit the ramp and got a larger radius. */
+  bool widened() const;
+
   bool wireframe() const;
   void setWireframe(bool enabled);
+  /** How brightly to show the last piece, from 0 to 1. */
+  void setGlow(float glow);
+
   bool build();
   bool ownsSelection() const override;
   void render(render::RenderContext& context, render::RenderBatch& batch) const;
@@ -65,7 +115,11 @@ public:
 private:
   bool doActivate() override;
   bool doDeactivate() override;
+  std::optional<mdl::BrushFaceHandle> findEndFace(const Draft& draft) const;
+  bool begin(const mdl::BrushFaceHandle& handle);
+  void keepDraft();
   bool rebuild();
+  bool generate(bool preview);
   bool sourceIntact() const;
   void clearPreview();
   void invalidate();

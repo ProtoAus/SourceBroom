@@ -32,6 +32,7 @@
 #include "mdl/EntityNodeBase.h"
 #include "mdl/MapFormat.h"
 #include "mdl/PropertyDefinition.h"
+#include "mdl/SourceOverlay.h"
 #include "mdl/WorldNode.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
@@ -50,6 +51,7 @@
 #include "vm/vec.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -398,6 +400,7 @@ void EntityRenderer::clear()
   m_pointEntityWireframeBoundsRenderer = DirectEdgeRenderer();
   m_brushEntityWireframeBoundsRenderer = DirectEdgeRenderer();
   m_solidBoundsRenderer = TriangleRenderer();
+  m_solidBounds2DRenderer = TriangleRenderer();
   m_modelRenderer.clear();
 }
 
@@ -561,7 +564,7 @@ void EntityRenderer::renderBounds(RenderContext& renderContext, RenderBatch& ren
 
   if (m_showHiddenEntities || renderContext.showPointEntities())
   {
-    renderSolidBounds(renderBatch);
+    renderSolidBounds(renderContext, renderBatch);
   }
 }
 
@@ -589,11 +592,19 @@ void EntityRenderer::renderBrushEntityWireframeBounds(RenderBatch& renderBatch)
     renderBatch, m_overrideBoundsColor, m_boundsColor);
 }
 
-void EntityRenderer::renderSolidBounds(RenderBatch& renderBatch)
+void EntityRenderer::renderSolidBounds(
+  RenderContext& renderContext, RenderBatch& renderBatch)
 {
   m_solidBoundsRenderer.setApplyTinting(m_tint);
   m_solidBoundsRenderer.setTintColor(m_tintColor);
   renderBatch.add(&m_solidBoundsRenderer);
+
+  if (!renderContext.render3D())
+  {
+    m_solidBounds2DRenderer.setApplyTinting(m_tint);
+    m_solidBounds2DRenderer.setTintColor(m_tintColor);
+    renderBatch.add(&m_solidBounds2DRenderer);
+  }
 }
 
 void EntityRenderer::renderModels(RenderContext& renderContext, RenderBatch& renderBatch)
@@ -844,6 +855,11 @@ std::vector<vm::vec3f> EntityRenderer::arrowHead(
   };
 }
 
+void EntityRenderer::setHideModel(std::function<bool(const mdl::EntityNode&)> hideModel)
+{
+  m_modelRenderer.setHideModel(std::move(hideModel));
+}
+
 void EntityRenderer::invalidateBounds()
 {
   m_boundsValid = false;
@@ -931,6 +947,49 @@ auto makeColoredSolidBoundsVertexBuilder(
   };
 }
 
+// A little off the surface that the overlay lies on.
+std::array<vm::vec3d, 4> overlayOutline(const mdl::SourceOverlay& overlay)
+{
+  auto result = overlay.positions();
+  for (auto& position : result)
+  {
+    position = position + overlay.normal * 0.5;
+  }
+  return result;
+}
+
+template <typename AddEdge>
+void forEachPointEntityEdge(const mdl::EntityNode& entityNode, const AddEdge& addEdge)
+{
+  if (const auto* overlay = entityNode.sourceOverlay())
+  {
+    const auto outline = overlayOutline(*overlay);
+    for (size_t i = 0; i < outline.size(); ++i)
+    {
+      addEdge(outline[i], outline[(i + 1) % outline.size()]);
+    }
+  }
+  else
+  {
+    entityNode.logicalBounds().for_each_edge(addEdge);
+  }
+}
+
+template <typename AddFace>
+void forEachPointEntityFace(const mdl::EntityNode& entityNode, const AddFace& addFace)
+{
+  if (const auto* overlay = entityNode.sourceOverlay())
+  {
+    const auto [a, b, c, d] = overlayOutline(*overlay);
+    addFace(a, b, c, d, overlay->normal);
+    addFace(d, c, b, a, -overlay->normal);
+  }
+  else
+  {
+    entityNode.logicalBounds().for_each_face(addFace);
+  }
+}
+
 } // namespace
 
 void EntityRenderer::appendBrushEntityBounds(
@@ -954,6 +1013,10 @@ void EntityRenderer::validateBounds()
 {
   auto solidVertices = std::vector<gl::VertexTypes::P3NC4::Vertex>{};
   solidVertices.reserve(36 * m_entities.size());
+  auto solidVertices2D = std::vector<gl::VertexTypes::P3NC4::Vertex>{};
+  const auto solidVerticesFor = [&](const auto& entityNode) -> auto& {
+    return m_modelRenderer.hidesModel(entityNode) ? solidVertices2D : solidVertices;
+  };
 
   if (m_overrideBoundsColor)
   {
@@ -971,15 +1034,17 @@ void EntityRenderer::validateBounds()
         const auto pointEntity = !entityNode->hasChildren();
         if (pointEntity)
         {
-          entityNode->logicalBounds().for_each_edge(
-            makeWireFrameBoundsVertexBuilder(pointEntityWireframeVertices));
+          forEachPointEntityEdge(
+            *entityNode, makeWireFrameBoundsVertexBuilder(pointEntityWireframeVertices));
 
           const auto hasModel =
             entityNode->entity().model() && entityNode->entity().model()->data();
-          if (!hasModel)
+          if (!hasModel || entityNode->sourceOverlay())
           {
-            entityNode->logicalBounds().for_each_face(
-              makeColoredSolidBoundsVertexBuilder(solidVertices, m_boundsColor));
+            forEachPointEntityFace(
+              *entityNode,
+              makeColoredSolidBoundsVertexBuilder(
+                solidVerticesFor(*entityNode), m_boundsColor));
           }
         }
         else
@@ -1021,16 +1086,19 @@ void EntityRenderer::validateBounds()
         const auto isPointEntity = !entityNode->hasChildren();
         if (isPointEntity)
         {
-          entityNode->logicalBounds().for_each_edge(
+          forEachPointEntityEdge(
+            *entityNode,
             makeColoredWireFrameBoundsVertexBuilder(
               pointEntityWireframeVertices, boundsColor(*entityNode)));
 
           const auto hasModel =
             entityNode->entity().model() && entityNode->entity().model()->data();
-          if (!hasModel)
+          if (!hasModel || entityNode->sourceOverlay())
           {
-            entityNode->logicalBounds().for_each_face(makeColoredSolidBoundsVertexBuilder(
-              solidVertices, boundsColor(*entityNode)));
+            forEachPointEntityFace(
+              *entityNode,
+              makeColoredSolidBoundsVertexBuilder(
+                solidVerticesFor(*entityNode), boundsColor(*entityNode)));
           }
         }
         else
@@ -1050,6 +1118,8 @@ void EntityRenderer::validateBounds()
 
   m_solidBoundsRenderer = TriangleRenderer{
     gl::VertexArray::move(std::move(solidVertices)), gl::PrimType::Quads};
+  m_solidBounds2DRenderer = TriangleRenderer{
+    gl::VertexArray::move(std::move(solidVertices2D)), gl::PrimType::Quads};
   m_boundsValid = true;
 }
 

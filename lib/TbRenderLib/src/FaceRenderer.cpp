@@ -36,6 +36,7 @@
 #include "vm/vec.h"
 
 #include <algorithm>
+#include <variant>
 
 namespace tb::render
 {
@@ -43,23 +44,35 @@ namespace tb::render
 namespace
 {
 
+bool modulatesSurface(const gl::Material* material)
+{
+  const auto* texture = gl::getTexture(material);
+  const auto* defaults =
+    texture ? std::get_if<gl::SourceEmbeddedDefaults>(&texture->embeddedDefaults())
+            : nullptr;
+  return defaults && defaults->decalModulate;
+}
+
 class RenderFunc : public gl::SourceBlendMaterialRenderFunc
 {
 private:
   gl::ActiveShader& m_shader;
   bool m_applyMaterial;
+  bool m_decals;
   Color m_defaultColor;
 
 public:
   RenderFunc(
     gl::ActiveShader& shader,
     const bool applyMaterial,
+    const bool decals,
     Color defaultColor,
     const int minFilter,
     const int magFilter)
     : SourceBlendMaterialRenderFunc{shader, applyMaterial, minFilter, magFilter}
     , m_shader{shader}
     , m_applyMaterial{applyMaterial}
+    , m_decals{decals}
     , m_defaultColor{std::move(defaultColor)}
   {
   }
@@ -77,10 +90,21 @@ public:
       m_shader.set("ApplyMaterial", false);
       m_shader.set("Color", m_defaultColor);
     }
+    if (m_decals && modulatesSurface(material))
+    {
+      gl.pushAttrib(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      gl.enable(GL_BLEND);
+      gl.blendFunc(GL_DST_COLOR, GL_SRC_COLOR);
+      gl.depthMask(GL_FALSE);
+    }
   }
 
   void after(gl::Gl& gl, const gl::Material* material) override
   {
+    if (m_decals && modulatesSurface(material))
+    {
+      gl.popAttrib();
+    }
     SourceBlendMaterialRenderFunc::after(gl, material);
   }
 };
@@ -124,6 +148,11 @@ void FaceRenderer::setAlpha(const float alpha)
 void FaceRenderer::setDisableDepthWrite(const bool disableDepthWrite)
 {
   m_disableDepthWrite = disableDepthWrite;
+}
+
+void FaceRenderer::setDecals(const bool decals)
+{
+  m_decals = decals;
 }
 
 void FaceRenderer::render(RenderBatch& renderBatch)
@@ -189,6 +218,7 @@ void FaceRenderer::render(RenderContext& context)
     auto renderFunc = RenderFunc{
       shader,
       applyMaterial,
+      m_decals,
       m_faceColor,
       context.minFilterMode(),
       context.magFilterMode()};
@@ -202,6 +232,16 @@ void FaceRenderer::render(RenderContext& context)
       // A material with real per-pixel blending renders with its own true alpha,
       // independent of the whole-batch X-ray/hidden-brush fade.
       shader.set("Alpha", isRealBlend ? 1.0f : m_alpha);
+
+      if (m_decals)
+      {
+        // Mid grey must reach the blend unchanged; the surface below is already lit.
+        const auto modulates = modulatesSurface(material);
+        shader.set("Brightness", modulates ? 1.0f : prefs.get(Preferences::Brightness));
+        shader.set("RenderGrid", !modulates && context.showGrid());
+        shader.set("ShadeFaces", !modulates && shadeFaces);
+        shader.set("ShowFog", !modulates && showFog);
+      }
     };
 
     if (m_disableDepthWrite)

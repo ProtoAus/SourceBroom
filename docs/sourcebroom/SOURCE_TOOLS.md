@@ -889,6 +889,59 @@ preserved rather than silently repaired; opaque connection children can make
 editing unavailable. FGD hints do not prove that an entity/input/event exists in
 all Source games. Native save guards remain authoritative.
 
+### Directions
+
+Click a direction key to aim it with the arrow and rings in the 3D view. This works for
+`angle`, `angles`, `pushdir` and `movedir`, and for every key that your FGD declares as
+an `angle`, such as the direction of Momentum's `trigger_setspeed`. Drags write clean
+numbers such as `90` or `12.35`.
+
+### Decals
+
+Place an `infodecal` by clicking on a surface, then click its `texture` key and press
+**Choose Decal…**. The window lists decals only. Untick **Decals only** to see every
+mounted material; not all of them work as decals. Decals in other folders appear while
+the window looks through them.
+
+The 3D view shows the decal where it will print. If you see the entity's box instead,
+the decal is too far from a surface, its material isn't mounted, or your FGD doesn't
+describe the class as a decal. Decals on displacements and models are not previewed.
+Positions have not been compared with the game yet.
+
+**An `infodecal` can't be rotated.** Source orients it by the surface alone, so `angle`
+and `angles` do nothing. Use an overlay instead: change its `classname` to
+`info_overlay` and it keeps its place and image.
+
+### Overlays
+
+An `info_overlay` is a decal that you can move, rotate, resize and flip. It works on
+world brushes, `func_detail` and displacements, not on brush entities or models.
+
+1. Place it like any other point entity, by clicking on or dragging it to a surface.
+   It lies flat on the surface, upright on walls.
+2. It takes the material you have selected if that is a decal, or else the material of the
+   last overlay in the map. If there is neither, the decal window opens.
+3. Use the normal tools on it. It sticks to the nearest surface within 64 units and
+   turns to lie flat when you move it to another one. Away from any surface it becomes a
+   coloured rectangle, which the game doesn't show.
+
+Click its `material` key for more:
+
+- **Choose Decal…** changes the image. The overlay takes the size of the new image unless
+  you have resized it.
+- **Original Size** gives it the size and shape of its image.
+- **Cover Surface** shows it on every brush that is flush with the surface under it.
+  Use this after you split a wall or add a brush next to it.
+
+An overlay only shows on the sides in its `sides` key. SourceBroom fills this in. If you
+pick sides yourself, it keeps your choice while the overlay still touches them.
+To move an overlay together with a wall, select both. A wall that moves alone leaves its
+overlay behind. Single corners can only be moved by editing `uv0` to `uv3`.
+
+Brushes can be edited in maps with overlays, unless an overlay lacks one of the keys
+that say where it is. Such an overlay, and `info_overlay_transition`, is kept as it is
+and still blocks brush edits. The preview has not been compared with the game yet.
+
 ## Material progress and base-image limits
 
 A VMF side stores a **material name**, not the image. Seeing the texture in the

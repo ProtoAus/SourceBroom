@@ -57,6 +57,7 @@ class RenderContext;
 
 class MapRenderer
 {
+  friend struct DecalRendererTest;
   friend struct NativeVisibilityRendererTest;
 
 private:

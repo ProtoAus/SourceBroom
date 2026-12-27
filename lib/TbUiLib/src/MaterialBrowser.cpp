@@ -176,6 +176,13 @@ void MaterialBrowser::setFollowCurrentMaterial(const bool follow)
   }
 }
 
+void MaterialBrowser::pickAnyMaterial(std::function<bool(const gl::Material&)> filter)
+{
+  m_picksAnyMaterial = true;
+  applySourceListing();
+  m_view->setMaterialFilter(std::move(filter));
+}
+
 void MaterialBrowser::setShowBrowseButton(const bool show)
 {
   m_showBrowseButton = show;
@@ -406,10 +413,12 @@ void MaterialBrowser::applySourceListing()
   const auto source = listsSourceMaterials();
   const auto hiddenBefore = m_view->hiddenSourceCategories();
   m_view->setHiddenSourceCategories(
-    source ? uint32_t(pref(Preferences::SourceMaterialBrowserHiddenCategories)) : 0u);
+    source && !m_picksAnyMaterial
+      ? uint32_t(pref(Preferences::SourceMaterialBrowserHiddenCategories))
+      : 0u);
   m_view->setHideUnavailable(
     source && pref(Preferences::SourceMaterialBrowserHideUnavailable));
-  m_showButton->setVisible(source);
+  m_showButton->setVisible(source && !m_picksAnyMaterial);
   m_browseButton->setVisible(source && m_showBrowseButton);
   updateShowButton();
   if (m_view->hiddenSourceCategories() != hiddenBefore)

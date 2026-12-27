@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 namespace tb::render
@@ -205,6 +206,17 @@ void EntityModelRenderer::setShowHiddenEntities(const bool showHiddenEntities)
   m_showHiddenEntities = showHiddenEntities;
 }
 
+void EntityModelRenderer::setHideModel(
+  std::function<bool(const mdl::EntityNode&)> hideModel)
+{
+  m_hideModel = std::move(hideModel);
+}
+
+bool EntityModelRenderer::hidesModel(const mdl::EntityNode& entityNode) const
+{
+  return m_hideModel && m_hideModel(entityNode);
+}
+
 void EntityModelRenderer::renderOpaque(RenderBatch& renderBatch)
 {
   renderBatch.add(&m_opaquePass);
@@ -256,7 +268,7 @@ void EntityModelRenderer::renderPass(RenderContext& renderContext, const bool tr
 
   const auto renderEntity =
     [&](const mdl::EntityNode& entityNode, gl::MaterialRenderer& renderer) {
-      if (!visible(entityNode))
+      if (!visible(entityNode) || (renderContext.render3D() && hidesModel(entityNode)))
       {
         return;
       }

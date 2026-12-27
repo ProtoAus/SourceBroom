@@ -310,6 +310,14 @@ void MaterialBrowserView::setHideUnavailable(const bool hideUnavailable)
   }
 }
 
+void MaterialBrowserView::setMaterialFilter(
+  std::function<bool(const gl::Material&)> filter)
+{
+  m_materialFilter = std::move(filter);
+  ++m_contextGeneration;
+  reloadMaterials();
+}
+
 std::optional<mdl::SourceMaterialCategory> MaterialBrowserView::hidingCategory(
   const std::string_view materialName) const
 {
@@ -630,6 +638,11 @@ std::vector<const gl::Material*> MaterialBrowserView::filterMaterials(
                      material->textureResource().state()));
       });
     }
+  }
+  if (m_materialFilter)
+  {
+    std::erase_if(
+      materials, [&](const auto* material) { return !m_materialFilter(*material); });
   }
   const auto terms = kdl::str_split(m_filterText, m_matchAllTerms ? " \t\r\n" : " ");
   std::erase_if(materials, [&](const auto* material) {

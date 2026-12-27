@@ -267,8 +267,12 @@ public: // reparenting objects
   virtual std::optional<SourcePropGroundPlacement> querySourcePropGround(
     const vm::bbox3d& bounds) const;
   virtual vm::vec3d computePointEntityPosition(const vm::bbox3d& bounds) const = 0;
+  // The point on the surface under the mouse, for entities that print a decal there.
+  virtual std::optional<vm::vec3d> computeSourceDecalOrigin() const;
 
   void createPointEntity(const mdl::EntityDefinition& definition);
+  /** Asks for an image if the user has just placed an overlay that has none. */
+  void chooseNewOverlayMaterial();
   void createBrushEntity(const mdl::EntityDefinition& definition);
   bool canCreateBrushEntity();
 

@@ -24,8 +24,10 @@
 #include <QDebug>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 #include <QShortcut>
 #include <QString>
+#include <QTimer>
 #include <QtGlobal>
 
 #include "base/Logger.h"
@@ -59,10 +61,12 @@
 #include "mdl/Map_Layers.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/Map_SourceOverlays.h"
 #include "mdl/Map_World.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/PatchNode.h"
 #include "mdl/PointTrace.h"
+#include "mdl/SourceDecal.h"
 #include "mdl/Transaction.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/VmfScene.h"
@@ -726,8 +730,54 @@ void MapViewBase::createPointEntity(const mdl::EntityDefinition& definition)
   contract_pre(definition.pointEntityDefinition);
 
   auto& map = m_document.map();
-  const auto delta = computePointEntityPosition(definition.pointEntityDefinition->bounds);
-  mdl::createPointEntity(map, definition, delta);
+  const auto decalOrigin = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF
+                               && mdl::isPlacedOnSourceSurface(definition)
+                             ? computeSourceDecalOrigin()
+                             : std::nullopt;
+  const auto delta =
+    decalOrigin ? *decalOrigin
+                : computePointEntityPosition(definition.pointEntityDefinition->bounds);
+  if (mdl::createPointEntity(map, definition, delta))
+  {
+    chooseNewOverlayMaterial();
+  }
+}
+
+void MapViewBase::chooseNewOverlayMaterial()
+{
+  // Not from within a drop or a menu, the dialog runs its own event loop.
+  QTimer::singleShot(0, this, [this] {
+    auto& map = m_document.map();
+    const auto newOverlay = [&]() -> const mdl::EntityNode* {
+      const auto& entities = map.selection().entities;
+      if (entities.size() != 1 || !map.vmfScene() || !entities.front()->sourceOverlay())
+      {
+        return nullptr;
+      }
+      const auto* material = entities.front()->entity().property("material");
+      return !material || material->empty() ? entities.front() : nullptr;
+    };
+
+    auto* mapWindow = dynamic_cast<MapWindow*>(window());
+    const auto* overlay = newOverlay();
+    if (!mapWindow || !overlay)
+    {
+      return;
+    }
+    const auto self = QPointer{this};
+    const auto generation = m_document.mapGeneration();
+    const auto name = mapWindow->chooseEntityMaterial("", true);
+    if (
+      name && self && generation == m_document.mapGeneration() && newOverlay() == overlay)
+    {
+      mdl::setSourceOverlayMaterial(map, "material", *name);
+    }
+  });
+}
+
+std::optional<vm::vec3d> MapViewBase::computeSourceDecalOrigin() const
+{
+  return std::nullopt;
 }
 
 void MapViewBase::createBrushEntity(const mdl::EntityDefinition& definition)
@@ -1526,6 +1576,7 @@ void MapViewBase::dropEvent(QDropEvent* dropEvent)
     static_cast<float>(dropEvent->position().y()),
     dropEvent->mimeData()->text().toStdString());
   dropEvent->acceptProposedAction();
+  chooseNewOverlayMaterial();
 }
 
 QMenu* MapViewBase::makeEntityGroupsMenu(const mdl::EntityDefinitionType type)

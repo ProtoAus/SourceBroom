@@ -154,7 +154,9 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/KeyboardShortcutUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SignalDelayer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SliderWithLabel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/EntityMaterialDialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartChoiceEditor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartMaterialEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartColorEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartDefaultPropertyEditor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SmartFlagsEditor.cpp
@@ -369,7 +371,9 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/KeyboardShortcutUtils.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SignalDelayer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SliderWithLabel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EntityMaterialDialog.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartChoiceEditor.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartMaterialEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartColorEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartDefaultPropertyEditor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SmartFlagsEditor.h

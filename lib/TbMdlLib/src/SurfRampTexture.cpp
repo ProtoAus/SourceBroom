@@ -545,7 +545,7 @@ bool canPinstripeSelectedFaces(const Map& map)
   return map.vmfScene() && !map.isReadOnlyVmfPreview()
          && map.isCurrentDocumentStateObservable()
          && !map.commandProcessor().isTransactionActive() && map.selection().nodes.empty()
-         && count >= 2 && count <= 2 * SurfRampOptions::hardMaxBrushes;
+         && count >= 2 && count <= 2 * SurfRampOptions::maxBrushes;
 }
 
 Result<void> pinstripeSelectedFaces(Map& map, const std::string& material)
@@ -579,7 +579,7 @@ Result<void> pinstripeSelectedFaces(Map& map, const std::string& material)
   }
   auto projections = std::map<const BrushFace*, Projection>{};
   if (
-    panels.size() > SurfRampOptions::hardMaxBrushes || !followStrip(panels, projections)
+    panels.size() > SurfRampOptions::maxBrushes || !followStrip(panels, projections)
     || projections.size() + 1 != selection.size())
   {
     return Error{

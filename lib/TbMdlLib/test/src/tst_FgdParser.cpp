@@ -51,6 +51,36 @@
 namespace tb::mdl
 {
 
+TEST_CASE("FgdParser reads angle and material types")
+{
+  const auto source = R"(
+    @SolidClass = trigger_setspeed
+    [
+      HorizontalSpeedAngle(angle) : "Direction" : "0 90 0" : "Push direction"
+      pushdir(Angle) : "Push"
+      texture(decal) : "Decal" : "decals/sitea" : "Picture"
+      overlay(material) : "Material"
+      glow(sprite) : "Sprite"
+    ]
+  )";
+  auto parser = FgdParser{source, RgbaF{}};
+  auto status = TestParserStatus{};
+  const auto definitions = parser.parseDefinitions(status) | kdl::value();
+  REQUIRE(definitions.size() == 1);
+  CHECK(status.countStatus(LogLevel::Error) == 0);
+
+  using namespace PropertyValueTypes;
+  CHECK(
+    definitions.front().propertyDefinitions
+    == std::vector<PropertyDefinition>{
+      {"HorizontalSpeedAngle", Angles{"0 90 0"}, "Direction", "Push direction"},
+      {"pushdir", Angles{}, "Push", ""},
+      {"texture", Material{"decals/sitea", true}, "Decal", "Picture"},
+      {"overlay", Material{{}, false}, "Material", ""},
+      {"glow", Unknown{}, "Sprite", ""},
+    });
+}
+
 TEST_CASE("FgdParser keeps properties named like flags and nested helper arguments")
 {
   // Neither shape is in an installed FGD; both used to stop the whole file loading.

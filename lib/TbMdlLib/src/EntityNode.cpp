@@ -38,11 +38,44 @@
 #include "vm/util.h"
 #include "vm/vec.h"
 
+#include <cmath>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace tb::mdl
 {
+
+namespace
+{
+std::optional<double> pickOverlay(const vm::ray3d& ray, const SourceOverlay& overlay)
+{
+  if (std::abs(vm::dot(ray.direction, overlay.normal)) < 0.01)
+  {
+    // Seen from the side, as in most 2D views, only the edge is left to click on.
+    return vm::intersect_ray_bbox(ray, overlay.bounds());
+  }
+  // The image lies on a surface that must not be hit first.
+  auto positions = overlay.positions();
+  for (auto& position : positions)
+  {
+    position = position + overlay.normal;
+  }
+  const auto& [a, b, c, d] = positions;
+  for (const auto& [p, q, r] :
+       {std::tuple{a, b, c},
+        std::tuple{a, c, b},
+        std::tuple{a, c, d},
+        std::tuple{a, d, c}})
+  {
+    if (const auto distance = vm::intersect_ray_triangle(ray, p, q, r))
+    {
+      return distance;
+    }
+  }
+  return std::nullopt;
+}
+} // namespace
 
 const HitType::Type EntityNode::EntityHitType = HitType::freeType();
 const vm::bbox3d EntityNode::DefaultBounds = vm::bbox3d{8.0};
@@ -62,6 +95,12 @@ void EntityNode::setModel(const EntityModel* model)
 {
   m_entity.setModel(model);
   nodePhysicalBoundsDidChange();
+}
+
+const SourceOverlay* EntityNode::sourceOverlay() const
+{
+  validateBounds();
+  return m_cachedBounds->overlay ? &*m_cachedBounds->overlay : nullptr;
 }
 
 const vm::bbox3d& EntityNode::doGetLogicalBounds() const
@@ -159,6 +198,16 @@ void EntityNode::doPick(
 {
   if (!hasChildren() && editorContext.visible(*this))
   {
+    if (const auto* overlay = sourceOverlay())
+    {
+      if (const auto distance = pickOverlay(ray, *overlay))
+      {
+        const auto hitPoint = vm::point_at_distance(ray, *distance);
+        pickResult.addHit(Hit{EntityHitType, *distance, hitPoint, this});
+      }
+      return;
+    }
+
     const auto& myBounds = logicalBounds();
     if (!myBounds.contains(ray.origin))
     {
@@ -305,7 +354,13 @@ void EntityNode::validateBounds() const
       pointEntityDefinition ? pointEntityDefinition->bounds : DefaultBounds;
 
     m_cachedBounds->logicalBounds = definitionBounds.translate(m_entity.origin());
-    if (hasModel)
+    m_cachedBounds->overlay = readSourceOverlay(m_entity);
+    if (m_cachedBounds->overlay)
+    {
+      m_cachedBounds->logicalBounds = m_cachedBounds->overlay->bounds();
+      m_cachedBounds->physicalBounds = m_cachedBounds->logicalBounds;
+    }
+    else if (hasModel)
     {
       m_cachedBounds->physicalBounds =
         vm::merge(m_cachedBounds->logicalBounds, m_cachedBounds->modelBounds);

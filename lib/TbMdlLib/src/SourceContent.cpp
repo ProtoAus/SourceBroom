@@ -22,6 +22,7 @@
 #include "fs/FileSystem.h"
 
 #include "kd/string_format.h"
+#include "kd/string_utils.h"
 
 #include <algorithm>
 #include <array>
@@ -630,6 +631,15 @@ Result<SourceMaterialInfo> parseMaterial(
                                : img::ImageAlphaDomain::Opaque};
       result.noCull = flag("$nocull");
       result.additive = flag("$additive");
+      result.decalModulate = shader.key == "decalmodulate";
+      if (const auto* scale = child(shader.children, "$decalscale"))
+      {
+        const auto value = kdl::str_to_float(scale->value);
+        if (value && std::isfinite(*value) && *value > 0.0f)
+        {
+          result.decalScale = *value;
+        }
+      }
       if (const auto* origin = child(shader.children, "$spriteorigin"))
       {
         result.spriteOrigin = parseSpriteOrigin(origin->value);

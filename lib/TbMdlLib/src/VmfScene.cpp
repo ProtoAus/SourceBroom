@@ -17,6 +17,7 @@
 #include "mdl/NodeContents.h"
 #include "mdl/SourceDisplacement.h"
 #include "mdl/SourceEditorMetadata.h"
+#include "mdl/SourceOverlay.h"
 
 #include "kd/set_temp.h"
 
@@ -267,31 +268,31 @@ Entity entity(const VmfDocument& d, VmfEntryId id)
 {
   auto props = std::vector<EntityProperty>{};
   auto seen = std::set<std::string_view>{};
-  for (const auto child : d.entries()[id].children)
+  for (const auto child : d.entry(id).children)
   {
-    if (!d.entries()[child].isBlock() && key(d, child) != "id")
+    if (!d.entry(child).isBlock() && key(d, child) != "id")
     {
       const auto name = key(d, child);
       // Repeated native properties stay authoritative in the document. The scene
       // shows the first occurrence and serialization refuses ambiguous edits.
       if (seen.insert(name).second)
       {
-        props.emplace_back(std::string{name}, text(d, *d.entries()[child].value));
+        props.emplace_back(std::string{name}, text(d, *d.entry(child).value));
       }
     }
   }
   auto result = Entity{std::move(props)};
   auto connections = std::vector<SourceEntityConnection>{};
-  for (const auto child : d.entries()[id].children)
+  for (const auto child : d.entry(id).children)
   {
-    if (d.entries()[child].isBlock() && key(d, child) == "connections")
+    if (d.entry(child).isBlock() && key(d, child) == "connections")
     {
-      for (const auto row : d.entries()[child].children)
+      for (const auto row : d.entry(child).children)
       {
-        if (!d.entries()[row].isBlock())
+        if (!d.entry(row).isBlock())
         {
           connections.push_back(
-            {std::string{key(d, row)}, text(d, *d.entries()[row].value), row});
+            {std::string{key(d, row)}, text(d, *d.entry(row).value), row});
         }
       }
     }
@@ -304,6 +305,13 @@ bool unsafeClass(const std::string_view name)
   return name == "info_overlay" || name == "info_overlay_transition"
          || name == "func_instance" || name == "func_instance_parms";
 }
+// An overlay lists the sides that it lies on. Its position doesn't depend on them, and
+// compilers skip sides that are gone, so brushes can change under an overlay that we can
+// read. No new side ever gets an ID from such a list.
+bool unsafeEntity(const Entity& entity)
+{
+  return unsafeClass(entity.classname()) && !readSourceOverlay(entity);
+}
 bool referencesGeometry(const VmfDocument& d, VmfEntryId id)
 {
   if (key(d, id) == "entity")
@@ -314,7 +322,12 @@ bool referencesGeometry(const VmfDocument& d, VmfEntryId id)
       const auto name = text(d, *d.entry(*classname).value);
       if (unsafeClass(name))
       {
-        return true;
+        auto keys = std::set<std::string_view>{};
+        const auto repeated =
+          std::ranges::any_of(d.entry(id).children, [&](const auto child) {
+            return !d.entry(child).isBlock() && !keys.insert(key(d, child)).second;
+          });
+        return repeated || unsafeEntity(entity(d, id));
       }
     }
   }
@@ -1726,10 +1739,11 @@ std::string freshEntityPrefix(const Entity& entity, const std::string& id)
 {
   if (
     !entity.hasProperty("classname") || entity.classname().empty()
-    || unsafeClass(entity.classname()))
+    || unsafeEntity(entity))
   {
     refuse(
-      0, "new native entities require a supported non-instance/non-overlay classname");
+      0,
+      "new native entities require a supported classname, and overlays a complete basis");
   }
   auto result = "entity\n{\n\"id\" " + quote(id) + "\n";
   auto names = std::set<std::string>{};
@@ -2493,19 +2507,40 @@ VmfScene::VmfScene(VmfDocument document, std::stop_token stopToken)
     {
       continue;
     }
-    auto& next = key(m_document, id) == "side" ? m_nextSideId : m_nextObjectId;
+    const auto reserve = [&](const std::string& nativeId, std::string& next) {
+      const auto used = normalizedId(nativeId);
+      if (
+        !used.empty()
+        && (used.size() > next.size() || (used.size() == next.size() && used >= next)))
+      {
+        next = incrementId(used);
+      }
+    };
     for (const auto child : m_document.entries()[id].children)
     {
       const auto& entry = m_document.entries()[child];
       if (entry.value && key(m_document, child) == "id")
       {
-        const auto used = normalizedId(text(m_document, *entry.value));
-        if (
-          !used.empty()
-          && (used.size() > next.size() || (used.size() == next.size() && used >= next)))
-        {
-          next = incrementId(used);
-        }
+        reserve(
+          text(m_document, *entry.value),
+          key(m_document, id) == "side" ? m_nextSideId : m_nextObjectId);
+      }
+    }
+    // An overlay can list sides that are gone. It must not jump onto a new brush.
+    const auto isOverlay =
+      key(m_document, id) == "entity"
+      && std::ranges::any_of(m_document.entries()[id].children, [&](const auto child) {
+           const auto& entry = m_document.entries()[child];
+           return entry.value && key(m_document, child) == "classname"
+                  && text(m_document, *entry.value) == SourceOverlayClassname;
+         });
+    if (
+      const auto overlay =
+        isOverlay ? readSourceOverlay(entity(m_document, id)) : std::nullopt)
+    {
+      for (const auto& side : overlay->sides)
+      {
+        reserve(side, m_nextSideId);
       }
     }
   }
@@ -2942,7 +2977,7 @@ NativeVisgroupContext VmfScene::visgroupContext(
         }
         if (
           const auto* entity = dynamic_cast<const EntityNode*>(&owner);
-          entity && unsafeClass(entity->entity().classname()))
+          entity && unsafeEntity(entity->entity()))
         {
           refuse(0, "instance/overlay native owning component");
         }
@@ -3095,7 +3130,7 @@ NativeVisgroupContext VmfScene::visgroupContext(
         }
         if (
           const auto* entity = dynamic_cast<const EntityNode*>(&node);
-          entity && unsafeClass(entity->entity().classname()))
+          entity && unsafeEntity(entity->entity()))
         {
           refuse(0, "instance/overlay native metadata component");
         }
@@ -3544,6 +3579,25 @@ std::string VmfScene::nativeId(const Node& node) const
     refuse(0, "missing native ID");
   }
   return value(m_document, *source, "id");
+}
+std::string VmfScene::nativeSideId(const BrushFace& face) const
+{
+  const auto binding = face.lineNumber();
+  if (const auto it = m_generated.find(binding); it != m_generated.end())
+  {
+    return it->second.nativeId;
+  }
+  if (!binding || binding > m_document.entries().size())
+  {
+    return {};
+  }
+  const auto& side = m_document.entries()[binding - 1];
+  const auto id = std::ranges::find_if(side.children, [&](const auto child) {
+    return m_document.entries()[child].value && key(m_document, child) == "id";
+  });
+  return key(m_document, binding - 1) == "side" && id != side.children.end()
+           ? normalizedId(text(m_document, *m_document.entries()[*id].value))
+           : std::string{};
 }
 std::optional<VmfEntryId> VmfScene::registeredBrushFaceEntry(
   const BrushNode& node, const size_t faceIndex) const
@@ -5492,7 +5546,7 @@ void VmfScene::validateClipOwner(
       (record != m_generated.end() && record->second.kind != GeneratedKind::Entity)
       || (source && (key(m_document, *source) != "entity" || opaque(m_document, *source, nullptr, &polygonBlocks)
                      || m_unsupportedGroupObjects.contains(*source + 1)))
-      || unsafeClass(entity->entity().classname())
+      || unsafeEntity(entity->entity())
       || (operation && entity->visibilityState() != VisibilityState::Inherited))
     {
       refuse(0, "unsupported native clip entity owner");
@@ -6732,10 +6786,13 @@ void VmfScene::nodeEdits(
       refuse(id, "object type changed");
     }
     if (
-      eb->entity().classname() != ea->entity().classname()
-      && unsafeClass(ea->entity().classname()))
+      eb->entity().classname() != ea->entity().classname() && unsafeEntity(ea->entity()))
     {
       refuse(id, "creating overlay/instance semantics is unsupported");
+    }
+    if (unsafeEntity(ea->entity()) && !unsafeEntity(eb->entity()))
+    {
+      refuse(id, "an overlay needs its basis, corners, texture range and side list");
     }
     const auto& bp = eb->entity().properties();
     const auto& ap = ea->entity().properties();

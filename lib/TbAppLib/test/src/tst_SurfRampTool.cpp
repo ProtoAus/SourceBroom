@@ -11,6 +11,7 @@
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
+#include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/SourceDisplacementFixture.h"
 #include "mdl/SurfRampTexture.h"
@@ -76,7 +77,7 @@ TEST_CASE("SurfRampTool preview native build reopen and one-step undo")
   auto tool = SurfRampTool{document};
   REQUIRE(tool.canStart());
   REQUIRE(tool.activate());
-  REQUIRE(tool.setPlan({{512, 45, 15, 22.5}}, {}, tool.material()));
+  REQUIRE(tool.setPlan({{{512, 1, 2, 1}}, {}, tool.plan().material}));
   REQUIRE(tool.canBuild());
   const auto count = tool.brushCount();
   CHECK(count > 1);
@@ -105,7 +106,7 @@ TEST_CASE("SurfRampTool preview native build reopen and one-step undo")
 
 TEST_CASE("SurfRampTool pinstripes an existing strip in one reversible native edit")
 {
-  const auto bank = GENERATE(0.0, 12.0);
+  const auto bank = GENERATE(0, 1);
   auto source = mdl::test::displacementCreationFixture();
   const auto material = std::string{"dev/dev_measurewall01a"};
   source.replace(source.rfind(material), material.size(), "dev/top");
@@ -119,7 +120,7 @@ TEST_CASE("SurfRampTool pinstripes an existing strip in one reversible native ed
   selectEnd(map);
   auto tool = SurfRampTool{f.document};
   REQUIRE(tool.activate());
-  REQUIRE(tool.setPlan({{512, 45, 0, bank}}, {}, "dev/ignored"));
+  REQUIRE(tool.setPlan({{{512, 1, 0, bank}}, {}, "dev/ignored"}));
   REQUIRE(tool.build());
   tool.deactivate();
   const auto built = bytes(map);
@@ -228,10 +229,11 @@ TEST_CASE("SurfRampTool can override all exposed materials without painting hidd
   REQUIRE(tool.activate());
   const auto options =
     mdl::SurfRampOptions{.keepProfileMaterials = false, .pinstripe = true};
-  REQUIRE(tool.setPlan({{128}, {128}}, options, "dev/racing"));
-  CHECK(tool.brushCount() == 1);
+  REQUIRE(tool.setPlan({{{128}, {128}}, options, "dev/racing"}));
+  CHECK(tool.brushCount() == 2); // The preview shows the last piece on its own.
   REQUIRE(tool.build());
   tool.deactivate();
+  CHECK(map.worldNode().defaultLayer()->children().size() == 2);
   const auto& brush =
     static_cast<mdl::BrushNode*>(map.worldNode().defaultLayer()->children().back())
       ->brush();
@@ -260,16 +262,17 @@ TEST_CASE("SurfRampTool refusal and closing never publish preview geometry")
     CHECK(bytes(map) == original);
     CHECK_FALSE(map.commandProcessor().isTransactionActive());
   }
-  SECTION("late invalid section is all or nothing")
+  SECTION("late invalid piece is all or nothing")
   {
-    CHECK_FALSE(tool.setPlan({{256, 0, 0, 0}, {-1, 0, 0, 0}}, {}, tool.material()));
+    CHECK_FALSE(tool.setPlan({{{256}, {-1}}, {}, tool.plan().material}));
     CHECK(tool.brushCount() == 0);
     CHECK_FALSE(tool.build());
     CHECK(bytes(map) == original);
   }
   SECTION("curve into the original source solid refuses")
   {
-    CHECK_FALSE(tool.setPlan({{512, 360, 0, 0}}, {}, tool.material()));
+    CHECK_FALSE(tool.setPlan({{{256, 2}, {256, 2}, {256, 2}, {256, 2}}, {}, "dev/a"}));
+    CHECK_FALSE(tool.error().empty());
     CHECK_FALSE(tool.build());
     CHECK(bytes(map) == original);
   }
@@ -288,7 +291,7 @@ TEST_CASE("SurfRampTool refusal and closing never publish preview geometry")
 
 TEST_CASE("SurfRampTool triangular surf profile and nodraw cap keep riding material")
 {
-  const auto snap = GENERATE(false, true);
+  const auto bank = GENERATE(0, 2);
   const auto planes = std::array<std::string, 5>{
     "(0 0 0) (0 64 0) (0 0 64)",
     "(64 0 0) (64 0 64) (64 64 0)",
@@ -312,11 +315,8 @@ TEST_CASE("SurfRampTool triangular surf profile and nodraw cap keep riding mater
   const auto original = bytes(map);
   auto tool = SurfRampTool{f.document};
   REQUIRE(tool.activate());
-  CHECK(tool.material() == "dev/surf_test");
-  auto options = mdl::SurfRampOptions{};
-  options.snapToIntegers = snap;
-  const auto ok =
-    tool.setPlan({{512, 90, 0, snap ? 0.0 : 30.0}}, options, tool.material());
+  CHECK(tool.plan().material == "dev/surf_test");
+  const auto ok = tool.setPlan({{{512, 2, 0, bank}}, {}, tool.plan().material});
   INFO(tool.error());
   REQUIRE(ok);
   REQUIRE(tool.build());
@@ -470,5 +470,138 @@ TEST_CASE("SurfRampTool defers own rollback beneath a foreign observer child")
   }
   CHECK_FALSE(map.commandProcessor().isTransactionActive());
   CHECK(bytes(map) == original);
+}
+
+TEST_CASE("SurfRampTool goes on where it was left")
+{
+  auto f = RampFixture{};
+  auto& map = f.document.map();
+  auto tool = SurfRampTool{f.document};
+  CHECK_FALSE(tool.canStart());
+  CHECK_FALSE(tool.activate());
+  selectEnd(map);
+  REQUIRE(tool.activate());
+  CHECK_FALSE(tool.resumed());
+  const auto initial = tool.plan();
+  CHECK(initial.pieces == std::vector<mdl::SurfRampPiece>{{}});
+  const auto original = bytes(map);
+
+  SECTION("not if nothing was changed")
+  {
+    tool.deactivate();
+    mdl::deselectAll(map);
+    CHECK_FALSE(tool.canStart());
+  }
+
+  SECTION("after an accident")
+  {
+    const auto plan = SurfRampTool::Plan{
+      {{512, 1, 1, 0}, {256, 0, 1, 1}}, {.pinstripe = true}, "dev/other"};
+    REQUIRE(tool.setPlan(plan));
+    const auto count = tool.brushCount();
+
+    SECTION("closed, with the same end selected")
+    {
+      tool.deactivate();
+      REQUIRE(tool.activate());
+      CHECK(tool.resumed());
+      CHECK(tool.plan() == plan);
+      CHECK(tool.brushCount() == count);
+    }
+
+    SECTION("closed, with nothing selected")
+    {
+      tool.deactivate();
+      mdl::deselectAll(map);
+      REQUIRE(tool.canStart());
+      REQUIRE(tool.activate());
+      CHECK(tool.plan() == plan);
+      REQUIRE(map.selection().brushFaces.size() == 1);
+      CHECK(map.selection().brushFaces.front().face().normal() == vm::vec3d{1, 0, 0});
+      CHECK(tool.canBuild());
+    }
+
+    SECTION("interrupted by a change of the map")
+    {
+      mdl::deselectAll(map);
+      CHECK_FALSE(tool.canBuild());
+      CHECK(tool.plan() == plan);
+      REQUIRE(tool.resume());
+      CHECK(tool.canBuild());
+      CHECK(tool.plan() == plan);
+      CHECK(tool.brushCount() == count);
+    }
+
+    SECTION("built and undone")
+    {
+      REQUIRE(tool.build());
+      tool.deactivate();
+      mdl::deselectAll(map);
+      CHECK_FALSE(tool.canStart()); // It is finished.
+      map.undoCommand();
+      map.undoCommand();
+      CHECK(bytes(map) == original);
+      selectEnd(map);
+      REQUIRE(tool.activate());
+      CHECK(tool.plan() == plan);
+      CHECK(tool.brushCount() == count);
+    }
+
+    SECTION("but another end starts a new ramp")
+    {
+      tool.deactivate();
+      auto& node = seed(map);
+      mdl::deselectAll(map);
+      mdl::selectBrushFaces(
+        map, {mdl::BrushFaceHandle{node, *node.brush().findFace(vm::vec3d{0, 1, 0})}});
+      REQUIRE(tool.activate());
+      CHECK_FALSE(tool.resumed());
+      CHECK(tool.plan().pieces == initial.pieces);
+      tool.deactivate();
+
+      selectEnd(map);
+      REQUIRE(tool.activate());
+      CHECK(tool.plan() == plan);
+    }
+
+    SECTION("unless the user starts over")
+    {
+      REQUIRE(tool.startOver());
+      CHECK(tool.plan() == initial);
+      tool.deactivate();
+      mdl::deselectAll(map);
+      CHECK_FALSE(tool.canStart());
+    }
+
+    SECTION("unless the ramp is gone")
+    {
+      tool.deactivate();
+      mdl::deselectAll(map);
+      mdl::selectNodes(map, {&seed(map)});
+      mdl::removeSelectedNodes(map);
+      CHECK_FALSE(tool.activate());
+      CHECK_FALSE(tool.canStart());
+      map.undoCommand();
+    }
+  }
+  if (tool.active())
+  {
+    tool.deactivate();
+  }
+  CHECK(bytes(map) == original);
+}
+
+TEST_CASE("SurfRampTool explains end faces that point up")
+{
+  auto f = RampFixture{};
+  auto& map = f.document.map();
+  auto& node = seed(map);
+  mdl::selectBrushFaces(
+    map, {mdl::BrushFaceHandle{node, *node.brush().findFace(vm::vec3d{0, 0, 1})}});
+  auto tool = SurfRampTool{f.document};
+  REQUIRE(tool.activate());
+  CHECK_FALSE(tool.canBuild());
+  CHECK(tool.error().find("points up or down") != std::string::npos);
+  tool.deactivate();
 }
 } // namespace tb::ui

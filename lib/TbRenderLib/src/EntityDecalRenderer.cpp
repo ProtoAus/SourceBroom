@@ -28,8 +28,12 @@
 #include "mdl/EditorContext.h"
 #include "mdl/EntityNode.h"
 #include "mdl/Map.h"
+#include "mdl/MapFormat.h"
 #include "mdl/ModelUtils.h"
+#include "mdl/SourceDecal.h"
+#include "mdl/SourceOverlay.h"
 #include "mdl/UvCoordSystem.h"
+#include "mdl/VmfScene.h"
 #include "mdl/WorldNode.h"
 #include "render/BrushRendererArrays.h"
 #include "render/RenderContext.h"
@@ -42,9 +46,12 @@
 #include "vm/intersection.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <ranges>
 #include <unordered_set>
+#include <variant>
 
 namespace tb::render
 {
@@ -54,6 +61,14 @@ namespace
 std::optional<mdl::DecalSpecification> getDecalSpecification(
   const mdl::EntityNode& entityNode)
 {
+  if (entityNode.sourceOverlay())
+  {
+    // Not every game's definitions say that overlays show an image.
+    const auto* materialName = entityNode.entity().property("material");
+    return materialName && !materialName->empty()
+             ? std::optional{mdl::DecalSpecification{*materialName}}
+             : std::nullopt;
+  }
   return entityNode.entity().decalSpecification() | kdl::transform([](auto decalSpec) {
            return !decalSpec.materialName.empty()
                     ? std::make_optional(std::move(decalSpec))
@@ -150,6 +165,82 @@ std::vector<Vertex> createDecalBrushFace(
          | kdl::ranges::to<std::vector>();
 }
 
+/**
+ * The world size of a decal in a Source map, or nullopt while its texture is not loaded.
+ */
+std::optional<vm::vec2d> sourceDecalSize(const gl::Material* material)
+{
+  const auto* texture = gl::getTexture(material);
+  if (!texture)
+  {
+    return std::nullopt;
+  }
+  const auto* defaults =
+    std::get_if<gl::SourceEmbeddedDefaults>(&texture->embeddedDefaults());
+  return vm::vec2d{texture->sizef()} * double(defaults ? defaults->decalScale : 1.0f);
+}
+
+std::vector<Vertex> createSourceDecalBrushFace(
+  const vm::vec3d& origin,
+  const vm::vec2d& size,
+  const mdl::BrushNode& brushNode,
+  const mdl::BrushFace& face)
+{
+  // A little off the surface to avoid z-fighting.
+  const auto& normal = face.boundary().normal;
+  const auto offset = normal * 0.25;
+  return mdl::sourceDecalPolygon(brushNode.brush(), face, origin, size)
+         | std::views::transform([&](const auto& v) {
+             return Vertex{
+               vm::vec3f{v.position + offset},
+               vm::vec3f{normal},
+               v.uv,
+               vm::vec4f{0, 16, 0, 0}};
+           })
+         | kdl::ranges::to<std::vector>();
+}
+
+/**
+ * Compilers put an overlay on the sides it lists, however far away they are. This covers
+ * nearly every overlay in Valve's own maps.
+ */
+vm::bbox3d sourceOverlayReach(const mdl::SourceOverlay& overlay)
+{
+  constexpr auto Reach = 128.0;
+  const auto bounds = overlay.bounds();
+  return vm::merge(
+    bounds.translate(overlay.normal * Reach), bounds.translate(overlay.normal * -Reach));
+}
+
+/** Overlays with a higher order are drawn on top of others. */
+double sourceOverlayOffset(const mdl::EntityNode& entityNode)
+{
+  const auto* order = entityNode.entity().property("RenderOrder");
+  order = order ? order : entityNode.entity().property("renderorder");
+  return 0.25 + 0.05 * std::clamp(order ? std::atoi(order->c_str()) : 0, 0, 3);
+}
+
+std::vector<std::vector<Vertex>> createSourceOverlayBrushFace(
+  const mdl::SourceOverlay& overlay,
+  const double offset,
+  const mdl::BrushNode& brushNode,
+  const mdl::BrushFace& face)
+{
+  const auto& normal = face.boundary().normal;
+  return mdl::sourceOverlayPolygons(overlay, brushNode.brush(), face)
+         | std::views::transform([&](const auto& polygon) {
+             return polygon | std::views::transform([&](const auto& v) {
+                      return Vertex{
+                        vm::vec3f{v.position + normal * offset},
+                        vm::vec3f{normal},
+                        v.uv,
+                        vm::vec4f{0, 16, 0, 0}};
+                    })
+                    | kdl::ranges::to<std::vector>();
+           })
+         | kdl::ranges::to<std::vector>();
+}
+
 } // namespace
 
 EntityDecalRenderer::EntityDecalRenderer(mdl::Map& map)
@@ -186,6 +277,7 @@ void EntityDecalRenderer::clear()
   m_vertexArray = std::make_shared<BrushVertexArray>();
   m_faces = std::make_shared<MaterialToBrushIndicesMap>();
   m_faceRenderer = FaceRenderer{m_vertexArray, m_faces, m_faceColor};
+  m_faceRenderer.setDecals(true);
 }
 
 void EntityDecalRenderer::updateNode(mdl::Node& node)
@@ -262,8 +354,8 @@ void EntityDecalRenderer::updateBrush(const mdl::BrushNode& brushNode)
 
     // if the brush is not visible, then it doesn't (currently) intersect
     const auto& editorContext = m_map.editorContext();
-    const auto intersects =
-      editorContext.visible(brushNode) && brushNode.intersects(*ent);
+    const auto intersects = editorContext.visible(brushNode)
+                            && brushNode.physicalBounds().intersects(data.bounds);
     const auto tracked = kdl::ranges::contains(data.brushes, &brushNode);
 
     // if this brush is tracked by this entity or intersects, we'll need to
@@ -343,9 +435,28 @@ void EntityDecalRenderer::validateDecalData(
   const auto& editorContext = m_map.editorContext();
   const auto& worldNode = m_map.worldNode();
 
+  data.material = m_map.materialManager().material(spec->materialName);
+  if (data.material)
+  {
+    // Textures load on demand and nothing else asks for this one. The renderer is
+    // invalidated once it is there.
+    data.material->requestLoading();
+  }
+
+  // Source places decals by the entity's origin, other games by its bounding box.
+  const auto source = worldNode.mapFormat() == mdl::MapFormat::SourceVMF;
+  const auto origin = entityNode.entity().origin();
+  const auto sourceSize = source ? sourceDecalSize(data.material) : std::nullopt;
+
   // collect all the brush nodes that touch the entity's bbox
   const auto entityBounds = entityNode.physicalBounds();
-  const auto intersectors = worldNode.nodeTree().find_intersectors(entityBounds);
+  const auto* vmfScene = m_map.vmfScene();
+  const auto* overlay = vmfScene ? entityNode.sourceOverlay() : nullptr;
+  data.bounds = overlay ? sourceOverlayReach(*overlay)
+                : source
+                  ? mdl::sourceDecalBounds(origin, sourceSize.value_or(vm::vec2d{0, 0}))
+                  : entityBounds;
+  const auto intersectors = worldNode.nodeTree().find_intersectors(data.bounds);
 
   // track them in the entity
   data.brushes.clear();
@@ -358,10 +469,9 @@ void EntityDecalRenderer::validateDecalData(
     }
   }
 
-  data.material = m_map.materialManager().material(spec->materialName);
-  if (!data.material)
+  if (!data.material || (source && !sourceSize))
   {
-    // no decal material was found, don't generate any geometry
+    // no decal material was found or it is still loading, don't generate any geometry
     data.validated = true;
     return;
   }
@@ -378,32 +488,50 @@ void EntityDecalRenderer::validateDecalData(
   // create geometry for the decal
   auto vertices = std::vector<Vertex>{};
   auto indices = std::vector<size_t>{};
+  const auto addPolygon = [&](const std::vector<Vertex>& polygon) {
+    if (!polygon.empty())
+    {
+      // add the geometry to be uploaded into the VBO
+      const auto vertexOffset = vertices.size();
+
+      vertices.insert(vertices.end(), polygon.begin(), polygon.end());
+      for (size_t i = 0; i < polygon.size() - 2; ++i)
+      {
+        indices.push_back(vertexOffset);
+        indices.push_back(vertexOffset + i + 1);
+        indices.push_back(vertexOffset + i + 2);
+      }
+    }
+  };
 
   for (const auto* brushNode : data.brushes)
   {
     for (const auto& face : brushNode->brush().faces())
     {
-      // see if this decal can be projected onto this face
-      const auto facePolygon = face.geometry()->vertexPositions();
-      if (vm::intersect_bbox_polygon(
-            shrunkBounds, facePolygon.begin(), facePolygon.end()))
+      if (overlay)
       {
-        contract_assert(data.material);
-        const auto decalPolygon =
-          createDecalBrushFace(entityNode, *brushNode, face, *data.material);
-        if (!decalPolygon.empty())
+        if (kdl::ranges::contains(overlay->sides, vmfScene->nativeSideId(face)))
         {
-          // add the geometry to be uploaded into the VBO
-          const auto vertexOffset = vertices.size();
-
-          vertices.insert(vertices.end(), decalPolygon.begin(), decalPolygon.end());
-          for (size_t i = 0; i < decalPolygon.size() - 2; ++i)
+          for (const auto& polygon : createSourceOverlayBrushFace(
+                 *overlay, sourceOverlayOffset(entityNode), *brushNode, face))
           {
-            indices.push_back(vertexOffset);
-            indices.push_back(vertexOffset + i + 1);
-            indices.push_back(vertexOffset + i + 2);
+            addPolygon(polygon);
           }
         }
+        continue;
+      }
+
+      // see if this decal can be projected onto this face
+      const auto facePolygon = face.geometry()->vertexPositions();
+      if (
+        source
+        || vm::intersect_bbox_polygon(
+          shrunkBounds, facePolygon.begin(), facePolygon.end()))
+      {
+        contract_assert(data.material);
+        addPolygon(
+          source ? createSourceDecalBrushFace(origin, *sourceSize, *brushNode, face)
+                 : createDecalBrushFace(entityNode, *brushNode, face, *data.material));
       }
     }
   }
@@ -440,16 +568,29 @@ void EntityDecalRenderer::validateDecalData(
   data.validated = true;
 }
 
+bool EntityDecalRenderer::validate()
+{
+  auto changed = false;
+  for (auto& [entityNode, data] : m_entities)
+  {
+    validateDecalData(*entityNode, data);
+    const auto shown = data.vertexHolderKey != nullptr;
+    changed |= shown != data.shown;
+    data.shown = shown;
+  }
+  return changed;
+}
+
+bool EntityDecalRenderer::showsDecal(const mdl::EntityNode& entityNode) const
+{
+  const auto it = m_entities.find(&entityNode);
+  return it != m_entities.end() && it->second.shown;
+}
+
 void EntityDecalRenderer::render(RenderContext& context, RenderBatch& renderBatch)
 {
   if (context.showSourceLightmapScale())
     return; // Density belongs to the underlying side.
-  // update any invalidated entities if required
-  for (auto& [ent, data] : m_entities)
-  {
-    validateDecalData(*ent, data);
-  }
-
   m_faceRenderer.render(renderBatch);
 }
 

@@ -996,6 +996,21 @@ PropertyDefinition FgdParser::parsePropertyDefinition(ParserStatus& status)
       status, ColorType::Color255, std::move(propertyKey));
   }
 
+  if (kdl::ci::str_is_equal(typeName, "angle"))
+  {
+    return parseAnglesPropertyDefinition(status, std::move(propertyKey));
+  }
+  if (kdl::ci::str_is_equal(typeName, "material"))
+  {
+    return parseMaterialPropertyDefinition(status, std::move(propertyKey), false);
+  }
+  // Some games' definitions write "*decal".
+  if (
+    kdl::ci::str_is_equal(typeName, "decal") || kdl::ci::str_is_equal(typeName, "*decal"))
+  {
+    return parseMaterialPropertyDefinition(status, std::move(propertyKey), true);
+  }
+
   status.debug(
     location,
     fmt::format(
@@ -1240,6 +1255,36 @@ PropertyDefinition FgdParser::parseColorPropertyDefinition(
       readOnly};
     switchDefault();
   }
+}
+
+PropertyDefinition FgdParser::parseAnglesPropertyDefinition(
+  ParserStatus& status, std::string propertyKey)
+{
+  const auto readOnly = parseReadOnlyFlag(status);
+  auto shortDescription = parsePropertyDescription();
+  auto defaultValue = parseDefaultStringValue(status);
+  auto longDescription = parsePropertyDescription();
+  return {
+    std::move(propertyKey),
+    PropertyValueTypes::Angles{std::move(defaultValue)},
+    std::move(shortDescription),
+    std::move(longDescription),
+    readOnly};
+}
+
+PropertyDefinition FgdParser::parseMaterialPropertyDefinition(
+  ParserStatus& status, std::string propertyKey, const bool decal)
+{
+  const auto readOnly = parseReadOnlyFlag(status);
+  auto shortDescription = parsePropertyDescription();
+  auto defaultValue = parseDefaultStringValue(status);
+  auto longDescription = parsePropertyDescription();
+  return {
+    std::move(propertyKey),
+    PropertyValueTypes::Material{std::move(defaultValue), decal},
+    std::move(shortDescription),
+    std::move(longDescription),
+    readOnly};
 }
 
 PropertyDefinition FgdParser::parseUnknownPropertyDefinition(

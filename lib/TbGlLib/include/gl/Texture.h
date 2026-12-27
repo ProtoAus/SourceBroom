@@ -57,8 +57,18 @@ struct SourceEmbeddedDefaults
   float alphaTestReference = 0.5f;
   float opacity = 1.0f;
   std::array<float, 3> colorModulation{1.0f, 1.0f, 1.0f};
+  // World units per texel of an infodecal.
+  float decalScale = 1.0f;
+  // A decal that darkens and brightens the surface; mid grey leaves it unchanged.
+  bool decalModulate = false;
   kdl_reflect_decl(
-    SourceEmbeddedDefaults, noCull, alphaTestReference, opacity, colorModulation);
+    SourceEmbeddedDefaults,
+    noCull,
+    alphaTestReference,
+    opacity,
+    colorModulation,
+    decalScale,
+    decalModulate);
 };
 
 using EmbeddedDefaults =

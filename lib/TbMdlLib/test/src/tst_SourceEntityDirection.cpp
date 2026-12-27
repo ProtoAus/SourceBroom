@@ -2,6 +2,8 @@
  Copyright (C) 2026 SourceBroom contributors
  SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include "mdl/EntityDefinition.h"
+#include "mdl/PropertyDefinition.h"
 #include "mdl/SourceEntityDirection.h"
 
 #include "vm/mat_ext.h"
@@ -24,11 +26,14 @@ vm::mat4x4d directionOrientation(const SourceEntityDirection& direction)
     vm::to_radians(direction.angles.y()));
 }
 
+// Written angles have two decimals unless they are whole, half or similar values.
+constexpr auto WrittenPrecision = 3e-4;
+
 void checkOrientation(const vm::mat4x4d& actual, const vm::mat4x4d& expected)
 {
   for (const auto basis : {vm::vec3d{1, 0, 0}, vm::vec3d{0, 1, 0}, vm::vec3d{0, 0, 1}})
   {
-    CHECK(vm::length(actual * basis - expected * basis) < 1e-12);
+    CHECK(vm::length(actual * basis - expected * basis) < WrittenPrecision);
   }
 }
 
@@ -235,18 +240,79 @@ TEST_CASE("SourceEntityDirection")
     CHECK(rotateSourceEntityDirection("angle", " +012.5000 ", z, 0) == " +012.5000 ");
     const auto tiny = rotateSourceEntityDirection("angle", "0", z, 1e-10);
     REQUIRE(tiny);
-    CHECK(*tiny != "0");
-    CHECK(parseSourceEntityDirection("angle", *tiny)->angles.y() > 0);
-    const auto negativeTiny = rotateSourceEntityDirection("angle", "0", z, -1e-20);
-    REQUIRE(negativeTiny);
-    const auto parsedTiny = parseSourceEntityDirection("angle", *negativeTiny);
-    REQUIRE(parsedTiny);
-    CHECK(parsedTiny->angles.y() < 0);
-    CHECK(std::abs(parsedTiny->angles.y()) < 1e-17);
+    CHECK(*tiny == "0");
+    CHECK(rotateSourceEntityDirection("angle", "0", z, -1e-20) == "0");
+    CHECK(rotateSourceEntityDirection("angle", " +012.5000 ", z, 1e-10) == " +012.5000 ");
     CHECK(
       rotateSourceEntityDirection(
         "angle", " +012.5000 ", z, vm::constants<double>::two_pi())
       == " +012.5000 ");
+  }
+
+  SECTION("results are written as clean decimals")
+  {
+    using vm::to_radians;
+    CHECK(rotateSourceEntityDirection("angle", "0", z, quarter) == "90");
+    CHECK(rotateSourceEntityDirection("angle", "270", z, quarter) == "0");
+    CHECK(rotateSourceEntityDirection("angle", "0", z, to_radians(-90.0)) == "270");
+    CHECK(rotateSourceEntityDirection("angle", "10", z, to_radians(-10.0)) == "0");
+    CHECK(rotateSourceEntityDirection("angle", "359.99999", z, quarter) == "90");
+    CHECK(rotateSourceEntityDirection("angle", "359.99999", z, to_radians(1e-5)) == "0");
+    CHECK(rotateSourceEntityDirection("angle", "0", z, to_radians(22.5)) == "22.5");
+    CHECK(rotateSourceEntityDirection("angle", "0", z, to_radians(11.125)) == "11.125");
+    CHECK(rotateSourceEntityDirection("angle", "0", z, to_radians(33.33333)) == "33.33");
+    CHECK(rotateSourceEntityDirection("angles", "0 0 0", z, quarter) == "0 90 0");
+    CHECK(rotateSourceEntityDirection("angles", "0 90 0", z, -quarter) == "0 0 0");
+    CHECK(rotateSourceEntityDirection("angles", "0 0 0", {0, 1, 0}, quarter) == "90 0 0");
+    CHECK(
+      rotateSourceEntityDirection("angles", "0 0 0", {0, 1, 0}, -quarter) == "-90 0 0");
+    CHECK(
+      rotateSourceEntityDirection("angles", "0 0 0", {1, 0, 0}, 2 * quarter)
+      == "0 0 180");
+    CHECK(
+      rotateSourceEntityDirection("angles", "0 0 0", {1, 0, 0}, -2 * quarter)
+      == "0 0 180");
+    CHECK(
+      rotateSourceEntityDirection("pushdir", "0 -1 0", {0, 1, 0}, quarter) == "0 0 0");
+  }
+
+  SECTION("clean values do not drift over many turns")
+  {
+    for (const auto key : {"angle", "angles"})
+    {
+      const auto original = key == std::string_view{"angle"} ? "0" : "0 0 0";
+      auto value = std::string{original};
+      for (size_t i = 0; i < 3 * 24; ++i)
+      {
+        value = rotateSourceEntityDirection(key, value, z, vm::to_radians(15.0)).value();
+        CHECK(value.find('.') == std::string::npos);
+        CHECK(value.find('-') == std::string::npos);
+      }
+      CHECK(value == original);
+    }
+  }
+
+  SECTION("other keys are angles only if their definition says so")
+  {
+    const auto definition = EntityDefinition{
+      "trigger_setspeed",
+      {},
+      {},
+      {{"HorizontalSpeedAngle", PropertyValueTypes::Angles{}, "", ""},
+       {"speed", PropertyValueTypes::String{}, "", ""},
+       {"angle", PropertyValueTypes::Angles{}, "", ""}}};
+
+    CHECK(
+      sourceEntityDirectionKind("HorizontalSpeedAngle", &definition)
+      == SourceDirectionKind::Angles);
+    CHECK_FALSE(sourceEntityDirectionKind("HorizontalSpeedAngle"));
+    CHECK_FALSE(sourceEntityDirectionKind("speed", &definition));
+    CHECK_FALSE(sourceEntityDirectionKind("missing", &definition));
+    // The scalar key keeps its meaning, whatever the definition declares.
+    CHECK(sourceEntityDirectionKind("angle", &definition) == SourceDirectionKind::Yaw);
+    CHECK(
+      rotateSourceEntityDirection(SourceDirectionKind::Angles, "0 0 0", z, quarter)
+      == "0 90 0");
   }
 
   SECTION("strict counts finite decimal components and allowlisted keys")

@@ -155,6 +155,23 @@ struct Color
   kdl_reflect_inline(Color, defaultValue);
 };
 
+// An FGD "angle" key: Source pitch, yaw and roll in degrees, whatever the key is called.
+struct Angles
+{
+  std::optional<std::string> defaultValue = std::nullopt;
+
+  kdl_reflect_decl(Angles, defaultValue);
+};
+
+// An FGD "material" or "decal" key: a material path without extension.
+struct Material
+{
+  std::optional<std::string> defaultValue = std::nullopt;
+  bool decal = false;
+
+  kdl_reflect_decl(Material, defaultValue, decal);
+};
+
 struct Unknown
 {
   std::optional<std::string> defaultValue = std::nullopt;
@@ -179,6 +196,8 @@ using PropertyValueType = std::variant<
   PropertyValueTypes::Color<RgbF>,
   PropertyValueTypes::Color<RgbB>,
   PropertyValueTypes::Color<Rgb>,
+  PropertyValueTypes::Angles,
+  PropertyValueTypes::Material,
   PropertyValueTypes::Unknown>;
 
 std::ostream& operator<<(std::ostream& lhs, const PropertyValueType& rhs);

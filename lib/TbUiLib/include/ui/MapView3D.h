@@ -122,6 +122,7 @@ private: // implement MapViewBase interface
   std::optional<SourcePropGroundPlacement> querySourcePropGround(
     const vm::bbox3d& bounds) const override;
   vm::vec3d computePointEntityPosition(const vm::bbox3d& bounds) const override;
+  std::optional<vm::vec3d> computeSourceDecalOrigin() const override;
 
   ActionContext::Type viewActionContext() const override;
 

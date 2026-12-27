@@ -10,6 +10,7 @@ target_sources(TbRenderLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushRendererArrays.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Circle.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Compass.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityDecalRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityLinkRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityModelRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_GridRenderer.cpp
@@ -32,6 +33,7 @@ target_link_libraries(TbRenderLibTest
     CompilerConfig
     PrecompileStdHeaders
     Catch2::Catch2WithMain
+    TbFsTestUtilsLib
     TbGlTestUtilsLib
     TbMdlTestUtilsLib
     TbPreferencesLib

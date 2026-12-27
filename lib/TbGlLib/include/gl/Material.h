@@ -202,6 +202,9 @@ public:
   std::optional<MaterialAlphaFunc> effectiveAlphaFunc() const;
   MaterialBlendFunc effectiveBlendFunc() const;
 
+  // Ask for the texture without counting as a user of the material.
+  void requestLoading() const;
+
   size_t usageCount() const;
   void incUsageCount() const;
   void decUsageCount() const;

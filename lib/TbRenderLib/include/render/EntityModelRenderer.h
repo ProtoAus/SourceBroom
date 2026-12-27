@@ -24,6 +24,7 @@
 
 #include "vm/bbox.h"
 
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -100,6 +101,7 @@ private:
   Color m_tintColor;
 
   bool m_showHiddenEntities = false;
+  std::function<bool(const mdl::EntityNode&)> m_hideModel;
 
 public:
   EntityModelRenderer(
@@ -147,6 +149,10 @@ public:
 
   bool showHiddenEntities() const;
   void setShowHiddenEntities(bool showHiddenEntities);
+
+  // Whether to leave out an entity in 3D views. Asked every time it is drawn.
+  void setHideModel(std::function<bool(const mdl::EntityNode&)> hideModel);
+  bool hidesModel(const mdl::EntityNode& entityNode) const;
 
   void renderOpaque(RenderBatch& renderBatch);
   void renderTransparent(RenderBatch& renderBatch);

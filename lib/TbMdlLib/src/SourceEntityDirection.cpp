@@ -4,15 +4,18 @@
  */
 #include "mdl/SourceEntityDirection.h"
 
+#include "mdl/EntityDefinition.h"
+#include "mdl/PropertyDefinition.h"
+
 #include "vm/mat_ext.h"
+
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <locale>
-#include <sstream>
+#include <variant>
 
 namespace tb::mdl
 {
@@ -66,48 +69,71 @@ vm::mat4x4d orientation(const SourceEntityDirection& direction)
     vm::to_radians(std::remainder(a.y(), 360.0)));
 }
 
-double yawDegrees(const double radians)
+// Trigonometry leaves noise such as 359.99999999999994 or 12.500000000000002. Keep up to
+// three decimals where the result is that value, and two for any other orientation.
+double cleanDegrees(const double degrees)
 {
-  auto degrees = std::fmod(vm::to_degrees(radians), 360.0);
-  if (degrees < 0)
-  {
-    const auto wrapped = degrees + 360;
-    // Wrapping a tiny negative yaw can round away the entire rotation.
-    if (wrapped != 360)
-    {
-      degrees = wrapped;
-    }
-  }
-  return degrees == 0 ? 0 : degrees;
+  const auto fine = std::round(degrees * 1000.0) / 1000.0;
+  const auto clean =
+    std::abs(degrees - fine) < 1e-6 ? fine : std::round(degrees * 100.0) / 100.0;
+  return clean == 0 ? 0 : clean; // no negative zero
+}
+
+double cleanYaw(const double degrees)
+{
+  const auto wrapped = std::fmod(degrees, 360.0);
+  const auto clean = cleanDegrees(wrapped < 0 ? wrapped + 360.0 : wrapped);
+  // Yaw stays in [0, 360), so it can never turn into a -1 or -2 direction sentinel.
+  return clean >= 360 ? 0 : clean;
+}
+
+vm::vec3d cleanAngles(const vm::vec3d& angles)
+{
+  const auto roll = cleanDegrees(angles.z());
+  return {cleanDegrees(angles.x()), cleanYaw(angles.y()), roll == -180 ? 180 : roll};
 }
 
 std::string encode(const vm::vec3d& angles, const bool scalar)
 {
-  auto stream = std::ostringstream{};
-  stream.imbue(std::locale::classic());
-  stream << std::setprecision(std::numeric_limits<double>::max_digits10);
-  if (scalar)
-  {
-    stream << angles.y();
-  }
-  else
-  {
-    stream << angles.x() << ' ' << angles.y() << ' ' << angles.z();
-  }
-  return stream.str();
+  // The shortest text that reads back as the same number, in any locale.
+  return scalar ? fmt::format("{}", angles.y())
+                : fmt::format("{} {} {}", angles.x(), angles.y(), angles.z());
 }
 } // namespace
 
-std::optional<SourceEntityDirection> parseSourceEntityDirection(
-  const std::string_view key, std::string_view value)
+std::optional<SourceDirectionKind> sourceEntityDirectionKind(
+  const std::string_view key, const EntityDefinition* definition)
 {
-  const auto kind = key == "angle"    ? SourceDirectionKind::Yaw
-                    : key == "angles" ? SourceDirectionKind::Angles
-                                      : SourceDirectionKind::Direction;
-  if (key != "angle" && key != "angles" && key != "pushdir" && key != "movedir")
+  if (key == "angle")
   {
-    return std::nullopt;
+    return SourceDirectionKind::Yaw;
   }
+  if (key == "angles")
+  {
+    return SourceDirectionKind::Angles;
+  }
+  if (key == "pushdir" || key == "movedir")
+  {
+    return SourceDirectionKind::Direction;
+  }
+  const auto* property =
+    definition ? getKeyValuePropertyDefinition(*definition, std::string{key}) : nullptr;
+  return property
+             && std::holds_alternative<PropertyValueTypes::Angles>(property->valueType)
+           ? std::optional{SourceDirectionKind::Angles}
+           : std::nullopt;
+}
+
+std::optional<SourceEntityDirection> parseSourceEntityDirection(
+  const std::string_view key, const std::string_view value)
+{
+  const auto kind = sourceEntityDirectionKind(key);
+  return kind ? parseSourceEntityDirection(*kind, value) : std::nullopt;
+}
+
+std::optional<SourceEntityDirection> parseSourceEntityDirection(
+  const SourceDirectionKind kind, std::string_view value)
+{
   auto angles = vm::vec3d{0, 0, 0};
   const auto count = kind == SourceDirectionKind::Yaw ? 1u : 3u;
   for (size_t i = 0; i < count; ++i)
@@ -143,7 +169,18 @@ std::optional<std::string> rotateSourceEntityDirection(
   const vm::vec3d& axis,
   const double radians)
 {
-  const auto direction = parseSourceEntityDirection(key, original);
+  const auto kind = sourceEntityDirectionKind(key);
+  return kind ? rotateSourceEntityDirection(*kind, original, axis, radians)
+              : std::nullopt;
+}
+
+std::optional<std::string> rotateSourceEntityDirection(
+  const SourceDirectionKind kind,
+  const std::string_view original,
+  const vm::vec3d& axis,
+  const double radians)
+{
+  const auto direction = parseSourceEntityDirection(kind, original);
   if (
     !direction || !std::isfinite(radians) || !std::isfinite(axis.x())
     || !std::isfinite(axis.y()) || !std::isfinite(axis.z()))
@@ -168,10 +205,11 @@ std::optional<std::string> rotateSourceEntityDirection(
   }
   const auto rotation = vm::rotation_matrix(vm::normalize(axis / scale), angle);
   const auto matrix = rotation * orientation(*direction);
+  // Below the written precision an encoded vertical direction stays as it is.
   if (
     direction->vertical
     && vm::length(matrix * vm::vec3d{1, 0, 0} - sourceEntityDirectionForward(*direction))
-         <= 8 * std::numeric_limits<double>::epsilon())
+         <= vm::to_radians(0.005))
   {
     return std::string{original};
   }
@@ -191,8 +229,16 @@ std::optional<std::string> rotateSourceEntityDirection(
                          : std::atan2(
                              sine * matrix[2][0] - cosine * matrix[2][1],
                              -sine * matrix[1][0] + cosine * matrix[1][1]);
-  // Wrapped yaw avoids accidentally emitting a direction sentinel.
-  return encode(
-    vm::vec3d{vm::to_degrees(pitch), yawDegrees(yaw), vm::to_degrees(roll)}, scalar);
+  const auto result = cleanAngles(
+    vm::vec3d{vm::to_degrees(pitch), vm::to_degrees(yaw), vm::to_degrees(roll)});
+  // A rotation below the written precision is no edit: keep the original text.
+  const auto& before = direction->angles;
+  const auto unchanged = [&](const size_t i) {
+    return std::abs(std::remainder(result[i] - before[i], 360.0)) < 1e-9;
+  };
+  return !direction->vertical && unchanged(1)
+             && (scalar || (unchanged(0) && unchanged(2)))
+           ? std::string{original}
+           : encode(result, scalar);
 }
 } // namespace tb::mdl

@@ -179,6 +179,15 @@ MapRenderer::MapRenderer(mdl::Map& map)
   , m_entityLinkRenderer{std::make_unique<EntityLinkRenderer>(m_map)}
   , m_groupLinkRenderer{std::make_unique<GroupLinkRenderer>(m_map)}
 {
+  // The helper of a decal would cover it, so it is only drawn if there is no decal.
+  for (auto* renderer :
+       {m_defaultRenderer.get(), m_selectionRenderer.get(), m_lockedRenderer.get()})
+  {
+    renderer->setHideEntityModel([this](const auto& entityNode) {
+      return m_entityDecalRenderer->showsDecal(entityNode);
+    });
+  }
+
   connectObservers();
   setupRenderers();
   updateAllNodes();
@@ -208,14 +217,24 @@ void MapRenderer::restoreSelectionColors()
 
 void MapRenderer::render(RenderContext& renderContext, RenderBatch& renderBatch)
 {
+  if (renderContext.render3D() && m_entityDecalRenderer->validate())
+  {
+    // Their boxes and models give way to the decals.
+    m_defaultRenderer->invalidateEntityBounds();
+    m_selectionRenderer->invalidateEntityBounds();
+    m_lockedRenderer->invalidateEntityBounds();
+  }
+
   setupGL(renderBatch);
-  renderEntityDecals(renderContext, renderBatch);
   renderEntityLinks(renderContext, renderBatch);
   renderGroupLinks(renderContext, renderBatch);
 
   renderDefaultOpaque(renderContext, renderBatch);
   renderLockedOpaque(renderContext, renderBatch);
   renderSelectionOpaque(renderContext, renderBatch);
+
+  // Blended decals don't write depth, so the surfaces they cover must be there first.
+  renderEntityDecals(renderContext, renderBatch);
 
   renderDefaultTransparent(renderContext, renderBatch);
   renderLockedTransparent(renderContext, renderBatch);
@@ -805,6 +824,7 @@ void MapRenderer::resourcesWereProcessed(const std::vector<gl::ResourceId>& reso
 void MapRenderer::materialCollectionsWillChange()
 {
   invalidateRenderers(Renderer::All);
+  invalidateEntityDecalRenderer();
 }
 
 void MapRenderer::gameFileSystemWillChange()
@@ -829,6 +849,15 @@ void MapRenderer::entityDefinitionsDidChange()
   reloadEntityModels();
   invalidateRenderers(Renderer::All);
   invalidateEntityLinkRenderer();
+
+  // Only the definition tells whether an entity has a decal.
+  for (const auto& [node, renderers] : m_trackedNodes)
+  {
+    if (dynamic_cast<mdl::EntityNode*>(node))
+    {
+      m_entityDecalRenderer->updateNode(*node);
+    }
+  }
 }
 
 void MapRenderer::modsDidChange()

@@ -7,13 +7,13 @@
 #include "gl/Camera.h"
 #include "mdl/CommandProcessor.h"
 #include "mdl/EditorContext.h"
-#include "mdl/EntityNode.h"
 #include "mdl/EntityDefinition.h"
-#include "mdl/PropertyDefinition.h"
+#include "mdl/EntityNode.h"
 #include "mdl/Grid.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/NodeContents.h"
+#include "mdl/PropertyDefinition.h"
 #include "mdl/Selection.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
@@ -23,7 +23,8 @@
 #include "ui/MapDocument.h"
 #include "ui/ToolController.h"
 
-#include <algorithm>
+#include "kd/string_compare.h"
+
 #include <cmath>
 #include <exception>
 #include <utility>
@@ -70,20 +71,13 @@ std::optional<SourceEntityDirectionTarget> directionTarget(MapDocument& document
   // Source fields are case-insensitive on disk; never edit an ambiguous alias.
   for (const auto& property : node->entity().properties())
   {
-    if (
-      property.key() != key && property.key().size() == key.size()
-      && std::equal(
-        property.key().begin(),
-        property.key().end(),
-        key.begin(),
-        [](unsigned char a, char b) {
-          return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
-        }))
+    if (property.key() != key && kdl::ci::str_is_equal(property.key(), key))
     {
       return std::nullopt;
     }
   }
-  auto direction = mdl::parseSourceEntityDirection(key, *value);
+  const auto kind = mdl::sourceEntityDirectionKind(key, definition);
+  auto direction = kind ? mdl::parseSourceEntityDirection(*kind, *value) : std::nullopt;
   if (!direction)
   {
     return std::nullopt;
@@ -113,8 +107,9 @@ bool nativePropertyEditable(mdl::Map& map, const SourceEntityDirectionTarget& ta
   {
     auto probe = target.node->entity();
     // A real changed value exercises native scalar admission without writing anything.
-    const auto first = target.key == "angle" ? "123.456789" : "12.345 67.89 23.456";
-    const auto alternate = target.key == "angle" ? "234.56789" : "23.456 78.9 34.567";
+    const auto scalar = target.direction.kind == mdl::SourceDirectionKind::Yaw;
+    const auto first = scalar ? "123.456789" : "12.345 67.89 23.456";
+    const auto alternate = scalar ? "234.56789" : "23.456 78.9 34.567";
     probe.addOrUpdateProperty(target.key, target.value == first ? alternate : first);
     map.vmfScene()->validateContents(
       *target.node, mdl::NodeContents{std::move(probe)}, map.worldBounds());
@@ -233,7 +228,7 @@ public:
   {
     if (
       m_cancelPending || !ownsScope() || !bound()
-      || !mdl::parseSourceEntityDirection(m_target.key, value))
+      || !mdl::parseSourceEntityDirection(m_target.direction.kind, value))
     {
       cancel();
       return false;
@@ -264,8 +259,8 @@ public:
   }
   void rotate(const vm::vec3d& axis, const double angle)
   {
-    const auto value =
-      mdl::rotateSourceEntityDirection(m_target.key, m_target.value, axis, angle);
+    const auto value = mdl::rotateSourceEntityDirection(
+      m_target.direction.kind, m_target.value, axis, angle);
     if (!value || !setValue(*value))
     {
       cancel();
@@ -505,13 +500,13 @@ std::unique_ptr<RingDragTracker> SourceEntityDirectionTool::beginRingDrag()
 }
 bool SourceEntityDirectionTool::setValue(const std::string& value)
 {
-  if (
-    !active() || !canEdit()
-    || !mdl::parseSourceEntityDirection(m_document.entityDirectionProperty(), value))
+  auto current = active() && canEdit() ? target() : std::nullopt;
+  if (!current || !mdl::parseSourceEntityDirection(current->direction.kind, value))
   {
     return false;
   }
-  auto state = std::make_shared<SourceDirectionDragState>(m_document, *target());
+  auto state =
+    std::make_shared<SourceDirectionDragState>(m_document, *std::move(current));
   state->begin();
   m_drag = state;
   const auto result = state->setValue(value);

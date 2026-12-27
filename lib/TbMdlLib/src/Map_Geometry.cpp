@@ -40,6 +40,7 @@
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/Map_SourceOverlays.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/NativeCsg.h"
 #include "mdl/Node.h"
@@ -339,6 +340,7 @@ static bool transformSelectionWithSourcePolicy(
 
   const auto success = map.taskManager().run_tasks_and_wait(tasks) | kdl::fold
                        | kdl::transform([&](auto nodesToUpdate) {
+                           transformSourceOverlays(map, transformation, nodesToUpdate);
                            return updateNodeContents(
                              map,
                              commandName,

@@ -12,6 +12,7 @@
 #include "mdl/MapFormat.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/NodeQueries.h"
 #include "mdl/Selection.h"
 #include "mdl/SurfRampTexture.h"
 #include "mdl/TransactionScope.h"
@@ -22,6 +23,9 @@
 #include "ui/MapDocument.h"
 #include "ui/ToolController.h"
 
+#include "kd/reflection_impl.h"
+#include "kd/result.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <exception>
@@ -29,19 +33,18 @@
 
 namespace tb::ui
 {
+kdl_reflect_impl(SurfRampTool::Plan);
+
 namespace
 {
-std::optional<mdl::BrushFaceHandle> selectedEndFace(const MapDocument& document)
+bool canEdit(const mdl::Map& map)
 {
-  const auto& map = document.map();
-  if (
-    map.worldNode().mapFormat() != mdl::MapFormat::SourceVMF || !map.vmfScene()
-    || map.isReadOnlyVmfPreview() || map.commandProcessor().isTransactionActive()
-    || map.selection().brushFaces.size() != 1)
-  {
-    return std::nullopt;
-  }
-  const auto handle = map.selection().brushFaces.front();
+  return map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF && map.vmfScene()
+         && !map.isReadOnlyVmfPreview() && !map.commandProcessor().isTransactionActive();
+}
+
+bool usableEndFace(const mdl::Map& map, const mdl::BrushFaceHandle& handle)
+{
   const auto& face = handle.face();
   if (
     !handle.node().parent() || face.sourceDisplacement()
@@ -51,20 +54,27 @@ std::optional<mdl::BrushFaceHandle> selectedEndFace(const MapDocument& document)
     || face.vertexCount() < 3
     || face.vertexCount() > mdl::SurfRampOptions::maxProfileVertices)
   {
-    return std::nullopt;
+    return false;
   }
   try
   {
-    if (map.vmfScene()->nativeId(handle.node()).empty())
-    {
-      return std::nullopt;
-    }
+    return !map.vmfScene()->nativeId(handle.node()).empty();
   }
   catch (const std::exception&)
   {
+    return false;
+  }
+}
+
+std::optional<mdl::BrushFaceHandle> selectedEndFace(const MapDocument& document)
+{
+  const auto& map = document.map();
+  if (!canEdit(map) || map.selection().brushFaces.size() != 1)
+  {
     return std::nullopt;
   }
-  return handle;
+  const auto handle = map.selection().brushFaces.front();
+  return usableEndFace(map, handle) ? std::optional{handle} : std::nullopt;
 }
 
 bool usableMaterial(const std::string& name)
@@ -175,14 +185,14 @@ struct SurfRampTool::Seed
   size_t faceIndex;
   std::string nativeId;
   mdl::Brush brush;
-  std::vector<vm::vec3d> profile;
-  vm::vec3d normal;
+  Result<mdl::SurfRampSeed> ramp;
 };
 
 SurfRampTool::SurfRampTool(MapDocument& document)
   : Tool{false}
   , m_document{document}
   , m_renderer{std::make_unique<render::BrushRenderer>()}
+  , m_lastPieceRenderer{std::make_unique<render::BrushRenderer>()}
 {
   const auto changed = [this](auto&&...) {
     if (!m_building && m_seed)
@@ -196,7 +206,11 @@ SurfRampTool::SurfRampTool(MapDocument& document)
       invalidate();
     }
   };
-  m_connection += document.documentWillChangeMapNotifier.connect(retire);
+  m_connection += document.documentWillChangeMapNotifier.connect([this, retire] {
+    retire();
+    m_drafts.clear();
+    m_current = {};
+  });
   // Resource retirement must not be suppressed even inside a build observer.
   // Release BOTH detached source-copy and ghost references before destruction.
   m_connection += document.gameFileSystemWillChangeNotifier.connect(retire);
@@ -231,7 +245,9 @@ SurfRampTool::~SurfRampTool()
 }
 bool SurfRampTool::canStart() const
 {
-  return selectedEndFace(m_document).has_value();
+  const auto unfinished = [](const auto& draft) { return !draft.built; };
+  return selectedEndFace(m_document)
+         || (std::ranges::any_of(m_drafts, unfinished) && canEdit(m_document.map()));
 }
 bool SurfRampTool::fresh() const
 {
@@ -284,12 +300,19 @@ size_t SurfRampTool::brushCount() const
 std::string SurfRampTool::error() const
 {
   return fresh() ? m_error
-                 : "The source or document changed. Close the builder and select its end "
-                   "face again.";
+                 : "Something else changed in the map. Your pieces are still here.";
 }
-const std::string& SurfRampTool::material() const
+const SurfRampTool::Plan& SurfRampTool::plan() const
 {
-  return m_material;
+  return m_current.plan;
+}
+bool SurfRampTool::resumed() const
+{
+  return m_resumed;
+}
+bool SurfRampTool::widened() const
+{
+  return m_widened;
 }
 bool SurfRampTool::ownsSelection() const
 {
@@ -298,28 +321,96 @@ bool SurfRampTool::ownsSelection() const
 
 bool SurfRampTool::doActivate()
 {
-  const auto handle = selectedEndFace(m_document);
+  m_resumed = false;
+  if (const auto handle = selectedEndFace(m_document))
+  {
+    return begin(*handle);
+  }
+  for (auto i = m_drafts.size(); i > 0 && canEdit(m_document.map()); --i)
+  {
+    if (!m_drafts[i - 1].built)
+    {
+      m_current = m_drafts[i - 1];
+      if (resume())
+      {
+        return true;
+      }
+      m_drafts.erase(m_drafts.begin() + std::ptrdiff_t(i - 1)); // Its ramp is gone.
+    }
+  }
+  return false;
+}
+bool SurfRampTool::resume()
+{
+  const auto handle = findEndFace(m_current);
   if (!handle)
   {
     return false;
   }
+  if (m_seed)
+  {
+    invalidate();
+  }
   auto& map = m_document.map();
+  mdl::deselectAll(map);
+  mdl::selectBrushFaces(map, {*handle});
+  const auto selected = selectedEndFace(m_document);
+  return selected && *selected == *handle && begin(*handle);
+}
+std::optional<mdl::BrushFaceHandle> SurfRampTool::findEndFace(const Draft& draft) const
+{
+  auto& map = m_document.map();
+  if (draft.nativeId.empty() || !canEdit(map))
+  {
+    return std::nullopt;
+  }
+  const auto isSource = [&](const mdl::BrushNode& node) {
+    try
+    {
+      return map.vmfScene()->nativeId(node) == draft.nativeId;
+    }
+    catch (const std::exception&)
+    {
+      return false;
+    }
+  };
+  for (auto* node : mdl::collectNodesAndDescendants({&map.worldNode()}, isSource))
+  {
+    auto& brushNode = static_cast<mdl::BrushNode&>(*node);
+    const auto& brush = brushNode.brush();
+    if (
+      draft.faceIndex < brush.faceCount()
+      && vm::dot(brush.face(draft.faceIndex).normal(), draft.normal) > 0.9)
+    {
+      const auto handle = mdl::BrushFaceHandle{brushNode, draft.faceIndex};
+      return usableEndFace(map, handle) ? std::optional{handle} : std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+bool SurfRampTool::begin(const mdl::BrushFaceHandle& handle)
+{
+  auto& map = m_document.map();
+  const auto& brush = handle.node().brush();
   m_seed = std::make_unique<Seed>(Seed{
     &map,
     m_document.mapGeneration(),
     map.commandProcessor().transactionGeneration(),
-    &handle->node(),
-    handle->node().parent(),
-    handle->faceIndex(),
-    map.vmfScene()->nativeId(handle->node()),
-    handle->node().brush(),
-    handle->face().polygon().vertices(),
-    handle->face().normal()});
-  m_material = map.currentMaterialName();
-  if (!usableMaterial(m_material))
+    &handle.node(),
+    handle.node().parent(),
+    handle.faceIndex(),
+    map.vmfScene()->nativeId(handle.node()),
+    brush,
+    mdl::surfRampSeed(brush, handle.faceIndex())});
+
+  m_newPlan = {{mdl::SurfRampPiece{}}, {}, map.currentMaterialName()};
+  m_newPlan.pieces.front().slope =
+    m_seed->ramp.is_success() ? mdl::nearestSurfRampSlopeLevel(m_seed->ramp.value().slope)
+                              : 0;
+  if (!usableMaterial(m_newPlan.material))
   {
     const mdl::BrushFace* best = nullptr;
-    for (const auto& face : m_seed->brush.faces())
+    for (const auto& face : brush.faces())
     {
       if (
         usableMaterial(face.materialName())
@@ -328,12 +419,32 @@ bool SurfRampTool::doActivate()
         best = &face;
       }
     }
-    m_material = best ? best->materialName() : handle->face().materialName();
+    m_newPlan.material = best ? best->materialName() : handle.face().materialName();
   }
-  m_sections = {mdl::SurfRampSection{}};
-  m_options = {};
-  rebuild(); // An invalid default length still opens the controls for correction.
+
+  const auto draft = std::ranges::find_if(m_drafts, [&](const auto& candidate) {
+    return candidate.nativeId == m_seed->nativeId
+           && candidate.faceIndex == m_seed->faceIndex;
+  });
+  m_resumed = draft != m_drafts.end();
+  m_current = {
+    m_seed->nativeId,
+    m_seed->faceIndex,
+    handle.face().normal(),
+    m_resumed ? draft->plan : m_newPlan,
+    m_resumed && draft->built};
+  rebuild(); // A plan that does not fit still opens the controls for correction.
   return true;
+}
+void SurfRampTool::keepDraft()
+{
+  std::erase_if(m_drafts, [&](const auto& draft) {
+    return draft.nativeId == m_current.nativeId && draft.faceIndex == m_current.faceIndex;
+  });
+  if (m_current.plan != m_newPlan)
+  {
+    m_drafts.push_back(m_current);
+  }
 }
 bool SurfRampTool::doDeactivate()
 {
@@ -347,25 +458,32 @@ bool SurfRampTool::doDeactivate()
 void SurfRampTool::clearPreview()
 {
   m_renderer->clear();
+  m_lastPieceRenderer->clear();
   m_brushes.clear();
+  m_widened = false;
 }
 void SurfRampTool::invalidate()
 {
   clearPreview();
   m_seed.reset();
-  m_error = "Source changed; reopen the builder.";
   previewDidChangeNotifier();
   refreshViews();
 }
-bool SurfRampTool::setPlan(
-  std::vector<mdl::SurfRampSection> sections,
-  const mdl::SurfRampOptions& options,
-  std::string material)
+bool SurfRampTool::setPlan(Plan plan)
 {
-  m_sections = std::move(sections);
-  m_options = options;
-  m_material = std::move(material);
+  if (!m_seed)
+  {
+    return false;
+  }
+  m_current.plan = std::move(plan);
+  m_current.built = false;
+  m_resumed = false;
+  keepDraft();
   return rebuild();
+}
+bool SurfRampTool::startOver()
+{
+  return setPlan(m_newPlan);
 }
 bool SurfRampTool::wireframe() const
 {
@@ -376,53 +494,65 @@ void SurfRampTool::setWireframe(const bool enabled)
   m_wireframe = enabled;
   refreshViews();
 }
+void SurfRampTool::setGlow(const float glow)
+{
+  m_glow = glow;
+  if (!m_brushes.empty())
+  {
+    refreshViews();
+  }
+}
 bool SurfRampTool::rebuild()
 {
+  const auto result = generate(true);
+  previewDidChangeNotifier();
+  refreshViews();
+  return result;
+}
+bool SurfRampTool::generate(const bool preview)
+{
   clearPreview();
-  const auto publish = [this](const bool ok) {
-    previewDidChangeNotifier();
-    refreshViews();
-    return ok;
-  };
   if (!fresh())
   {
-    return publish(false);
+    return false;
   }
   m_error.clear();
   auto& map = m_document.map();
+  auto options = m_current.plan.options;
+  options.separateLastPiece = preview;
   try
   {
-    if (!m_options.keepProfileMaterials && m_material.empty())
+    if (!options.keepProfileMaterials && m_current.plan.material.empty())
     {
       m_error = "Choose a surface material.";
-      return publish(false);
+      return false;
     }
-    auto generated = mdl::generateSurfRamp(
-      m_seed->profile,
-      m_seed->normal,
-      m_sections,
-      m_options,
-      mdl::MapFormat::SourceVMF,
-      map.worldBounds(),
-      m_material,
-      map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
-      map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes);
+    auto generated =
+      m_seed->ramp | kdl::and_then([&](const auto& ramp) {
+        return mdl::generateSurfRamp(
+          ramp,
+          m_current.plan.pieces,
+          options,
+          mdl::MapFormat::SourceVMF,
+          map.worldBounds(),
+          m_current.plan.material,
+          map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
+          map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes);
+      });
     if (generated.is_error())
     {
       m_error = std::get<Error>(generated.error()).msg;
-      return publish(false);
+      return false;
     }
     auto geometry = std::move(generated).value();
     const auto textured =
-      mdl::textureSurfRamp(geometry, m_seed->brush, m_seed->faceIndex, m_options);
+      mdl::textureSurfRamp(geometry, m_seed->brush, m_seed->faceIndex, options);
     if (textured.is_error())
     {
       m_error = std::get<Error>(textured.error()).msg;
-      return publish(false);
+      return false;
     }
-    auto candidates = std::vector<std::unique_ptr<mdl::BrushNode>>{};
-    auto raw = std::vector<mdl::Node*>{};
-    for (auto& brush : geometry.brushes)
+    for (const auto& brush : geometry.brushes)
     {
       // Touching the seed cap is expected; a valid positive-volume intersection
       // is not. Test on a detached copy, never on native source contents.
@@ -431,11 +561,19 @@ bool SurfRampTool::rebuild()
         auto intersection = m_seed->brush;
         if (intersection.intersect(map.worldBounds(), brush).is_success())
         {
-          m_error =
-            "The ramp folds into its source brush. Increase length or reduce the bend.";
-          return publish(false);
+          m_error = "The ramp runs back into its beginning here.";
+          return false;
         }
       }
+    }
+    if (!preview && options.overlapSeams)
+    {
+      mdl::overlapSurfRampSeams(geometry, m_seed->brush, map.worldBounds());
+    }
+    auto candidates = std::vector<std::unique_ptr<mdl::BrushNode>>{};
+    auto raw = std::vector<mdl::Node*>{};
+    for (auto& brush : geometry.brushes)
+    {
       for (auto& face : brush.faces())
       {
         face.setMaterial(map.materialManager().material(face.materialName()));
@@ -447,16 +585,21 @@ bool SurfRampTool::rebuild()
     // ghost. The unchanged generic Add path repeats admission during build.
     map.vmfScene()->validateAdditions(*m_seed->parent, raw, false);
     m_brushes = std::move(candidates);
-    for (auto& node : m_brushes)
+    m_widened = geometry.widened;
+    if (preview)
     {
-      m_renderer->addBrush(*node);
+      for (size_t i = 0; i < m_brushes.size(); ++i)
+      {
+        auto& renderer = i < geometry.lastPiece ? *m_renderer : *m_lastPieceRenderer;
+        renderer.addBrush(*m_brushes[i]);
+      }
     }
-    return publish(true);
+    return true;
   }
   catch (const std::exception& e)
   {
     m_error = e.what();
-    return publish(false);
+    return false;
   }
 }
 
@@ -464,6 +607,12 @@ bool SurfRampTool::build()
 {
   if (!canBuild())
   {
+    return false;
+  }
+  if (!generate(false))
+  {
+    previewDidChangeNotifier();
+    refreshViews();
     return false;
   }
   auto& map = m_document.map();
@@ -476,9 +625,7 @@ bool SurfRampTool::build()
     {
       raw.push_back(node.get());
     }
-    map.vmfScene()->validateAdditions(*m_seed->parent, raw, false);
     tx = RampTransaction::begin(m_document);
-    m_renderer->clear();
     for (auto& node : m_brushes)
     {
       node.release();
@@ -516,6 +663,11 @@ bool SurfRampTool::build()
       return false;
     }
     m_building = false;
+    for (auto& draft : m_drafts)
+    {
+      draft.built |=
+        draft.nativeId == m_current.nativeId && draft.faceIndex == m_current.faceIndex;
+    }
     invalidate();
     return true;
   }
@@ -539,14 +691,24 @@ void SurfRampTool::render(
   {
     return;
   }
-  m_renderer->setFaceColor(RgbaF{0.15f, 0.85f, 0.75f, 0.35f});
-  m_renderer->setTint(true);
-  m_renderer->setTintColor(RgbaF{0.1f, 0.85f, 0.75f, 0.45f});
-  m_renderer->setShowEdges(m_wireframe);
-  m_renderer->setEdgeColor(RgbaF{0.2f, 1.0f, 0.85f, 1.0f});
-  m_renderer->setShowOccludedEdges(m_wireframe);
-  m_renderer->setOccludedEdgeColor(RgbaF{0.2f, 1.0f, 0.85f, 0.2f});
-  m_renderer->render(context, batch);
+  const auto show = [&](auto& renderer, const float glow) {
+    renderer.setFaceColor(RgbaF{0.15f, 0.85f, 0.75f, 0.35f});
+    renderer.setTint(true);
+    renderer.setTintColor(
+      RgbaF{
+        0.1f + 0.35f * glow,
+        0.75f + 0.25f * glow,
+        0.65f + 0.2f * glow,
+        0.3f + 0.5f * glow});
+    renderer.setShowEdges(m_wireframe);
+    renderer.setEdgeColor(
+      RgbaF{0.2f + 0.8f * glow, 0.85f + 0.15f * glow, 0.75f + 0.25f * glow, 1.0f});
+    renderer.setShowOccludedEdges(m_wireframe);
+    renderer.setOccludedEdgeColor(RgbaF{0.2f, 1.0f, 0.85f, 0.15f + 0.25f * glow});
+    renderer.render(context, batch);
+  };
+  show(*m_renderer, 0.0f);
+  show(*m_lastPieceRenderer, m_glow);
 }
 
 namespace

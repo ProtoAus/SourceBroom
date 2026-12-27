@@ -249,6 +249,20 @@ TEST_CASE(
           "UnlitGeneric { $basetexture dev/water", SourceMaterialMode::EditorPreview)
           .is_success());
 
+  // Decals carry their world scale; DecalModulate also multiplies the surface.
+  const auto decal = sourceMaterial(
+    "LightmappedGeneric { $basetexture decals/sitea $decal 1 $decalscale .25 }",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(decal.is_success());
+  CHECK((decal | kdl::value()).decalScale == 0.25f);
+  CHECK_FALSE((decal | kdl::value()).decalModulate);
+  const auto modulate = sourceMaterial(
+    "DecalModulate { $basetexture decals/burn $decalscale -1 }",
+    SourceMaterialMode::EditorPreview);
+  REQUIRE(modulate.is_success());
+  CHECK((modulate | kdl::value()).decalScale == 1.0f);
+  CHECK((modulate | kdl::value()).decalModulate);
+
   // Sprite anchors are kept for editor sprites; invalid anchors fall back to centred.
   const auto sprite = sourceMaterial(
     R"(Sprite { $basetexture editor/probe $spriteorigin "[.5 1]" })",

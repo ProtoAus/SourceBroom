@@ -32,7 +32,9 @@
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/Map_SourceOverlays.h"
 #include "mdl/ModelUtils.h"
+#include "mdl/SourceOverlay.h"
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h"
 
@@ -108,6 +110,10 @@ EntityNode* createPointEntity(
   if (map.worldNode().entityPropertyConfig().setDefaultProperties)
   {
     mdl::setDefaultProperties(definition, entity, SetDefaultPropertyMode::SetAll);
+  }
+  if (map.vmfScene() && isSourceOverlay(entity))
+  {
+    initSourceOverlay(map, entity, &definition);
   }
 
   auto* entityNode = new EntityNode{std::move(entity)};
@@ -264,6 +270,12 @@ bool setEntityProperty(
       [](Group&) { return true; },
       [&](Entity& entity) {
         entity.addOrUpdateProperty(key, value, defaultToProtected);
+        if (
+          key == EntityPropertyKeys::Classname && map.vmfScene() && entity.pointEntity()
+          && isSourceOverlay(entity) && !readSourceOverlay(entity))
+        {
+          convertToSourceOverlay(map, entity);
+        }
         return true;
       },
       [](Brush&) { return true; },

@@ -34,6 +34,7 @@
 #include "mdl/Map_Brushes.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/Map_SourceOverlays.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/NodeReader.h"
 #include "mdl/NodeWriter.h"
@@ -288,6 +289,7 @@ bool pasteNodes(Map& map, const std::vector<Node*>& nodes)
 
   deselectAll(map);
   selectNodes(map, collectSelectableNodes(addedNodes, map.editorContext()));
+  repairSelectedSourceOverlays(map);
   transaction.commit();
 
   return true;
@@ -464,6 +466,11 @@ bool pasteNativeVmfCopy(Map& map, const std::string& token)
   }
   deselectAll(map);
   selectNodes(map, collectSelectableNodes(addedNodes, map.editorContext()));
+  if (!repairSelectedSourceOverlays(map))
+  {
+    transaction.cancel();
+    return false;
+  }
   return transaction.commit();
 }
 

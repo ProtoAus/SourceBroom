@@ -329,6 +329,20 @@ auto withDefaultValue(
         }
         return colorValueType;
       },
+      [&](PropertyValueTypes::Angles anglesValueType) -> PropertyValueType {
+        if (hasAttribute(element, "value"))
+        {
+          anglesValueType.defaultValue = parseString(element, "value");
+        }
+        return anglesValueType;
+      },
+      [&](PropertyValueTypes::Material materialValueType) -> PropertyValueType {
+        if (hasAttribute(element, "value"))
+        {
+          materialValueType.defaultValue = parseString(element, "value");
+        }
+        return materialValueType;
+      },
       [&](PropertyValueTypes::Unknown unknownValueType) -> PropertyValueType {
         if (hasAttribute(element, "value"))
         {

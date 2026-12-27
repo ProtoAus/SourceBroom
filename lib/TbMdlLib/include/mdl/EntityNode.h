@@ -23,6 +23,7 @@
 #include "mdl/EntityNodeBase.h"
 #include "mdl/HitType.h"
 #include "mdl/Object.h"
+#include "mdl/SourceOverlay.h"
 
 #include "vm/bbox.h"
 #include "vm/util.h"
@@ -49,6 +50,8 @@ private:
     vm::bbox3d modelBounds;
     vm::bbox3d logicalBounds;
     vm::bbox3d physicalBounds;
+    // An overlay is as large as its image, whatever its definition says.
+    std::optional<SourceOverlay> overlay;
   };
   mutable std::optional<CachedBounds> m_cachedBounds;
 
@@ -58,6 +61,9 @@ public:
 public: // entity model
   const vm::bbox3d& modelBounds() const;
   void setModel(const EntityModel* model);
+
+  /** Where an info_overlay is, or null for any other entity. */
+  const SourceOverlay* sourceOverlay() const;
 
 private: // implement Node interface
   const vm::bbox3d& doGetLogicalBounds() const override;

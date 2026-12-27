@@ -73,6 +73,7 @@ private:
   Color m_tintColor;
   float m_alpha = 1.0;
   bool m_disableDepthWrite = false;
+  bool m_decals = false;
 
 public:
   FaceRenderer();
@@ -92,6 +93,8 @@ public:
   void setTintColor(const Color& color);
   void setAlpha(float alpha);
   void setDisableDepthWrite(bool disableDepthWrite);
+  // The faces are decals: materials that modulate the surface below are blended with it.
+  void setDecals(bool decals);
 
   void render(RenderBatch& renderBatch);
 

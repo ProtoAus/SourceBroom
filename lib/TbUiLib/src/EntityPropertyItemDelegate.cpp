@@ -24,13 +24,38 @@
 #include <QEvent>
 #include <QLineEdit>
 #include <QSortFilterProxyModel>
+#include <QStringListModel>
 #include <QTimer>
 
 #include "ui/EntityPropertyModel.h"
 #include "ui/EntityPropertyTable.h"
 
+#include <algorithm>
+
 namespace tb::ui
 {
+namespace
+{
+/**
+ * Matches can occur anywhere in a value, so list the likely ones first: values that begin
+ * with the text, then values with a word that does ("awp" in weapon_awp), then the rest.
+ * Every group keeps the alphabetical order of the given list.
+ */
+QStringList orderCompletions(QStringList completions, const QString& text)
+{
+  if (text.isEmpty())
+  {
+    return completions;
+  }
+  const auto rank = [&](const QString& value) {
+    return value.startsWith(text, Qt::CaseInsensitive)       ? 0
+           : value.contains("_" + text, Qt::CaseInsensitive) ? 1
+                                                             : 2;
+  };
+  std::ranges::stable_sort(completions, {}, rank);
+  return completions;
+}
+} // namespace
 
 EntityPropertyItemDelegate::EntityPropertyItemDelegate(
   EntityPropertyTable* table,
@@ -86,10 +111,20 @@ void EntityPropertyItemDelegate::setEditorData(
 void EntityPropertyItemDelegate::setupCompletions(
   QLineEdit* lineEdit, const QModelIndex& index) const
 {
-  auto* completer = new QCompleter{getCompletions(index), lineEdit};
+  const auto completions = getCompletions(index);
+  auto* completer = new QCompleter{lineEdit};
+  auto* model = new QStringListModel{completions, completer};
+  completer->setModel(model);
   completer->setCaseSensitivity(Qt::CaseInsensitive);
-  completer->setModelSorting(QCompleter::CaseInsensitivelySortedModel);
+  completer->setFilterMode(Qt::MatchContains);
+  completer->setMaxVisibleItems(12);
   lineEdit->setCompleter(completer);
+
+  // The line edit emits this before it updates its completer.
+  connect(
+    lineEdit, &QLineEdit::textEdited, completer, [model, completions](const auto& text) {
+      model->setStringList(orderCompletions(completions, text));
+    });
 
   connect(
     completer,

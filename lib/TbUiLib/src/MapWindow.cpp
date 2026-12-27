@@ -89,6 +89,7 @@
 #include "ui/Console.h"
 #include "ui/CrashReporter.h"
 #include "ui/EdgeTool.h"
+#include "ui/EntityMaterialDialog.h"
 #include "ui/EntityReport.h"
 #include "ui/FaceInspector.h"
 #include "ui/FaceTool.h"
@@ -2272,7 +2273,10 @@ void MapWindow::showSurfRampBuilder()
   {
     return;
   }
-  auto* dialog = new SurfRampDialog{*m_document, toolBox().surfRampTool(), this};
+  auto* dialog = new SurfRampDialog{
+    toolBox().surfRampTool(),
+    [this](const auto& current) { return chooseEntityMaterial(current, false); },
+    this};
   m_surfRampDialog = dialog;
   connect(dialog, &QDialog::finished, this, [this, dialog] {
     if (m_surfRampDialog != dialog)
@@ -2300,6 +2304,19 @@ bool MapWindow::canBrowseSourceMaterials() const
 void MapWindow::browseSourceMaterials()
 {
   showSourceMaterialBrowser(m_appController, *m_document, this);
+}
+
+std::optional<std::string> MapWindow::chooseEntityMaterial(
+  const std::string& current, const bool decal)
+{
+  if (!m_decalScan)
+  {
+    m_decalScan = new SourceDecalScan{*m_document, this};
+  }
+  auto dialog = EntityMaterialDialog{
+    m_appController, *m_document, *m_decalScan, current, decal, this};
+  return dialog.exec() == QDialog::Accepted ? std::optional{dialog.materialName()}
+                                            : std::nullopt;
 }
 
 void MapWindow::browseSourceProps()

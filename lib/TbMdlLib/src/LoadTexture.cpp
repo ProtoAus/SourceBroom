@@ -81,7 +81,9 @@ Result<gl::Texture> loadTexture(
                  info.noCull,
                  info.alphaTestReference,
                  info.opacity,
-                 solid ? std::array{1.0f, 1.0f, 1.0f} : info.colorModulation});
+                 solid ? std::array{1.0f, 1.0f, 1.0f} : info.colorModulation,
+                 info.decalScale,
+                 info.decalModulate});
              if (info.secondaryBaseTexture)
              {
                auto retained = size_t{0};
