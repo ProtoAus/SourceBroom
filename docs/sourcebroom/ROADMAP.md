@@ -14,7 +14,8 @@
   levels, resumes where you left off, and uses a new generator. This replaces the
   segment length, resampling and rounding options described further down.
 
-Automated Linux tests passed (**1054/1054**). Decals, overlays, the decal picker and the ramp
+Automated tests passed on Linux (**1054/1054**) and in CI on Windows (**1056/1056**).
+Decals, overlays, the decal picker and the ramp
 preview were also inspected in a real 3D view with installed game content. Seam quality
 is **simulated** only. [Checks in the editor and in game](../../lextest.md) are pending.
 

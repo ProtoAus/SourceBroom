@@ -48,8 +48,9 @@ placed overlays by click and by drag on a wall, a floor and a ramp. In four of V
 SDK maps all 114 overlays were readable, and 175 of their 178 listed sides got a part of
 the image; the other three stand at a right angle to their overlay. The seam figures in
 `SURF_RAMP_BUILDER.md` come from a scratch simulation. That VBSP cuts overlapping
-brushes for drawing and keeps their planes for collision is assumed, not verified. Not
-compiled, not ridden in game, not tested on Windows or in Hammer.
+brushes for drawing and keeps their planes for collision is assumed, not verified. On
+Windows, CI passed the automated tests (**1056/1056**); nobody has tried it there by hand.
+Not compiled, ridden in game or compared with Hammer.
 
 The ramp notes from 2026-11-22, 2026-11-25 and 2026-12-14 below describe the previous
 generator.

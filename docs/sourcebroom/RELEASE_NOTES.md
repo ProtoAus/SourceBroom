@@ -2,7 +2,34 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.4
+## What's new in 0.2.5
+
+- **Build surf ramps piece by piece.** Select the end face of a ramp and open
+  **Tools → Surf Ramp Builder…**. Pick a direction, a size from 256 to 4096 units,
+  a slope and a bank, then click **Add Piece**. The piece you are shaping glows in
+  the 3D view, and your pieces are still there if you close the window by accident.
+  Straights and 45° or 90° turns end on the grid when the ramp you start from is on
+  it. This replaces the old segment length and rounding options.
+- **Smoother ramp seams.** Brushes now overlap slightly below the surface where a
+  ramp bends. In a simulation of Source's collision this removed nearly all dead
+  stops at seams. It hasn't been ridden in game yet, so compile and test your ramp.
+  [Ramp guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.5/docs/sourcebroom/SURF_RAMP_BUILDER.md).
+- **See your decals.** An `infodecal` shows its image on the wall or floor it will
+  print on. Click its `texture` key and press **Choose Decal…** to pick one by
+  sight. The window lists decals only; untick **Decals only** for every material.
+- **Place and rotate overlays.** `info_overlay` is a decal you can move, rotate,
+  resize and flip with the normal tools. It sticks to walls, floors, ramps and
+  displacements. To rotate an existing `infodecal`, change its class to
+  `info_overlay`; it keeps its place and image. Overlays in a map no longer block
+  brush edits, unless one is missing keys that say where it is.
+  [Decal and overlay guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.5/docs/sourcebroom/SOURCE_TOOLS.md#decals).
+- **Aim any direction in 3D.** Every key that your game's FGD declares as an angle,
+  such as the direction of Momentum's `trigger_setspeed`, gets the arrow and rings.
+  Rotating writes clean numbers instead of `359.99999`.
+- **Find entity classes faster.** Typing `decal` in a `classname` field now finds
+  `infodecal`. Any part of the name works.
+
+## What was new in 0.2.4
 
 - **Choose your skybox by sight.** Click **Skybox…** in the Entity inspector,
   search your mounted game materials and preview all six faces. Double-click a
@@ -27,7 +54,7 @@ work on copies of your maps and keep backups.
 
 [Skybox, preset and compatibility guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.4/docs/sourcebroom/SOURCE_TOOLS.md#skybox-and-world-settings).
 
-## Also included from 0.2.3
+## What was new in 0.2.3
 
 - **Find entities in your map.** Open **View → Entity Report** (Ctrl+Alt+E)
   or click **Report** in the Entity browser. Search classes, names, models,
@@ -84,8 +111,8 @@ work on copies of your maps and keep backups.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.4-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.4-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.5-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.5-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
@@ -138,6 +165,7 @@ for them.
 - Displacements: create, paint (raise/lower, smooth, alpha, XYZ offsets) and sew.
 - Material and prop browsers with previews from your installed game's VPKs, entities
   from the game's FGD, direction arrows, outputs, visgroups and cordons.
+- Decals and overlays with a preview on the surface.
 - A Surf Ramp Builder for generated surf ramps.
 - **Compile** (VBSP → VVIS → VRAD) with the game's own tools, and **Build & Play**.
 
@@ -158,6 +186,9 @@ Mesa and generic Source 1 are included but have had much less testing.
   CS:S ships Windows-only compilers.
 - Sky previews show material images, not in-game HDR lighting. Some game materials
   cannot be previewed. Check custom skies and trigger behaviour in your target game.
+- Decal and overlay previews have not been compared with Hammer or the game yet.
+  Single overlay corners can't be dragged, `info_overlay_transition` is not supported,
+  and an overlay stays behind when only its wall is moved, so select both.
 - Large-map performance and broad manual testing on other PCs are still in progress.
 - No macOS build.
 
