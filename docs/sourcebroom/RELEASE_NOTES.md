@@ -2,7 +2,22 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.5
+## What's new in 0.2.6
+
+- **Build one surf ramp from several brushes.** Shift+Alt+double-click the
+  upright end of a ramp to select the connected faces on that plane, then open
+  **Tools → Surf Ramp Builder…**. Turns, slopes and banks now span the full
+  width. For example, two triangular ends can continue as a single wedge.
+- **Resume the whole ramp.** The builder shows the number of selected end faces.
+  If you undo a build, reselect the same faces in any order to recover your pieces
+  while the map is open. The original brushes stay untouched.
+
+Select up to 32 adjoining faces that face the same way and form one convex outline
+without gaps or overlaps. The first join stays flush with the selected brushes.
+Compile and ride it in game before relying on it.
+[Ramp guide](https://github.com/ProtoAus/SourceBroom/blob/v0.2.6/docs/sourcebroom/SURF_RAMP_BUILDER.md).
+
+## What was new in 0.2.5
 
 - **Build surf ramps piece by piece.** Select the end face of a ramp and open
   **Tools → Surf Ramp Builder…**. Pick a direction, a size from 256 to 4096 units,
@@ -111,8 +126,8 @@ work on copies of your maps and keep backups.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.5-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.5-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.6-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.6-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
