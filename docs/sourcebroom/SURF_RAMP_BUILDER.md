@@ -6,8 +6,9 @@ takes care of the seams. The result is ordinary world brushes in your VMF.
 
 ## Use
 
-1. Select **the end face of a ramp**: one flat, upright face of an ordinary brush.
-   Triangles, wedges and other convex shapes with up to 32 corners work.
+1. Select **the upright end of a ramp**, not the surface you ride on. **Shift+click**
+   a face, then **Ctrl+Shift+click** to add others. Or **Shift+Alt+double-click**
+   to select the whole connected surface on that plane.
 2. Open **Tools → Surf Ramp Builder…**. The map stays usable, so you can fly around
    while the window is open. The piece you are shaping glows and fades slowly.
 3. Shape it:
@@ -20,14 +21,21 @@ takes care of the seams. The result is ordinary world brushes in your VMF.
    goes back to the one before.
 5. **Build Ramp** turns the whole preview into brushes, as one undo step.
 
+**One end, several brushes?** Select up to 32 adjoining faces that face the same way
+on the same plane, under the same parent (layer, group or entity). The title shows
+how many faces you picked. Only their outside outline continues: two triangles can
+become one wedge, for example. They can share part of an edge, but touching at a
+corner isn't enough. The outline must be convex, with at most 32 corners, no gaps,
+holes or overlaps. The builder won't fill in a notch. It leaves the originals alone.
+
 Slope and bank say how the ramp is **at the end of the piece**, not how much they
 change. To level out, set **Level**; you never have to undo earlier angles by hand.
 
 **Closed it by accident?** Pieces are kept until you close the map, separately for
 every ramp end. Open the builder again to go on, even with nothing selected. If the
 map or the selection changes underneath, choose **Continue Ramp**, which then takes the
-place of **Add Piece**. After undoing a
-built ramp, select the same end again to get its pieces back. **Start Over** throws
+place of **Add Piece**. After undoing a built ramp, select the same set of end faces
+again to get its pieces back. **Start Over** throws
 the pieces away. They are not written to the VMF.
 
 Under **Look**, choose whether to continue the ramp's own materials, pick one material
@@ -60,8 +68,9 @@ A Source player can snag where one brush ends and the next begins. The builder:
   then behind you before you touch the new surface. Visible faces keep their exact
   corners, and the hidden ones are `tools/toolsnodraw`.
 
-Brushes that overlap by a few units are therefore intended. Snapping the vertices of a
-finished curve to the grid undoes this work, so don't.
+The first join onto **several** selected brushes stays flush: the builder doesn't
+extend into those brushes. Later joins work as usual. Brushes that overlap by a few
+units are therefore intended. Don't snap the vertices of a finished curve to the grid.
 
 These choices come from a **simulation** of VBSP's planes and Source's box trace, not
 from a game. Rides over seams that ended in a dead stop:
@@ -77,8 +86,10 @@ ride a ramp before you rely on it.
 
 ## Textures
 
-New sides continue the material and lightmap scale of the side they grow from. Ends and
-hidden faces get `tools/toolsnodraw`. The brush you started from is never changed.
+New sides continue the material and lightmap scale of the side they grow from. If
+several brushes contribute to one straight edge, the **first selected** of those
+brushes supplies its material and texture alignment. The first selected end sets the
+starting slope and the far end's material. Hidden faces get `tools/toolsnodraw`.
 
 **Bend textures along with the ramp** keeps stripes parallel to the edges. Position the
 texture on the first ramp, then select its end and build. Its offset, scale, rotation

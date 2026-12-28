@@ -18,7 +18,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace tb::mdl
@@ -1147,6 +1149,148 @@ Result<SurfRampSeed> surfRampSeed(const Brush& brush, const size_t faceIndex)
   return seed;
 }
 
+Result<SurfRampSeed> surfRampSeed(const std::vector<SurfRampSource>& ends)
+{
+  if (ends.empty() || ends.size() > SurfRampOptions::maxEndFaces)
+  {
+    return Error{"Select between 1 and 32 faces at the end of the ramp."};
+  }
+  auto first = surfRampSeed(ends.front().brush, ends.front().faceIndex);
+  if (first.is_error() || ends.size() == 1)
+  {
+    return first;
+  }
+
+  // Brush planes reconstruct the same corner at slightly different positions. Give it
+  // one index, keeping an actual source position rather than rounding to a grid.
+  auto seed = std::move(first).value();
+  const auto plane = vm::plane3d{seed.profile.front(), seed.normal};
+  auto points = std::vector<vm::vec3d>{};
+  auto polygons = std::vector<std::vector<size_t>>{};
+  for (const auto& [brush, index] : ends)
+  {
+    if (
+      index >= brush.faceCount()
+      || brush.face(index).vertexCount() > SurfRampOptions::maxProfileVertices)
+    {
+      return Error{"Select ordinary ramp ends with at most 32 corners each."};
+    }
+    const auto& face = brush.face(index);
+    auto& polygon = polygons.emplace_back();
+    for (const auto& p : face.vertexPositions())
+    {
+      if (
+        !vm::is_equal(face.normal(), seed.normal, epsilon)
+        || std::abs(plane.point_distance(p)) > epsilon)
+      {
+        return Error{"Select end faces on the same plane, facing the same way."};
+      }
+      const auto it = std::ranges::find_if(
+        points, [&](const auto& q) { return vm::is_equal(p, q, epsilon); });
+      polygon.push_back(size_t(it - points.begin()));
+      if (it == points.end())
+      {
+        points.push_back(p);
+      }
+    }
+  }
+
+  // Split at T-junctions before cancelling opposite edges. In particular, a long
+  // edge of one brush can meet two shorter edges on its neighbours.
+  auto edges = std::set<std::pair<size_t, size_t>>{};
+  for (const auto& polygon : polygons)
+  {
+    for (size_t i = 0; i < polygon.size(); ++i)
+    {
+      const auto a = polygon[i];
+      const auto b = polygon[(i + 1) % polygon.size()];
+      const auto delta = points[b] - points[a];
+      const auto length = norm(delta);
+      if (length <= epsilon)
+      {
+        return Error{"An end face has an edge too short to join."};
+      }
+      const auto direction = delta / length;
+      auto cuts = std::vector<std::pair<double, size_t>>{{0.0, a}, {length, b}};
+      for (size_t j = 0; j < points.size(); ++j)
+      {
+        const auto t = vm::dot(points[j] - points[a], direction);
+        if (
+          t > epsilon && t < length - epsilon
+          && vm::is_equal(points[j], points[a] + direction * t, epsilon))
+        {
+          cuts.emplace_back(t, j);
+        }
+      }
+      std::ranges::sort(cuts);
+      for (size_t j = 1; j < cuts.size(); ++j)
+      {
+        if (!edges.emplace(cuts[j - 1].second, cuts[j].second).second)
+        {
+          return Error{"The selected end faces overlap. Select adjoining faces only."};
+        }
+      }
+    }
+  }
+
+  // The remaining edges must be one simple loop. Taking the convex hull instead
+  // would quietly bridge gaps, cover holes and fill missing parts of the ramp.
+  const auto notJoined = Error{"Select one connected ramp end without gaps or holes."};
+  auto next = std::map<size_t, size_t>{};
+  for (const auto& [a, b] : edges)
+  {
+    if (!edges.contains({b, a}) && !next.emplace(a, b).second)
+    {
+      return notJoined;
+    }
+  }
+  if (next.empty())
+  {
+    return notJoined;
+  }
+  const auto start = next.begin()->first;
+  auto current = start;
+  auto outline = std::vector<vm::vec3d>{};
+  do
+  {
+    const auto it = next.find(current);
+    if (it == next.end())
+    {
+      return notJoined;
+    }
+    outline.push_back(points[current]);
+    current = it->second;
+    next.erase(it);
+  } while (current != start);
+  if (!next.empty())
+  {
+    return notJoined;
+  }
+
+  seed.profile.clear();
+  for (size_t i = 0; i < outline.size(); ++i)
+  {
+    const auto& a = outline[(i + outline.size() - 1) % outline.size()];
+    const auto& b = outline[i];
+    const auto& c = outline[(i + 1) % outline.size()];
+    if (
+      vm::dot(b - a, c - b) <= 0.0
+      || norm(vm::cross(b - a, c - a)) > epsilon * norm(c - a))
+    {
+      seed.profile.push_back(b);
+    }
+  }
+  if (seed.profile.size() > SurfRampOptions::maxProfileVertices)
+  {
+    return Error{"The joined end has more than 32 corners. Select fewer faces."};
+  }
+  if (seed.profile.size() < 3 || !validProfile(seed.profile, seed.normal))
+  {
+    return Error{"Select a convex ramp end, without inward corners or overlaps."};
+  }
+  return seed;
+}
+
 Result<SurfRampGeometry> generateSurfRamp(
   const SurfRampSeed& seed,
   const std::vector<SurfRampPiece>& pieces,
@@ -1212,24 +1356,24 @@ Result<SurfRampGeometry> generateSurfRamp(
 }
 
 void overlapSurfRampSeams(
-  SurfRampGeometry& geometry, const Brush& seed, const vm::bbox3d& worldBounds)
+  SurfRampGeometry& geometry, const Brush* seed, const vm::bbox3d& worldBounds)
 {
-  auto result = std::vector<Brush>{};
-  result.reserve(geometry.brushes.size());
-  for (size_t i = 0; i < geometry.brushes.size(); ++i)
+  // Work backwards so the preceding brush still has its original cross-section.
+  for (auto end = geometry.brushes.size(); end > (seed ? 0u : 1u); --end)
   {
-    const auto& before = i == 0 ? seed : geometry.brushes[i - 1];
-    const auto& next = geometry.brushes[i];
-    auto brush = std::optional<Brush>{};
+    const auto i = end - 1;
+    const auto& before = i == 0 ? *seed : geometry.brushes[i - 1];
+    auto& next = geometry.brushes[i];
     for (const auto overlap : {seamOverlap, 0.75 * seamOverlap, 0.5 * seamOverlap})
     {
-      if (!brush)
+      if (
+        auto brush =
+          overlapSeam(before, next, geometry.stations[i], overlap, worldBounds))
       {
-        brush = overlapSeam(before, next, geometry.stations[i], overlap, worldBounds);
+        next = std::move(*brush);
+        break;
       }
     }
-    result.push_back(brush ? std::move(*brush) : next);
   }
-  geometry.brushes = std::move(result);
 }
 } // namespace tb::mdl

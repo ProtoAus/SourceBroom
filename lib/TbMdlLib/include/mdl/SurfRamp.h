@@ -49,6 +49,7 @@ double surfRampBank(int level);
 
 struct SurfRampOptions
 {
+  static constexpr size_t maxEndFaces = 32;
   static constexpr size_t maxProfileVertices = 32;
   static constexpr size_t maxPieces = 64;
   static constexpr size_t maxBrushes = 1024;
@@ -68,7 +69,14 @@ struct SurfRampOptions
     SurfRampOptions, keepProfileMaterials, pinstripe, separateLastPiece, overlapSeams);
 };
 
-/** Where a ramp continues from: the end face of an existing brush. */
+/** One selected end face. Borrowed only while reading the profile or materials. */
+struct SurfRampSource
+{
+  const Brush& brush;
+  size_t faceIndex;
+};
+
+/** Where a ramp continues from: one convex cross-section. */
 struct SurfRampSeed
 {
   std::vector<vm::vec3d> profile;
@@ -79,6 +87,9 @@ struct SurfRampSeed
 
 // Refuses faces that are no end of a ramp, such as its top.
 Result<SurfRampSeed> surfRampSeed(const Brush& brush, size_t faceIndex);
+
+// Remove shared edges, never fill gaps or notches. The first face sets the approach.
+Result<SurfRampSeed> surfRampSeed(const std::vector<SurfRampSource>& ends);
 
 struct SurfRampGeometry
 {
@@ -124,7 +135,8 @@ Result<SurfRampGeometry> generateSurfRamp(
 
 /**
  * Extends brushes back into the one before them, by a few units and below its surface,
- * wherever the ramp bends towards the player. The seed is the brush before the first.
+ * wherever the ramp bends towards the player. Pass null for a composite end: no single
+ * brush is known to contain an overlap across the full width of the first join.
  *
  * Source keeps players 1/32 of a unit away from what they slide on, but not always: a
  * move that ends closer than that is not corrected. The next brush then stops the player
@@ -134,5 +146,5 @@ Result<SurfRampGeometry> generateSurfRamp(
  * Call this last, on textured brushes: neighbours no longer share their cross-sections.
  */
 void overlapSurfRampSeams(
-  SurfRampGeometry& geometry, const Brush& seed, const vm::bbox3d& worldBounds);
+  SurfRampGeometry& geometry, const Brush* seed, const vm::bbox3d& worldBounds);
 } // namespace tb::mdl

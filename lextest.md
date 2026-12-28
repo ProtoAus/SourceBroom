@@ -4,6 +4,10 @@
 
 Use a copy of a map. Ramp seams were only tested in a simulation, so the ride matters most.
 
+- [ ] **Several end faces.** Shift+Alt+double-click a ramp end split across brushes.
+  Check the face count and a single full-width preview as you turn and bank. Close and
+  resume, build, undo, redo and reopen. Compile and ride across the flush first join
+  on both sides of the old split. Try an incomplete outline: no gap should be filled.
 - [ ] **Ride a built ramp.** From the end of a ramp, build a straight, a 90° turn, a
   climbing 45° turn, a drop and a bank, in one go. Compile and ride both sides, low and
   high, slow and fast. Note where anything stops or slows you: which piece, and whether

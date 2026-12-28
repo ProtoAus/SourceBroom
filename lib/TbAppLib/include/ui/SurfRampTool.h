@@ -10,7 +10,6 @@
 #include "vm/vec.h"
 
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,7 +32,7 @@ class MapDocument;
 class ToolController;
 
 /**
- * Continues a ramp from its end face, piece by piece.
+ * Continues a ramp from one or more adjoining end faces, piece by piece.
  *
  * Everything shown is a detached preview. Only build() changes the document. The pieces
  * of every ramp are kept until the document is closed, so that building can go on after
@@ -53,15 +52,21 @@ public:
 
 private:
   struct Seed;
-  // Refers to the end face by the ID of its solid: nodes come and go with undo.
-  struct Draft
+  // Refer to each end face by its solid ID: nodes come and go with undo.
+  struct EndFace
   {
     std::string nativeId;
-    size_t faceIndex = 0;
+    size_t faceIndex;
     vm::vec3d normal;
+  };
+  struct Draft
+  {
+    std::vector<EndFace> faces;
     Plan plan;
     // Then only go on with it if its end face is selected again, such as after an undo.
     bool built = false;
+
+    bool matches(const std::vector<EndFace>& selection) const;
   };
 
   MapDocument& m_document;
@@ -90,13 +95,14 @@ public:
   bool fresh() const;
   bool canBuild() const;
   size_t brushCount() const;
+  size_t endFaceCount() const;
   std::string error() const;
 
   const Plan& plan() const;
   bool setPlan(Plan plan);
   /** Whether the tool went on with an earlier plan when it was activated. */
   bool resumed() const;
-  /** Selects the end face again after the preview was lost, and goes on from there. */
+  /** Reselects all the end faces after the preview was lost, and goes on from there. */
   bool resume();
   bool startOver();
 
@@ -115,8 +121,8 @@ public:
 private:
   bool doActivate() override;
   bool doDeactivate() override;
-  std::optional<mdl::BrushFaceHandle> findEndFace(const Draft& draft) const;
-  bool begin(const mdl::BrushFaceHandle& handle);
+  std::vector<mdl::BrushFaceHandle> findEndFaces(const Draft& draft) const;
+  bool begin();
   void keepDraft();
   bool rebuild();
   bool generate(bool preview);

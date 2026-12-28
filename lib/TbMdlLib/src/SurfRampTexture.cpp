@@ -11,6 +11,8 @@
 #include "mdl/SurfRamp.h"
 #include "mdl/UvUtils.h"
 
+#include "vm/intersection.h"
+
 #include <algorithm>
 #include <array>
 #include <map>
@@ -397,34 +399,48 @@ bool followStrip(
 
 Result<void> textureSurfRamp(
   SurfRampGeometry& geometry,
-  const Brush& seed,
-  const size_t endFace,
+  const std::vector<SurfRampSource>& ends,
   const SurfRampOptions& options)
 {
   if (
     geometry.brushes.empty() || geometry.stations.size() != geometry.brushes.size() + 1
-    || endFace >= seed.faceCount()
+    || ends.empty()
+    || std::ranges::any_of(
+      ends, [](const auto& end) { return end.faceIndex >= end.brush.faceCount(); })
+    || geometry.stations.front().size() < 3
     || std::ranges::any_of(geometry.stations, [&](const auto& station) {
-         return station.size() != seed.face(endFace).vertexCount();
+         return station.size() != geometry.stations.front().size();
        }))
   {
     return Error{"Invalid surf ramp texture profile"};
   }
+  const auto& firstEnd = ends.front().brush.face(ends.front().faceIndex);
   const auto& start = geometry.stations.front();
   auto sources = std::vector<const BrushFace*>(start.size());
   for (size_t e = 0; e < start.size(); ++e)
   {
-    for (const auto& face : seed.faces())
+    // A straight outer edge may span several selected faces. One generated strip
+    // has one mapping: take the first selected brush that contributes to this edge.
+    const auto side = vm::segment3d{start[e], start[(e + 1) % start.size()]};
+    for (const auto& [brush, index] : ends)
     {
-      if (&face == &seed.face(endFace))
+      for (const auto* edge : brush.face(index).edges())
       {
-        continue;
+        if (vm::segments_overlap(side, edge->segment(), epsilon))
+        {
+          const auto a = edge->firstFace()->payload();
+          const auto b = edge->secondFace()->payload();
+          const auto other = a == index ? b : a;
+          if (other)
+          {
+            sources[e] = &brush.face(*other);
+            break;
+          }
+        }
       }
-      const auto vertices = face.vertexPositions();
-      if (
-        contains(vertices, start[e]) && contains(vertices, start[(e + 1) % start.size()]))
+      if (sources[e])
       {
-        sources[e] = &face;
+        break;
       }
     }
     if (!sources[e])
@@ -455,7 +471,7 @@ Result<void> textureSurfRamp(
         {
           if (options.keepProfileMaterials)
           {
-            face.setMaterialName(seed.face(endFace).materialName());
+            face.setMaterialName(firstEnd.materialName());
           }
         }
         else
@@ -518,7 +534,7 @@ Result<void> textureSurfRamp(
       }
       if (!stripes[e])
       {
-        stripes[e] = Stripe::fromSeed(corners, *sources[e], seed.face(endFace).normal());
+        stripes[e] = Stripe::fromSeed(corners, *sources[e], firstEnd.normal());
       }
       if (!stripes[e]->advance(corners, panels[e], projections))
       {

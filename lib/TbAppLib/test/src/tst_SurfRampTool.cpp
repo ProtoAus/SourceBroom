@@ -4,6 +4,7 @@
 #include "gl/MaterialManager.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
+#include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
@@ -13,6 +14,7 @@
 #include "mdl/MapFixture.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/ModelUtils.h"
 #include "mdl/SourceDisplacementFixture.h"
 #include "mdl/SurfRampTexture.h"
 #include "mdl/TransactionScope.h"
@@ -101,6 +103,97 @@ TEST_CASE("SurfRampTool preview native build reopen and one-step undo")
   map.redoCommand();
   CHECK(bytes(map) == built);
   map.undoCommand();
+  tool.deactivate();
+}
+
+TEST_CASE("SurfRampTool treats connected VMF faces as one end")
+{
+  auto f = RampFixture{};
+  auto& map = f.document.map();
+  auto& first = seed(map);
+  const auto builder = mdl::BrushBuilder{mdl::MapFormat::SourceVMF, map.worldBounds()};
+  auto box = builder.createCuboid(vm::bbox3d{{0, 64, 0}, {64, 128, 64}}, "dev/second");
+  REQUIRE(box.is_success());
+  auto* second = new mdl::BrushNode{std::move(box).value()};
+  REQUIRE(mdl::addNodes(map, {{first.parent(), {second}}}).size() == 1);
+  const auto end =
+    mdl::BrushFaceHandle{first, *first.brush().findFace(vm::vec3d{1, 0, 0})};
+  const auto faces = mdl::collectConnectedCoplanarFaces(
+    end, map.editorContext(), map.worldNode().nodeTree());
+  REQUIRE(faces.size() == 2);
+  mdl::selectBrushFaces(map, faces);
+  const auto original = bytes(map);
+  auto tool = SurfRampTool{f.document};
+  REQUIRE(tool.canStart());
+  REQUIRE(tool.activate());
+  INFO(tool.error());
+  REQUIRE(tool.canBuild());
+  CHECK(tool.endFaceCount() == 2);
+  const auto plan = SurfRampTool::Plan{{{256}}, {.pinstripe = true}, "dev/fallback"};
+  REQUIRE(tool.setPlan(plan));
+  CHECK(tool.brushCount() == 1);
+  CHECK(bytes(map) == original);
+
+  SECTION("one full-width brush, saved and undone together")
+  {
+    REQUIRE(tool.build());
+    REQUIRE(map.selection().brushes.size() == 1);
+    const auto& brush = map.selection().brushes.front()->brush();
+    CHECK(brush.bounds() == vm::bbox3d{{64, 0, 0}, {320, 128, 64}});
+    CHECK(brush.face(*brush.findFace(vm::vec3d{0, 1, 0})).materialName() == "dev/second");
+    const auto built = bytes(map);
+    f.env.createFile("joined.vmf", built);
+    auto reopened = mdl::MapFixture{};
+    auto& loaded = reopened.load(f.env.dir() / "joined.vmf", config);
+    CHECK(bytes(loaded) == built);
+    CHECK(loaded.worldNode().defaultLayer()->children().size() == 3);
+    map.undoCommand();
+    CHECK(bytes(map) == original);
+    CHECK(map.selection().brushFaces == faces);
+    map.redoCommand();
+    CHECK(bytes(map) == built);
+  }
+  SECTION("draft is for the full selection, independent of click order")
+  {
+    tool.deactivate();
+    selectEnd(map);
+    REQUIRE(tool.activate());
+    CHECK_FALSE(tool.resumed());
+    tool.deactivate();
+    mdl::deselectAll(map);
+    mdl::selectBrushFaces(map, {faces.back(), faces.front()});
+    REQUIRE(tool.activate());
+    CHECK(tool.resumed());
+    CHECK(tool.plan() == plan);
+    mdl::deselectAll(map);
+    CHECK_FALSE(tool.canBuild());
+    REQUIRE(tool.resume());
+    CHECK(map.selection().brushFaces.size() == 2);
+    CHECK(tool.plan() == plan);
+    CHECK(tool.canBuild());
+  }
+  SECTION("losing even the second face cannot resume a partial ramp")
+  {
+    mdl::deselectAll(map);
+    mdl::selectNodes(map, {second});
+    mdl::removeSelectedNodes(map);
+    CHECK_FALSE(tool.canBuild());
+    CHECK_FALSE(tool.resume());
+    CHECK_FALSE(tool.build());
+  }
+  SECTION("an unrelated plane gets an explanation and no partial preview")
+  {
+    tool.deactivate();
+    mdl::deselectAll(map);
+    mdl::selectBrushFaces(
+      map, {end, {*second, *second->brush().findFace(vm::vec3d{0, 1, 0})}});
+    REQUIRE(tool.activate());
+    CHECK_FALSE(tool.canBuild());
+    CHECK(tool.brushCount() == 0);
+    CHECK(tool.error().find("same plane") != std::string::npos);
+    CHECK_FALSE(tool.build());
+    CHECK(bytes(map) == original);
+  }
   tool.deactivate();
 }
 

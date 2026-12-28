@@ -432,6 +432,88 @@ TEST_CASE("surfRampSeed reads the slope of the ramp it continues")
   }
 }
 
+TEST_CASE("SurfRamp turns two triangle ends as one wedge")
+{
+  const auto left = solidBefore({wedge[0], {0, 0, 0}, wedge[2]});
+  const auto right = solidBefore({{0, 0, 0}, wedge[1], wedge[2]});
+  const auto normal = vm::vec3d{1, 0, 0};
+  const auto ends = std::vector<SurfRampSource>{
+    {left, *left.findFace(normal)}, {right, *right.findFace(normal)}};
+  const auto joined = surfRampSeed(ends) | kdl::value();
+  REQUIRE(joined.profile.size() == wedge.size());
+  const auto pieces = std::vector<SurfRampPiece>{{1024, 2, 1, -1}};
+  const auto whole = generateWedge(pieces) | kdl::value();
+  auto turn =
+    generate(pieces, {}, joined.profile, joined.normal, joined.slope) | kdl::value();
+  REQUIRE(turn.brushes.size() == whole.brushes.size());
+  for (size_t i = 0; i < turn.brushes.size(); ++i)
+  {
+    CHECK(hasCap(turn.brushes[i], whole.stations[i]));
+    CHECK(hasCap(turn.brushes[i], whole.stations[i + 1]));
+  }
+  CHECK(textureSurfRamp(turn, ends, {.pinstripe = true}).is_success());
+}
+
+TEST_CASE("SurfRamp joins tiled end faces, including a partial shared edge")
+{
+  const auto builder = BrushBuilder{MapFormat::SourceVMF, bounds};
+  const auto box =
+    [&](
+      const double y, const double z, const double height, const std::string& material) {
+      return builder.createCuboid(
+               vm::bbox3d{{-64, y, z}, {0, y + 32, z + height}}, material)
+             | kdl::value();
+    };
+  const auto left = box(-32, 0, 64, "dev/left");
+  const auto bottom = box(0, 0, 32, "dev/bottom");
+  const auto top = box(0, 32, 32, "dev/top");
+  const auto end = [](const Brush& brush) {
+    return SurfRampSource{brush, *brush.findFace(vm::vec3d{1, 0, 0})};
+  };
+  const auto ends = std::vector<SurfRampSource>{end(left), end(top), end(bottom)};
+  const auto joined = surfRampSeed(ends);
+  INFO(message(joined));
+  REQUIRE(joined.is_success());
+  const auto& seed = joined.value();
+  REQUIRE(seed.profile.size() == 4);
+  const auto options = SurfRampOptions{.pinstripe = true};
+  auto route = generate({{256}}, options, seed.profile, seed.normal) | kdl::value();
+  REQUIRE(route.brushes.size() == 1);
+  auto& brush = route.brushes.front();
+  CHECK(hasCap(brush, {{0, -32, 0}, {0, 32, 0}, {0, 32, 64}, {0, -32, 64}}));
+  const auto textured = textureSurfRamp(route, ends, options);
+  INFO(message(textured));
+  REQUIRE(textured.is_success());
+  CHECK(brush.face(*brush.findFace(vm::vec3d{0, 1, 0})).materialName() == "dev/top");
+  CHECK(brush.face(*brush.findFace(vm::vec3d{0, -1, 0})).materialName() == "dev/left");
+  CHECK(brush.face(*brush.findFace(vm::vec3d{0, 0, 1})).materialName() == "dev/left");
+  CHECK(brush.face(*brush.findFace(vm::vec3d{1, 0, 0})).materialName() == "dev/left");
+
+  auto turn =
+    generate({{1024, 1, 1, 1}}, options, seed.profile, seed.normal) | kdl::value();
+  checkGeometry(turn, seed.profile);
+  REQUIRE(textureSurfRamp(turn, ends, options).is_success());
+  const auto first = turn.brushes.front();
+  overlapSurfRampSeams(turn, nullptr, bounds);
+  CHECK(turn.brushes.front() == first);
+
+  const auto gap = box(1, 0, 64, "dev/gap");
+  const auto corner = box(0, 64, 32, "dev/corner");
+  const auto overlap = box(-16, 0, 64, "dev/overlap");
+  CHECK(surfRampSeed({end(left), end(gap)}).is_error());
+  CHECK(surfRampSeed({end(left), end(corner)}).is_error());
+  CHECK(surfRampSeed({end(left), end(overlap)}).is_error());
+  CHECK(surfRampSeed({end(left), end(bottom)}).is_error()); // L shape
+  CHECK(surfRampSeed({end(left), end(left)}).is_error());
+  CHECK(surfRampSeed({end(left), {top, *top.findFace(vm::vec3d{0, 1, 0})}}).is_error());
+
+  const auto west = box(-32, 0, 96, "dev/west");
+  const auto east = box(32, 0, 96, "dev/east");
+  CHECK(surfRampSeed({end(west), end(bottom), end(east), end(corner)}).is_error());
+  CHECK(surfRampSeed({end(west), end(bottom), end(east), end(corner), end(top)})
+          .is_success());
+}
+
 TEST_CASE("overlapSurfRampSeams")
 {
   const auto seed = solidBefore(wedge);
@@ -444,7 +526,7 @@ TEST_CASE("overlapSurfRampSeams")
       std::vector<SurfRampPiece>{{1024, -1, -2, 1}, {512, 2, 0, 0}});
     const auto plain = generateWedge(pieces) | kdl::value();
     auto geometry = plain;
-    overlapSurfRampSeams(geometry, seed, bounds);
+    overlapSurfRampSeams(geometry, &seed, bounds);
     REQUIRE(geometry.brushes.size() == plain.brushes.size());
     CHECK(geometry.stations == plain.stations);
 
@@ -481,7 +563,8 @@ TEST_CASE("overlapSurfRampSeams")
       std::vector<vm::vec3d>{{0, -128, 0}, {0, 128, 0}, {0, 128, 256}, {0, -128, 256}};
     const auto plain = generate({{512}, {1024, 0, -2}}, {}, profile) | kdl::value();
     auto geometry = plain;
-    overlapSurfRampSeams(geometry, solidBefore(profile), bounds);
+    const auto prior = solidBefore(profile);
+    overlapSurfRampSeams(geometry, &prior, bounds);
     CHECK(geometry.brushes == plain.brushes);
   }
 
@@ -502,7 +585,7 @@ TEST_CASE("overlapSurfRampSeams")
       }
     }
     const auto plain = geometry;
-    overlapSurfRampSeams(geometry, seed, bounds);
+    overlapSurfRampSeams(geometry, &seed, bounds);
     for (size_t i = 0; i < plain.brushes.size(); ++i)
     {
       for (const auto& face : plain.brushes[i].faces())
@@ -554,7 +637,7 @@ TEST_CASE("SurfRamp pinstripes continue the seed's translated rotated and mirror
   INFO((generated.is_error() ? std::get<Error>(generated.error()).msg : ""));
   REQUIRE(generated.is_success());
   auto route = std::move(generated).value();
-  const auto textured = textureSurfRamp(route, seed, end, options);
+  const auto textured = textureSurfRamp(route, {{seed, end}}, options);
   INFO((textured.is_error() ? std::get<Error>(textured.error()).msg : ""));
   REQUIRE(textured.is_success());
   const auto& first = route.brushes.front();
@@ -626,7 +709,7 @@ TEST_CASE("SurfRamp pinstripes preserve the profile and both ends of every UV se
   auto options = SurfRampOptions{.pinstripe = true};
   auto route =
     generate({{512, 1, 0, bank}, {128, 0, 0, bank}}, options, profile) | kdl::value();
-  const auto result = textureSurfRamp(route, seed, end, options);
+  const auto result = textureSurfRamp(route, {{seed, end}}, options);
   INFO((result.is_error() ? std::get<Error>(result.error()).msg : ""));
   REQUIRE(result.is_success());
   CHECK(seed == original);

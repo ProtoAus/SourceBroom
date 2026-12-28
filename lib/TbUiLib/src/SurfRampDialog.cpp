@@ -430,7 +430,10 @@ void SurfRampDialog::updateControls()
   m_updating = true;
   const auto& plan = m_tool.plan();
   const auto& piece = plan.pieces.back();
-  m_title->setText(tr("Piece %1").arg(plan.pieces.size()));
+  m_title->setText(
+    m_tool.endFaceCount() > 1
+      ? tr("Piece %1 · %2 end faces").arg(plan.pieces.size()).arg(m_tool.endFaceCount())
+      : tr("Piece %1").arg(plan.pieces.size()));
   if (auto* turn = m_turn->button(turnId(piece.turn)))
   {
     turn->setChecked(true);

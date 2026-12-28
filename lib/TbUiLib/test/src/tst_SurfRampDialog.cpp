@@ -13,6 +13,7 @@
 
 #include "fs/TestEnvironment.h"
 #include "gl/GlManager.h"
+#include "mdl/BrushBuilder.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CommandProcessor.h"
@@ -20,6 +21,7 @@
 #include "mdl/GameInfo.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/SourceDisplacementFixture.h"
 #include "mdl/VmfScene.h"
@@ -327,5 +329,30 @@ TEST_CASE("SurfRampDialog pieces preview resume build and reload")
   CHECK_FALSE(window.toolBox().surfRampToolActive());
   CHECK_FALSE(window.canBuildSurfRamp()); // The pieces belonged to the old document.
   CHECK(bytes() == original);
+
+  // Two adjoining end faces share the same controls and build one straight brush.
+  QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  auto& current = document->map();
+  auto& layer = *current.worldNode().defaultLayer();
+  auto& first = *static_cast<mdl::BrushNode*>(layer.children().front());
+  const auto builder =
+    mdl::BrushBuilder{mdl::MapFormat::SourceVMF, current.worldBounds()};
+  auto box = builder.createCuboid(vm::bbox3d{{0, 64, 0}, {64, 128, 64}}, "dev/second");
+  REQUIRE(box.is_success());
+  auto* second = new mdl::BrushNode{std::move(box).value()};
+  REQUIRE(mdl::addNodes(current, {{&layer, {second}}}).size() == 1);
+  const auto end = [](mdl::BrushNode& node) {
+    return mdl::BrushFaceHandle{node, *node.brush().findFace(vm::vec3d{1, 0, 0})};
+  };
+  mdl::selectBrushFaces(current, {end(first), end(*second)});
+  REQUIRE(window.canBuildSurfRamp());
+  window.showSurfRampBuilder();
+  dialog = window.findChild<SurfRampDialog*>();
+  REQUIRE(dialog);
+  CHECK(dialog->findChild<QLabel*>("surfRampTitle")->text().contains("2 end faces"));
+  REQUIRE(button("surfRampBuild")->isEnabled());
+  button("surfRampBuild")->click();
+  REQUIRE(QTest::qWaitFor([&] { return !window.toolBox().surfRampToolActive(); }));
+  CHECK(layer.children().size() == 3);
 }
 } // namespace tb::ui

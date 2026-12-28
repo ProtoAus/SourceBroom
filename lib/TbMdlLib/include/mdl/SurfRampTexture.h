@@ -2,22 +2,21 @@
 
 #include "base/Result.h"
 
-#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace tb::mdl
 {
-class Brush;
 class Map;
 struct SurfRampGeometry;
 struct SurfRampOptions;
+struct SurfRampSource;
 
 // Dress a detached, generated Source ramp before publishing its preview. On error
-// discard the entire candidate. Never changes the existing brush or its end cap.
+// discard the entire candidate. Never changes the existing brushes or their end caps.
 Result<void> textureSurfRamp(
   SurfRampGeometry& geometry,
-  const Brush& seed,
-  size_t endFace,
+  const std::vector<SurfRampSource>& ends,
   const SurfRampOptions& options);
 
 // Pinstripe one connected strip using the picker material. The first selected

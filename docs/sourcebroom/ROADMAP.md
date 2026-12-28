@@ -1,5 +1,12 @@
 # SourceBroom alpha roadmap
 
+## Several faces, one ramp end — 2026-12-27
+
+The [Surf Ramp Builder](SURF_RAMP_BUILDER.md) can continue adjoining coplanar faces
+as one convex outline. Turns, slopes and banks use the full width. The first join
+stays flush with the original brushes. Tested on Linux with synthetic VMFs and the
+offscreen editor; [manual checks and riding the join](../../lextest.md) are pending.
+
 ## Decals, direction keys and a simpler ramp builder — 2026-12-27
 
 - `infodecal` shows its image on the surfaces it touches, and its texture is

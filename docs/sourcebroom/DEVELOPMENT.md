@@ -1,5 +1,24 @@
 # SourceBroom development
 
+## Joined surf ramp ends — 2026-12-27
+
+`surfRampSeed` accepts up to 32 same-facing, coplanar end faces. It splits edges at
+T-junctions, cancels opposite segments and requires one convex perimeter after
+removing collinear points. No convex hull is taken over missing geometry. The first
+face supplies the approach slope and far cap; each outer strip uses its first
+contributing brush. `overlapSurfRampSeams` skips the initial join for a composite
+end because no single seed brush contains the full profile.
+
+`SurfRampTool` requires a common parent, snapshots every source, checks each for
+intersections and changes, and keys a draft by the set of native solid IDs and face
+indices. Continued drafts reselect the complete end or refuse. Preview and build
+still use the native VMF addition checks and one build transaction.
+
+Linux Release: rebuilt `TrenchBroom` and the three affected test targets. Offscreen
+CTest passed **832/832** (model 524, app 87, UI 221), including a split wedge versus
+an unsplit turn, partial edges, hole and notch refusals, materials, draft recovery,
+VMF reopen, undo/redo and the dialog. No game compile, ride or Windows check yet.
+
 ## Decals, FGD angle keys and the piece-based ramp builder — 2026-12-27
 
 - **Decals:** `mdl/SourceDecal` computes the polygon an `infodecal` prints on a face:
