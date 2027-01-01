@@ -326,7 +326,11 @@ TEST_CASE("MapWindow suggests the documents folder and .vmf for a new native map
   }};
   CHECK_FALSE(window.saveDocumentAs());
   REQUIRE(saveDialog.observed());
-  CHECK(suggested == app.environmentConfig().documentsFolderPath / "unnamed.vmf");
+  CHECK(suggested.filename() == "unnamed.vmf");
+  // Windows can spell the same folder with a short name, such as RUNNER~1.
+  CHECK(
+    std::filesystem::equivalent(
+      suggested.parent_path(), app.environmentConfig().documentsFolderPath));
 }
 
 TEST_CASE("NativeCamera UI actual MapWindow live authoring and history")
