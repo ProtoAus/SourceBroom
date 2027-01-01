@@ -1936,6 +1936,49 @@ TEST_CASE("MapWindow")
     REQUIRE(!appController.glManager().resourceManager().needsProcessing());
     CHECK(window.canReloadEntityDefinitions());
   }
+
+  SECTION("canRevealMaterial")
+  {
+    auto& map = window.document().map();
+
+    auto materials = std::vector<gl::Material>{};
+    materials.emplace_back(
+      "material_1", gl::createTextureResource(gl::Texture{16, 16}));
+    materials.emplace_back(
+      "material_2", gl::createTextureResource(gl::Texture{16, 16}));
+    auto collections = std::vector<gl::MaterialCollection>{};
+    collections.emplace_back(std::move(materials));
+    map.materialManager().setMaterialCollections(std::move(collections));
+
+    auto* brushNode1 = mdl::createBrushNode(map, "material_1");
+    auto* brushNode2 = mdl::createBrushNode(map, "material_2");
+    auto* entityNode = new mdl::EntityNode{mdl::Entity{}};
+    mdl::addNodes(
+      map, {{&mdl::parentForNodes(map), {brushNode1, brushNode2, entityNode}}});
+
+    SECTION("nothing is selected")
+    {
+      CHECK(!window.canRevealMaterial());
+    }
+
+    SECTION("a point entity is selected")
+    {
+      mdl::selectNodes(map, {entityNode});
+      CHECK(!window.canRevealMaterial());
+    }
+
+    SECTION("a brush is selected")
+    {
+      mdl::selectNodes(map, {brushNode1});
+      CHECK(window.canRevealMaterial());
+    }
+
+    SECTION("brushes with different materials are selected")
+    {
+      mdl::selectNodes(map, {brushNode1, brushNode2});
+      CHECK(!window.canRevealMaterial());
+    }
+  }
 }
 
 TEST_CASE("Source displacement inspector sews seams of moved displacements", "[source]")

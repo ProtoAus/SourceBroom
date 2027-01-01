@@ -2609,6 +2609,11 @@ const gl::Material* materialToReveal(const mdl::Map& map)
   const auto& selection = map.selection();
 
   const auto& allBrushFaces = selection.allBrushFaces();
+  if (allBrushFaces.empty())
+  {
+    return nullptr;
+  }
+
   const auto* firstMaterial = allBrushFaces.front().face().material();
   const auto allFacesHaveIdenticalMaterial = std::ranges::all_of(
     allBrushFaces,
