@@ -219,7 +219,7 @@ bool SourceLightmapBrushTool::mouseDoubleClick(const InputState& input)
 {
   return mouseClick(input);
 }
-std::unique_ptr<GestureTracker> SourceLightmapBrushTool::acceptMouseDrag(
+std::unique_ptr<GestureTracker> SourceLightmapBrushTool::doAcceptMouseDrag(
   const InputState& input)
 {
   return claims(m_document, input) ? std::make_unique<LightmapStroke>(m_document, input)

@@ -20,7 +20,7 @@ private:
   const Tool& tool() const override;
   bool mouseClick(const InputState& input) override;
   bool mouseDoubleClick(const InputState& input) override;
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& input) override;
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(const InputState& input) override;
   bool cancel() override;
 };
 } // namespace tb::ui

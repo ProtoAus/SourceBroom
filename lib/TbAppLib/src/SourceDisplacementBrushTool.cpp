@@ -360,7 +360,7 @@ bool SourceDisplacementBrushTool::mouseDoubleClick(const InputState& input)
   // the selection tool it would replace the face selection that is being painted.
   return mouseClick(input);
 }
-std::unique_ptr<GestureTracker> SourceDisplacementBrushTool::acceptMouseDrag(
+std::unique_ptr<GestureTracker> SourceDisplacementBrushTool::doAcceptMouseDrag(
   const InputState& input)
 {
   return claimsGesture(m_document, input)

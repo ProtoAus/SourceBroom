@@ -29,7 +29,8 @@ private:
   const Tool& tool() const override;
   bool mouseClick(const InputState& inputState) override;
   bool mouseDoubleClick(const InputState& inputState) override;
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& inputState) override;
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(
+    const InputState& inputState) override;
   void render(
     const InputState& inputState,
     render::RenderContext& renderContext,
