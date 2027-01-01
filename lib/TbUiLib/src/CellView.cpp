@@ -274,7 +274,7 @@ bool CellView::event(QEvent* event)
   {
     return updateTooltip(static_cast<QHelpEvent*>(event));
   }
-  return QWidget::event(event);
+  return RenderView::event(event);
 }
 
 void CellView::contextMenuEvent(QContextMenuEvent* event)
