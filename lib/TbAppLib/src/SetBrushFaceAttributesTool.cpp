@@ -23,6 +23,7 @@
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
 #include "mdl/BrushNode.h"
+#include "mdl/EditorContext.h"
 #include "mdl/Hit.h"
 #include "mdl/HitAdapter.h"
 #include "mdl/HitFilter.h"
@@ -319,6 +320,12 @@ public:
     if (!faceHandle)
     {
       // Dragging over void
+      return true;
+    }
+
+    if (!m_map.editorContext().selectable(faceHandle->node(), faceHandle->face()))
+    {
+      // Dragging over a locked face, which must not become the next source
       return true;
     }
 
