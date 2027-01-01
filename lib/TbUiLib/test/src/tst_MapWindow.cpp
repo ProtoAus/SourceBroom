@@ -2723,12 +2723,8 @@ void main() {
   sourceLightmapCoordinates = vec2(0.0);
 }
 )");
-  auto sourceRoot = std::filesystem::path{__FILE__};
-  for (size_t i = 0; i < 5; ++i)
-  {
-    sourceRoot = sourceRoot.parent_path();
-  }
-  const auto shaderDir = sourceRoot / "app/TrenchBroom/resources/shader";
+  const auto shaderDir =
+    pathFromQString(QCoreApplication::applicationDirPath()) / "shader";
   REQUIRE(std::filesystem::is_regular_file(shaderDir / "Face.fragsh"));
   auto manager = gl::ShaderManager{[&](const auto& path) {
     const auto name = path.filename();

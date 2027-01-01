@@ -17,13 +17,13 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtSystemDetection>
-#include <QtTest/QTest>
 
 #include "TestUtils.h"
 #include "update/Unzip.h"
@@ -36,10 +36,16 @@ namespace upd
 namespace
 {
 
-QString findFixturePath(const char* relativePath)
+QString findFixturePath(const QString& relativePath)
 {
-  const auto path = QFINDTESTDATA(relativePath);
-  REQUIRE(!path.isEmpty());
+  // The build copies the fixtures next to the test executable. Don't look for them next
+  // to this source file: __FILE__ is a relative path in builds that share a ccache.
+  int argc = 0;
+  char** argv = nullptr;
+  const auto app = QCoreApplication{argc, argv};
+
+  const auto path = QCoreApplication::applicationDirPath() + "/fixture/" + relativePath;
+  REQUIRE(QFileInfo::exists(path));
   return path;
 }
 
@@ -59,7 +65,7 @@ TEST_CASE("Unzip")
 {
   SECTION("extracts files")
   {
-    const auto zipPath = findFixturePath("../fixture/unzip/archive.zip");
+    const auto zipPath = findFixturePath("unzip/archive.zip");
     auto tempDir = QTemporaryDir{};
     REQUIRE(tempDir.isValid());
     const auto destPath = tempDir.filePath("extracted");
@@ -86,7 +92,7 @@ TEST_CASE("Unzip")
 
   SECTION("fails when destination path is a file")
   {
-    const auto zipPath = findFixturePath("../fixture/unzip/archive.zip");
+    const auto zipPath = findFixturePath("unzip/archive.zip");
     auto tempDir = QTemporaryDir{};
     REQUIRE(tempDir.isValid());
 
