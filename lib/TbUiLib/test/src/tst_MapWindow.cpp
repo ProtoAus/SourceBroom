@@ -63,6 +63,7 @@
 #include "gl/TestGl.h"
 #include "gl/TestUtils.h"
 #include "gl/Texture.h"
+#include "gl/TextureResource.h"
 #include "gl/VboManager.h"
 #include "gl/VertexAttributeType.h"
 #include "mdl/BrushBuilder.h"
@@ -73,6 +74,8 @@
 #include "mdl/EditorContext.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionManager.h"
+#include "mdl/EnvironmentConfig.h"
+#include "mdl/EntityNode.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/Grid.h"
 #include "mdl/GroupNode.h"
@@ -91,10 +94,12 @@
 #include "mdl/SourceEditorMetadata.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/VmfScene.h"
+#include "mdl/TestFactory.h"
 #include "mdl/WorldNode.h"
 #include "render/BrushRendererArrays.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
+#include "ui/DisableNativeDialogs.h"
 #include "ui/CollapsibleTitledPanel.h"
 #include "ui/CrashDialog.h"
 #include "ui/CrashReporter.h"
@@ -286,6 +291,42 @@ TEST_CASE("MapWindow native Save As appends VMF and recovers legacy build paths"
   CHECK((dialog != nullptr) == build);
   if (dialog)
     dialog->close(); // Never start a compiler or mutate a real profile.
+}
+
+TEST_CASE("MapWindow suggests the documents folder and .vmf for a new native map")
+{
+  const auto disableNativeDialogs = DisableNativeDialogs{};
+  auto env = fs::TestEnvironment{};
+  auto settings = NativeGroupSettingsScope{env.dir()};
+  auto fixture = AppControllerFixture{};
+  auto& app = fixture.appController();
+  {
+    auto stream = std::ofstream{env.dir() / "starter.vmf", std::ios::binary};
+    stream << "world { id 1 classname worldspawn }\n";
+    REQUIRE(stream);
+  }
+  // The map keeps a reference to the game info, so it must outlive the window.
+  auto gameInfo = mdl::QuakeGameInfo;
+  gameInfo.gameConfig.path = env.dir() / "GameConfig.cfg";
+  gameInfo.gameConfig.fileFormats = {
+    {.format = "Source VMF", .initialMap = "starter.vmf"}};
+  auto created = MapDocument::createDocument(
+    app.environmentConfig(),
+    gameInfo,
+    mdl::MapFormat::SourceVMF,
+    vm::bbox3d{8192},
+    app.taskManager(),
+    app.glManager().resourceManager());
+  REQUIRE(created.is_success());
+  auto window = MapWindow{app, std::move(created) | kdl::value()};
+  auto suggested = std::filesystem::path{};
+  auto saveDialog = WidgetShowObserver<QFileDialog>{[&](QFileDialog& dialog) {
+    suggested = pathFromQString(dialog.selectedFiles().value(0));
+    QTimer::singleShot(0, &dialog, &QDialog::reject);
+  }};
+  CHECK_FALSE(window.saveDocumentAs());
+  REQUIRE(saveDialog.observed());
+  CHECK(suggested == app.environmentConfig().documentsFolderPath / "unnamed.vmf");
 }
 
 TEST_CASE("NativeCamera UI actual MapWindow live authoring and history")

@@ -1094,15 +1094,16 @@ bool MapWindow::saveDocumentAs()
 
   const auto unchangedCopy = map.isReadOnlyVmfPreview();
   const auto nativeVmf = map.worldNode().mapFormat() == mdl::MapFormat::SourceVMF;
-  auto defaultPath = map.persistent()
-                       ? map.path()
-                       : m_appController.environmentConfig().userDataFolderPath;
+  auto defaultPath =
+    map.persistent()
+      ? map.path()
+      : m_appController.environmentConfig().documentsFolderPath / map.path().filename();
   if (unchangedCopy)
   {
     defaultPath =
       defaultPath.parent_path() / (defaultPath.stem().string() + "-native-copy.vmf");
   }
-  else if (nativeVmf && map.persistent())
+  else if (nativeVmf)
   {
     defaultPath.replace_extension(".vmf");
   }
