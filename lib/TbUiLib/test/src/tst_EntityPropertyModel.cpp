@@ -155,6 +155,23 @@ TEST_CASE("EntityPropertyModel")
          true,
        },
      }},
+    {"default_entity",
+     {},
+     {},
+     {
+       {
+         "default_key",
+         mdl::PropertyValueTypes::String{"default_value"},
+         {},
+         {},
+       },
+       {
+         "no_default_key",
+         mdl::PropertyValueTypes::String{},
+         {},
+         {},
+       },
+     }},
   });
 
   auto* sourceEntity = new mdl::EntityNode{mdl::Entity{{
@@ -585,6 +602,66 @@ TEST_CASE("EntityPropertyModel")
         CHECK(model.setData(index, index.data(Qt::EditRole), Qt::EditRole));
         CHECK(!entityNode1->entity().hasProperty("some_other_key"));
       }
+    }
+  }
+
+  SECTION("promoteDefaultProperty")
+  {
+    auto* unsetEntityNode = new mdl::EntityNode{mdl::Entity{{
+      {"classname", "default_entity"},
+    }}};
+    mdl::addNodes(map, {{&mdl::parentForNodes(map), {unsetEntityNode}}});
+    auto* setEntityNode = new mdl::EntityNode{mdl::Entity{{
+      {"classname", "default_entity"},
+      {"default_key", "some_value"},
+    }}};
+    mdl::addNodes(map, {{&mdl::parentForNodes(map), {setEntityNode}}});
+
+    const auto index = [&](const std::string& propertyKey, const int column) {
+      return model.index(model.rowIndexForPropertyKey(propertyKey), column);
+    };
+
+    SECTION("Sets an unset property to its default value")
+    {
+      mdl::selectNodes(map, {unsetEntityNode});
+      model.updateFromMap();
+
+      CHECK(model.promoteDefaultProperty(
+        index("default_key", EntityPropertyModel::ColumnValue)));
+      CHECK(
+        unsetEntityNode->entity().properties()
+        == std::vector<mdl::EntityProperty>{
+          {"classname", "default_entity"},
+          {"default_key", "default_value"},
+        });
+    }
+
+    SECTION("Does nothing for other cells")
+    {
+      mdl::selectNodes(map, {unsetEntityNode});
+      model.updateFromMap();
+
+      CHECK(!model.promoteDefaultProperty(QModelIndex{}));
+      CHECK(!model.promoteDefaultProperty(
+        index("default_key", EntityPropertyModel::ColumnKey)));
+      CHECK(!model.promoteDefaultProperty(
+        index("no_default_key", EntityPropertyModel::ColumnValue)));
+      CHECK(
+        unsetEntityNode->entity().properties()
+        == std::vector<mdl::EntityProperty>{
+          {"classname", "default_entity"},
+        });
+    }
+
+    SECTION("Does nothing if the property is set for some entities")
+    {
+      mdl::selectNodes(map, {unsetEntityNode, setEntityNode});
+      model.updateFromMap();
+
+      CHECK(!model.promoteDefaultProperty(
+        index("default_key", EntityPropertyModel::ColumnValue)));
+      CHECK(!unsetEntityNode->entity().hasProperty("default_key"));
+      CHECK(setEntityNode->entity().hasProperty("default_key", "some_value"));
     }
   }
 

@@ -23,6 +23,7 @@
 #include <QDebug>
 #include <QEvent>
 #include <QLineEdit>
+#include <QPersistentModelIndex>
 #include <QSortFilterProxyModel>
 #include <QStringListModel>
 #include <QTimer>
@@ -59,7 +60,7 @@ QStringList orderCompletions(QStringList completions, const QString& text)
 
 EntityPropertyItemDelegate::EntityPropertyItemDelegate(
   EntityPropertyTable* table,
-  const EntityPropertyModel* model,
+  EntityPropertyModel* model,
   const QSortFilterProxyModel* proxyModel,
   QWidget* parent)
   : QStyledItemDelegate{parent}
@@ -76,6 +77,7 @@ QWidget* EntityPropertyItemDelegate::createEditor(
   if (auto* lineEdit = dynamic_cast<QLineEdit*>(editor))
   {
     setupCompletions(lineEdit, index);
+    setupPromoteDefaultProperty(lineEdit, index);
   }
   return editor;
 }
@@ -141,6 +143,23 @@ void EntityPropertyItemDelegate::setupCompletions(
       m_table->finishEditing(lineEdit);
     }
   });
+}
+
+void EntityPropertyItemDelegate::setupPromoteDefaultProperty(
+  QLineEdit* lineEdit, const QModelIndex& index) const
+{
+  // Only return accepts an unchanged default value. The editor also commits its value
+  // when it loses the focus, but that must not add a property.
+  connect(
+    lineEdit,
+    &QLineEdit::returnPressed,
+    this,
+    [this, lineEdit, persistentIndex = QPersistentModelIndex{index}]() {
+      if (lineEdit->text() == persistentIndex.data(Qt::EditRole).toString())
+      {
+        m_model->promoteDefaultProperty(m_proxyModel->mapToSource(persistentIndex));
+      }
+    });
 }
 
 QStringList EntityPropertyItemDelegate::getCompletions(const QModelIndex& index) const
