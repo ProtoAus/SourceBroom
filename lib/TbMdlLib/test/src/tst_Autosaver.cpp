@@ -299,6 +299,28 @@ world { "id" "1" "classname" "worldspawn" "message" "original" })"};
     }
   }
 
+  SECTION("Native VMF backups stay in order once there are more than nine")
+  {
+    env.createFile("many.vmf", R"(versioninfo { "formatversion" "100" }
+world { "id" "1" "classname" "worldspawn" "message" "original" })");
+    auto nativeFixture = MapFixture{};
+    auto& nativeMap = nativeFixture.load(env.dir() / "many.vmf");
+    auto nativeAutosaver = Autosaver{nativeMap, 0s};
+    for (auto i = 1; i <= 12; ++i)
+    {
+      REQUIRE(setEntityProperty(nativeMap, "message", fmt::format("edit {}", i)));
+      nativeAutosaver.triggerAutosave();
+    }
+    for (auto i = 1; i <= 12; ++i)
+    {
+      CAPTURE(i);
+      const auto path = fmt::format("autosave/many.{}.vmf", i);
+      REQUIRE(env.fileExists(path));
+      CHECK(
+        env.loadFile(path).find(fmt::format("\"edit {}\"", i)) != std::string::npos);
+    }
+  }
+
   SECTION("Cleanup")
   {
     constexpr auto maxBackups = 3u;
@@ -535,6 +557,103 @@ world { "id" "1" "classname" "worldspawn" "message" "original" })"};
             "autosave/test.5.map",
             savedMapWithOneEntity,
           }));
+    }
+
+    SECTION("Backups with multi-digit numbers are not overwritten")
+    {
+      // https://github.com/TrenchBroom/TrenchBroom/issues/5579
+
+      const auto initialPaths = std::vector<std::filesystem::path>{
+        "autosave/test.1.map",
+        "autosave/test.2.map",
+        "autosave/test.3.map",
+        "autosave/test.4.map",
+        "autosave/test.5.map",
+        "autosave/test.6.map",
+        "autosave/test.7.map",
+        "autosave/test.8.map",
+        "autosave/test.9.map",
+        "autosave/test.10.map",
+      };
+
+      for (const auto& path : initialPaths)
+      {
+        env.createFile(path, path.string());
+      }
+
+      REQUIRE(map.saveAs(env.dir() / "test.map"));
+      REQUIRE(env.fileExists("test.map"));
+
+      auto autosaver = Autosaver{map, 100ms};
+
+      // modify the map
+      addNodes(map, {{map.editorContext().currentLayer(), {new EntityNode{Entity{}}}}});
+
+      std::this_thread::sleep_for(100ms);
+      autosaver.triggerAutosave();
+
+      const auto allPaths = kdl::vec_push_back(initialPaths, "autosave/test.11.map");
+
+      CHECK_THAT(env.directoryContents("autosave"), UnorderedRangeEquals(allPaths));
+      CHECK_THAT(
+        allPaths | std::views::transform(loadFile),
+        RangeEquals(std::vector<std::string>{
+          "autosave/test.1.map",
+          "autosave/test.2.map",
+          "autosave/test.3.map",
+          "autosave/test.4.map",
+          "autosave/test.5.map",
+          "autosave/test.6.map",
+          "autosave/test.7.map",
+          "autosave/test.8.map",
+          "autosave/test.9.map",
+          "autosave/test.10.map",
+          savedMapWithOneEntity,
+        }));
+    }
+
+    SECTION("Backups with the lowest numbers are deleted")
+    {
+      // https://github.com/TrenchBroom/TrenchBroom/issues/5579
+
+      const auto initialPaths = std::vector<std::filesystem::path>{
+        "autosave/test.8.map",
+        "autosave/test.9.map",
+        "autosave/test.10.map",
+        "autosave/test.11.map",
+      };
+
+      for (const auto& path : initialPaths)
+      {
+        env.createFile(path, path.string());
+      }
+
+      REQUIRE(map.saveAs(env.dir() / "test.map"));
+      REQUIRE(env.fileExists("test.map"));
+
+      auto autosaver = Autosaver{map, 100ms, maxBackups};
+
+      // modify the map
+      addNodes(map, {{map.editorContext().currentLayer(), {new EntityNode{Entity{}}}}});
+
+      std::this_thread::sleep_for(100ms);
+      autosaver.triggerAutosave();
+
+      // the two oldest backups (test.8, test.9) must be deleted
+      const auto allPaths = std::vector<std::filesystem::path>{
+        "autosave/test.1.map",
+        "autosave/test.2.map",
+        "autosave/test.3.map",
+      };
+
+      CHECK(env.directoryContents("autosave") == allPaths);
+      CHECK_THAT(
+        allPaths | std::views::transform(loadFile),
+        RangeEquals(std::vector<std::string>{
+          "autosave/test.10.map",
+          "autosave/test.11.map",
+          savedMapWithOneEntity,
+        }));
     }
   }
 }
