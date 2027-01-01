@@ -1,0 +1,115 @@
+# Follows README.md's build instructions on a clean copy of each system, so they keep working.
+name: README build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - README.md
+      - build.sh
+      - build.bat
+      - .github/workflows/readme-build.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            prepare: apt-get update && apt-get install -y sudo
+            install: sed -n 's/^sudo apt install/sudo apt-get install -y/p' README.md
+          - image: debian:13
+            prepare: apt-get update && apt-get install -y sudo
+            install: sed -n 's/^sudo apt install/sudo apt-get install -y/p' README.md
+          - image: fedora:latest
+            prepare: dnf install -y sudo
+            install: sed -n 's/^sudo dnf install/sudo dnf install -y/p' README.md
+          - image: archlinux:latest
+            prepare: pacman -Syu --noconfirm sudo
+            install: sed -n 's/^sudo pacman -S/sudo pacman -S --noconfirm/p' README.md
+          - image: opensuse/tumbleweed:latest
+            prepare: zypper --non-interactive install sudo tar gzip
+            install: sed -n 's/^sudo zypper install/sudo zypper --non-interactive install/p' README.md
+    steps:
+      - name: Prepare container
+        run: ${{ matrix.prepare }}
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install the README's packages
+        run: |
+          command=$(${{ matrix.install }})
+          echo "$command"
+          test -n "$command"
+          sh -c "$command"
+
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./build.sh
+
+      - name: Check that it starts
+        run: |
+          # Libraries a desktop session needs, which the offscreen start below does not load.
+          plugin=$(find "$PWD/.deps" /usr/lib* -name libqxcb.so 2> /dev/null | head -n 1)
+          echo "$plugin"
+          test -n "$plugin"
+          if ldd "$plugin" | grep 'not found'; then exit 1; fi
+          QT_QPA_PLATFORM=offscreen ./build/app/TrenchBroom/trenchbroom --version
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install the README's packages
+        # The command line tools are already installed here.
+        run: sh -c "$(grep '^brew install' README.md)"
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Check that it starts
+        run: |
+          ./build/app/TrenchBroom/SourceBroom.app/Contents/MacOS/SourceBroom &
+          sleep 20
+          kill $!
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build
+        shell: cmd
+        run: |
+          rem Hide the runner's own CMake, Ninja and pandoc: only Git and Visual Studio are in the README.
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0;%ProgramFiles%\Git\cmd"
+          call build.bat
+
+      - name: Check that it starts
+        shell: pwsh
+        run: |
+          $app = Start-Process build\app\TrenchBroom\SourceBroom.exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "SourceBroom closed with exit code $($app.ExitCode)" }
+          Stop-Process $app

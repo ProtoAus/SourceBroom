@@ -7,6 +7,9 @@ Thumbs.db
 
 /cmake-build-*
 /build*
+!/build.sh
+!/build.bat
+/.deps
 /cmakebuild*
 /codeblocks
 /Xcode*
