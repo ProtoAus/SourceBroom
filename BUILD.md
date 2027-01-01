@@ -1,5 +1,8 @@
 # Building TrenchBroom
 
+> To build SourceBroom, follow the short steps in [README.md](README.md#build-it-yourself).
+> This is TrenchBroom's original guide, kept for its details on signing and debugging.
+
 Follow these instructions if you want to get started developing on TrenchBroom.
 
 To see how releases of TrenchBroom are packaged, consult our CI scripts instead.

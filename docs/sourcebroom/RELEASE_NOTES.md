@@ -2,7 +2,47 @@ SourceBroom is a native **Source 1 map (VMF) editor** for Windows and Linux, bui
 [TrenchBroom](https://github.com/TrenchBroom/TrenchBroom). This is an **early alpha**:
 work on copies of your maps and keep backups.
 
-## What's new in 0.2.6
+## What's new in 0.2.7
+
+This release brings in 28 fixes from TrenchBroom.
+
+**Protects your work**
+
+- Autosave no longer deletes the wrong backups once a map has more than ten.
+- Selecting several entities and clicking in and out of a value no longer writes
+  the word `multi` to all of them.
+- Renaming a key to one the entity already has no longer removes a different key.
+- On Windows, **New**, **Open** and recent maps open in their own window instead of
+  replacing your map without asking about unsaved changes.
+- Moving brushes with texture lock on keeps each face's rotation number correct.
+  Numbers that older versions already changed stay as they are.
+
+**Fewer crashes and stuck states**
+
+- Fixed crashes when editing vertices, when changing views during a drag, when
+  revealing a material with no brush faces selected, and in the **Move Brushes to
+  World** quick fix.
+- Switching to another window during a mouse press no longer leaves the button held.
+
+**Easier editing**
+
+- Scaling and shearing vertices no longer drifts, and lasso selection picks the
+  right vertices.
+- Vertex edits, Subtract and Merge keep more of a brush's original plane numbers.
+- Double-clicking a brush no longer selects the whole map, and dragging a material
+  no longer picks it up from locked brushes.
+- Choice lists in the entity inspector keep focus while you type and no longer
+  write an extra value first. Press Enter on a default value to add it.
+- The 3D grid stays visible further away.
+- The material and entity browsers lay out correctly with fractional display scaling.
+- New maps are saved to your documents folder by default, and long entity menus are
+  split up.
+
+Want to build it yourself? The
+[README](https://github.com/ProtoAus/SourceBroom#build-it-yourself) now has short
+steps for Windows and Linux.
+
+## What was new in 0.2.6
 
 - **Build one surf ramp from several brushes.** Shift+Alt+double-click the
   upright end of a ramp to select the connected faces on that plane, then open
@@ -126,8 +166,8 @@ Compile and ride it in game before relying on it.
 
 | System | Download |
 |---|---|
-| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.6-alpha.zip` |
-| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.6-alpha.zip` |
+| Windows 10/11, 64-bit | `SourceBroom-Win64-AMD64-v0.2.7-alpha.zip` |
+| Linux, x86_64 | `SourceBroom-Linux-x86_64-v0.2.7-alpha.zip` |
 
 The `.md5` files next to them are checksums.
 
