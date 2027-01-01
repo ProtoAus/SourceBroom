@@ -1,6 +1,11 @@
 name: CI Linux
 on:
   workflow_call:
+    inputs:
+      release-settings:
+        description: Build with the settings of a release tag, and keep a ccache for them
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,10 +17,11 @@ jobs:
     env:
       TB_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       TB_LINUX_CONTAINER_IMAGE: tb-linux-ci:ubuntu22-gcc13
-      TB_BUILD_TYPE: release
+      # Also the ccache key: release tags compile with other settings, so they need their own cache.
+      TB_BUILD_TYPE: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && 'shipping' || 'release' }}
       TB_ARCH: default-arch
-      TB_ENABLE_LTO: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
-      TB_ENABLE_STDLIB_HARDENING: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '1' }}
+      TB_ENABLE_LTO: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && '1' || '0' }}
+      TB_ENABLE_STDLIB_HARDENING: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && '0' || '1' }}
 
     steps:
       - name: Checkout code
@@ -99,6 +105,7 @@ jobs:
           arch: ${{ env.TB_ARCH }}
 
       - name: Upload artifacts
+        if: ${{ !inputs.release-settings }}
         uses: ./.github/actions/upload-artifacts
         with:
           name: ubuntu-24.04

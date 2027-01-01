@@ -1,6 +1,11 @@
 name: CI Windows
 on:
   workflow_call:
+    inputs:
+      release-settings:
+        description: Build with the settings of a release tag, and keep a ccache for them
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -11,10 +16,11 @@ jobs:
     runs-on: windows-2022
     env:
       TB_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      TB_BUILD_TYPE: release
+      # Also the ccache key: release tags compile with other settings, so they need their own cache.
+      TB_BUILD_TYPE: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && 'shipping' || 'release' }}
       TB_ARCH: x64
-      TB_ENABLE_LTO: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
-      TB_ENABLE_STDLIB_HARDENING: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '1' }}
+      TB_ENABLE_LTO: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && '1' || '0' }}
+      TB_ENABLE_STDLIB_HARDENING: ${{ (inputs.release-settings || startsWith(github.ref, 'refs/tags/')) && '0' || '1' }}
 
     steps:
       - name: Checkout code
@@ -120,6 +126,7 @@ jobs:
           Pop-Location
 
       - name: Upload artifacts
+        if: ${{ !inputs.release-settings }}
         uses: ./.github/actions/upload-artifacts
         with:
           name: windows-2022

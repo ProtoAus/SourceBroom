@@ -29,6 +29,22 @@ jobs:
     uses: ./.github/workflows/ci-windows.yml
     secrets: inherit
 
+  # A release tag can only restore caches saved on main. Without these two jobs it finds
+  # none for its own settings, and compiles everything again.
+  linux-release-settings:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/ci-linux.yml
+    with:
+      release-settings: true
+    secrets: inherit
+
+  windows-release-settings:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      release-settings: true
+    secrets: inherit
+
   # SourceBroom release tags are semantic ("v0.1.0", "v0.2.0-RC1"); see
   # docs/sourcebroom/RELEASING.md. One job collects both platforms so a draft release
   # only appears once every download built and passed its tests.

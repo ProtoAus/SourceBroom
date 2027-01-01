@@ -19,8 +19,10 @@ no SourceBroom tag reports `0.0.0`. Only versioned packaged builds offer updates
 
 ## Cutting a release
 
-1. Commit and push to `main`, and wait for the **CI** workflow on that commit to pass
-   (Linux and Windows build, run every test and package).
+1. Commit and push to `main`, and wait for the **CI** workflow's `linux` and `windows`
+   jobs on that commit to pass (build, run every test and package). Its two
+   `release-settings` jobs build the same commit the way a tag does and save the compiled
+   files. Let them finish first if you can: the tag's own build is then much shorter.
 2. Edit [RELEASE_NOTES.md](RELEASE_NOTES.md) for the new version. It becomes the
    release description. Keep its capability/limitation checklist honest.
 3. Tag the commit and push the tag:
