@@ -32,6 +32,7 @@
 #include "vm/segment.h"
 #include "vm/vec.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -282,7 +283,8 @@ private:
     const vm::bbox3d& worldBounds,
     const PolyhedronMatcher<BrushGeometry>& matcher,
     const BrushGeometry& newGeometry,
-    bool uvLock = false);
+    bool uvLock = false,
+    bool verticesSnapped = false);
 
 public:
   // CSG operations
@@ -371,5 +373,13 @@ private:
 
 bool operator==(const Brush& lhs, const Brush& rhs);
 bool operator!=(const Brush& lhs, const Brush& rhs);
+
+/**
+ * Returns the points of the first face of the given brushes that lies on the given plane.
+ * If there is no such face, returns the points of the first face that lies on the flipped
+ * plane, in reverse winding order so that they describe the given plane.
+ */
+std::optional<std::array<vm::vec3d, 3>> findPointsOnPlane(
+  const vm::plane3d& plane, const std::vector<const Brush*>& brushes);
 
 } // namespace tb::mdl

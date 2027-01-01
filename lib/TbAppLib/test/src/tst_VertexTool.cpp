@@ -22,6 +22,7 @@
 #include "gl/PerspectiveCamera.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushBuilder.h"
+#include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/EditorContext.h"
@@ -40,9 +41,12 @@
 #include "ui/MapDocumentFixture.h"
 #include "ui/VertexTool.h"
 
+#include "kd/ranges/to.h"
 #include "kd/result.h"
 
 #include <fstream>
+#include <memory>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -428,6 +432,40 @@ TEST_CASE("VertexTool")
 
       CHECK(!brushNode->brush().hasVertex(vm::vec3d{16, 16, 16}));
       CHECK(brushNode->brush().vertexCount() == 7u);
+    }
+
+    SECTION("csgConvexMerge keeps the plane points of the selected brush")
+    {
+      const auto vertexHandles = map.nodeHandles().allHandles<mdl::VertexHandle>()
+                                 | kdl::ranges::to<std::vector>();
+      for (const auto& vertexHandle : vertexHandles)
+      {
+        map.nodeHandles().selectHandle<mdl::VertexHandle>(vertexHandle);
+      }
+      REQUIRE(tool.canDoCsgConvexMerge());
+
+      const auto original = brushNode->brush();
+      auto& layerNode = *map.editorContext().currentLayer();
+      REQUIRE(layerNode.childCount() == 1u);
+
+      tool.csgConvexMerge();
+
+      REQUIRE(layerNode.childCount() == 2u);
+      const auto* mergedNode =
+        dynamic_cast<const mdl::BrushNode*>(layerNode.children().back());
+      REQUIRE(mergedNode);
+
+      const auto& merged = mergedNode->brush();
+      REQUIRE(merged.faceCount() == original.faceCount());
+
+      for (const auto& face : merged.faces())
+      {
+        CAPTURE(face.boundary());
+
+        const auto faceIndex = original.findFace(face.boundary());
+        REQUIRE(faceIndex);
+        CHECK(face.points() == original.face(*faceIndex).points());
+      }
     }
 
     SECTION("actionName reflects the selected vertex count")

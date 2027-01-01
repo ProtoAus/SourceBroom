@@ -685,6 +685,9 @@ bool nativeCsg(Map& map, const NativeCsgOperation operation)
         map.worldBounds(),
         map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
         map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
+      // Don't pass the origins: with their plane points, merging a hollowed brush
+      // restores the exact original planes, and the save check then refuses its cached
+      // polygons.
       auto result = builder.createBrush(hull, map.currentMaterialName());
       if (!result.is_success())
       {
