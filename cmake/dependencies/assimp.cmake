@@ -8,8 +8,11 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 # (static triplet) behavior.
 set(_tb_saved_build_shared_libs ${BUILD_SHARED_LIBS})
 set(BUILD_SHARED_LIBS OFF)
+set(_tb_assimp_uri "gh:assimp/assimp#v6.0.6")
+get_patched_cache_key(_tb_assimp_cache_key "${_tb_assimp_uri}" "patches/assimp-strip-msvc-flags.patch")
 CPMAddPackage(
-  URI "gh:assimp/assimp#v6.0.6"
+  URI "${_tb_assimp_uri}"
+  CUSTOM_CACHE_KEY "${_tb_assimp_cache_key}"
   PATCHES "patches/assimp-strip-msvc-flags.patch"
   OPTIONS
     # We only import models, so skip exporters, tests, tools and samples.

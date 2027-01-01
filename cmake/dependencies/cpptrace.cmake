@@ -25,8 +25,11 @@ CPMAddPackage(
 set(FETCHCONTENT_SOURCE_DIR_ZSTD ${cpptrace-zstd_SOURCE_DIR})
 set(FETCHCONTENT_SOURCE_DIR_LIBDWARF ${cpptrace-libdwarf_SOURCE_DIR})
 
+set(_tb_cpptrace_uri "gh:jeremy-rifkin/cpptrace#v1.0.4")
+get_patched_cache_key(_tb_cpptrace_cache_key "${_tb_cpptrace_uri}" "patches/cpptrace-strip-msvc-flags.patch")
 CPMAddPackage(
-  URI "gh:jeremy-rifkin/cpptrace#v1.0.4"
+  URI "${_tb_cpptrace_uri}"
+  CUSTOM_CACHE_KEY "${_tb_cpptrace_cache_key}"
   PATCHES "patches/cpptrace-strip-msvc-flags.patch"
 )
 set(BUILD_SHARED_LIBS ${_tb_saved_build_shared_libs})

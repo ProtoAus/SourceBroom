@@ -2,6 +2,16 @@ include(cmake/CPM.cmake)
 
 include(cmake/dependencies/CompilerConfig.cmake)
 
+# Returns a CUSTOM_CACHE_KEY for a dependency with a patch. By default, CPM derives the name of
+# the source cache folder from the full path of the patch, so every worktree would download and
+# compile its own copy. This key only depends on the dependency's URI and the patch's contents.
+function(get_patched_cache_key RESULT URI PATCH)
+  file(SHA1 "${CMAKE_CURRENT_LIST_DIR}/${PATCH}" patch_hash)
+  string(SHA1 key "${URI};${patch_hash}")
+  string(SUBSTRING "${key}" 0 12 key)
+  set(${RESULT} "${key}" PARENT_SCOPE)
+endfunction()
+
 include(cmake/dependencies/assimp.cmake)
 include(cmake/dependencies/catch2.cmake)
 include(cmake/dependencies/cpptrace.cmake)
