@@ -37,11 +37,9 @@
 namespace tb::ui
 {
 
-MapWindowManager::MapWindowManager(
-  AppController& appController, const bool singleMapWindow)
+MapWindowManager::MapWindowManager(AppController& appController)
   : QObject{&appController}
   , m_appController{appController}
-  , m_singleMapWindow{singleMapWindow}
 {
   connect(qApp, &QApplication::focusChanged, this, &MapWindowManager::onFocusChange);
 }
@@ -61,23 +59,14 @@ MapWindow* MapWindowManager::topMapWindow() const
 Result<void> MapWindowManager::createDocument(
   const mdl::GameInfo& gameInfo, mdl::MapFormat mapFormat, const vm::bbox3d& worldBounds)
 {
-  if (shouldCreateWindowForDocument())
-  {
-    return MapDocument::createDocument(
-             m_appController.environmentConfig(),
-             gameInfo,
-             mapFormat,
-             worldBounds,
-             m_appController.taskManager(),
-             m_appController.glManager().resourceManager())
-           | kdl::transform([&](auto document) { createMapWindow(std::move(document)); });
-  }
-
-  auto* mapWindow = topMapWindow();
-  contract_assert(mapWindow != nullptr);
-
-  return mapWindow->document().create(
-    m_appController.environmentConfig(), gameInfo, mapFormat, worldBounds);
+  return MapDocument::createDocument(
+           m_appController.environmentConfig(),
+           gameInfo,
+           mapFormat,
+           worldBounds,
+           m_appController.taskManager(),
+           m_appController.glManager().resourceManager())
+         | kdl::transform([&](auto document) { createMapWindow(std::move(document)); });
 }
 
 Result<void> MapWindowManager::loadDocument(
@@ -93,42 +82,22 @@ Result<void> MapWindowManager::loadDocument(
     progress = std::make_unique<SourceLoadProgress>();
   }
   const auto loadContext = progress ? progress->context() : mdl::MapLoadContext{};
-  if (shouldCreateWindowForDocument())
-  {
-    auto loaded = MapDocument::loadDocument(
-             m_appController.environmentConfig(),
-             gameInfo,
-             mapFormat,
-             worldBounds,
-             std::move(path),
-             m_appController.taskManager(),
-             m_appController.glManager().resourceManager(),
-             readOnlyVmfPreview,
-             loadContext);
-    if (progress)
-    {
-      progress->finish();
-    }
-    return std::move(loaded)
-           | kdl::transform([&](auto document) { createMapWindow(std::move(document)); });
-  }
-
-  auto* mapWindow = topMapWindow();
-  contract_assert(mapWindow != nullptr);
-
-  auto loaded = mapWindow->document().load(
+  auto loaded = MapDocument::loadDocument(
     m_appController.environmentConfig(),
     gameInfo,
     mapFormat,
     worldBounds,
     std::move(path),
+    m_appController.taskManager(),
+    m_appController.glManager().resourceManager(),
     readOnlyVmfPreview,
     loadContext);
   if (progress)
   {
     progress->finish();
   }
-  return loaded;
+  return std::move(loaded)
+         | kdl::transform([&](auto document) { createMapWindow(std::move(document)); });
 }
 
 bool MapWindowManager::allMapWindowsClosed() const
@@ -152,11 +121,6 @@ void MapWindowManager::onFocusChange(QWidget* /* old */, QWidget* now)
       }
     }
   }
-}
-
-bool MapWindowManager::shouldCreateWindowForDocument() const
-{
-  return !m_singleMapWindow || m_mapWindows.empty();
 }
 
 MapWindow* MapWindowManager::createMapWindow(std::unique_ptr<MapDocument> document)
